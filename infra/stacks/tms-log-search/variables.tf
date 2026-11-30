@@ -40,6 +40,11 @@ variable "pipeline_log_groups" {
     "/aws/lambda/tms-synthetic-train",
     "/aws/lambda/tms-ktms-ml-ready-check",
     "/aws/lambda/tms-training-snapshot-notice",
+    "/aws/lambda/tms-inference-precheck", # 019 추론 (tms-inference 스택을 먼저 apply)
+    "/aws/lambda/tms-inference-features",
+    "/aws/lambda/tms-inference-invoke",
+    "/aws/lambda/tms-inference-decide",
+    "/aws/lambda/tms-inference-save",
   ]
 }
 
@@ -52,7 +57,7 @@ variable "glue_log_group" {
 variable "state_machines" {
   description = "실행 결과를 모을 상태 머신 이름"
   type        = list(string)
-  default     = ["tms-silver2-ktms", "tms-dashboard-load"]
+  default     = ["tms-silver2-ktms", "tms-dashboard-load", "tms-inference"]
 }
 
 variable "alert_topic_name" {

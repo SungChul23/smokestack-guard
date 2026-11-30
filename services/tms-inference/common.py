@@ -111,5 +111,7 @@ def split_uri(uri: str) -> tuple[str, str]:
 
 
 def log(stage: str, **fields) -> None:
-    """요약 한 줄. 로그 검색(014)이 JSON 줄을 칸으로 나눈다."""
+    """요약 한 줄. 로그 검색(014)이 JSON 줄을 json.* 칸으로 나눈다.
+    칸 이름은 logs-pipeline-* 의 다른 서비스와 형이 같아야 한다(다르면 문서가 거부됨).
+    예: json.changed는 수집기가 참·거짓으로 쓴다 → 우리는 n_changed."""
     print(json.dumps({"component": "tms-inference", "stage": stage, **fields}, ensure_ascii=False, default=str))
