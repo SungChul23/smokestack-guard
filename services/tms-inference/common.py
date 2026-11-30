@@ -85,7 +85,14 @@ def get_json(s3, bucket: str, key: str, default=None):
         raise
     if key.endswith(".gz"):
         body = gzip.decompress(body)
-    return json.loads(body)
+    obj = json.loads(body)
+    # 상태 머신의 aws-sdk:s3:putObject는 Body 문자열을 한 번 더 JSON 문자열로 감싸 쓴다(state/latest.json).
+    # 감싸진 문자열이면 한 번 더 푼다. 그래도 객체·목록이 아니면 형식 오류다.
+    if isinstance(obj, str):
+        obj = json.loads(obj)
+    if not isinstance(obj, (dict, list)):
+        raise ValueError(f"JSON 객체가 아니다: s3://{bucket}/{key}")
+    return obj
 
 
 def put_json(s3, bucket: str, key: str, obj) -> str:

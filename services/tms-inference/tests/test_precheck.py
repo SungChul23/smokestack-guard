@@ -35,3 +35,14 @@ def test_force_runs_even_when_processed(fake_s3):
 def test_missing_collector_state_fails(fake_s3):
     with pytest.raises(RuntimeError, match="수집기 상태"):
         precheck.handler({}, s3=fake_s3)
+
+
+def test_state_written_by_state_machine_is_double_encoded(fake_s3):
+    # 상태 머신 Commit(aws-sdk:s3:putObject + States.JsonToString)이 실제로 쓴 모양 (2026-11-30 첫 실행)
+    import json
+
+    _put(fake_s3, {"last_changed_at": "2026-11-30T08:10:00+00:00"})
+    inner = json.dumps({"run_id": "20261130T1600-5d392bba", "source_changed_at": "2026-11-30T08:10:00+00:00"})
+    fake_s3.put_object(Bucket=common.RESULTS_BUCKET, Key=common.INFERENCE_STATE_KEY, Body=json.dumps(inner))
+    assert precheck.handler({}, s3=fake_s3)["has_new"] is False
+    assert precheck.handler({"force": True}, s3=fake_s3)["has_new"] is True
