@@ -65,7 +65,8 @@ def train_classifier(model_id, experiment, source_batches=None, *, positive_expe
         model_version="V2", model_class=type(model).__name__,
         experiment_id=(f"{model_id}-positive-{positive_experiment}" if positive_experiment
                        else f"{model_id}-weights-{experiment}"),
-        baseline_reference="N1-C-V1.2-W10" if model_id == "N2-C" else "S1-C-V1.1-W5",
+        baseline_reference=("N2-C-weights-A" if positive_experiment else
+                            "N1-C-V1.2-W10" if model_id == "N2-C" else "S1-C-V1.1-W5"),
         xgboost_version=version("xgboost"),
     )
     return {"model": model, "datasets": datasets, "metadata": metadata}

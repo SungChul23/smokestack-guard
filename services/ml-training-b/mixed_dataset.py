@@ -66,7 +66,7 @@ def summarize_train_weights(train, model_id, experiment, positive_experiment=Non
     expected = (make_positive_sample_weights(source, y, positive_experiment)
                 if positive_experiment else make_sample_weights(source, experiment))
     if not weight.equals(expected):
-        raise ValueError("실제 sample_weight가 승인된 출처 가중치와 다릅니다")
+        raise ValueError("실제 sample_weight가 선택한 승인 가중치 정책과 다릅니다")
     scale = CLASSIFICATION_MODELS[model_id]["scale_pos_weight"]
     records = []
     for name, row_weight in SOURCE_WEIGHTS[experiment].items():

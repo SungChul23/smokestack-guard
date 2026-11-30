@@ -21,7 +21,9 @@ TRAINING_IMAGE = (
     "366743142698.dkr.ecr.ap-northeast-2.amazonaws.com/"
     "sagemaker-scikit-learn:1.9-0"
 )
-B_NAMESPACE = "e-ml-training-b"
+B_NAMESPACE = "e-ml-training-4"
+MODEL_BUCKET = "sagemaker-ap-northeast-2-952900391026"
+DEFAULT_OUTPUT_URI = f"s3://{MODEL_BUCKET}/{B_NAMESPACE}"
 
 
 def _s3_uri(value):
@@ -43,8 +45,9 @@ def _s3_uri(value):
 def _output_s3_uri(value):
     """결과·소스 업로드는 B 전용 prefix에만 허용한다."""
     value = _s3_uri(value)
-    if urlsplit(value).path.strip("/").split("/")[0] != B_NAMESPACE:
-        raise argparse.ArgumentTypeError(f"출력은 {B_NAMESPACE}/ 하위여야 합니다")
+    if (urlsplit(value).netloc != MODEL_BUCKET
+        or urlsplit(value).path.strip("/").split("/")[0] != B_NAMESPACE):
+        raise argparse.ArgumentTypeError(f"출력은 {DEFAULT_OUTPUT_URI}/ 하위여야 합니다")
     return value
 
 def _role_arn(value):
@@ -91,7 +94,7 @@ def main(argv=None):
     parser.add_argument("--weight-experiment", required=True, choices=tuple(SOURCE_WEIGHTS))
     parser.add_argument("--positive-experiment", choices=("P2", "P5"))
     parser.add_argument("--input-s3-uri", default=CEMS_INPUT_URI, type=_s3_uri)
-    parser.add_argument("--output-s3-uri", required=True, type=_output_s3_uri)
+    parser.add_argument("--output-s3-uri", default=DEFAULT_OUTPUT_URI, type=_output_s3_uri)
     parser.add_argument("--role-arn", required=True, type=_role_arn)
     parser.add_argument("--instance-type", default=INSTANCE_TYPE)
     parser.add_argument("--max-run", type=int, default=DEFAULT_MAX_RUN)
@@ -118,7 +121,8 @@ def main(argv=None):
     folder = f"positive-{args.positive_experiment}" if args.positive_experiment else f"weights-{args.weight_experiment}"
     if args.positive_experiment:
         base = base.replace("-wa-", f"-{args.positive_experiment.lower()}-")
-    run_output = f"{output_uri}/{args.model_id}/{folder}/{run_id}"
+    run_output = (f"{output_uri}/{folder}/{args.model_id}/{run_id}" if args.positive_experiment
+                  else f"{output_uri}/{args.model_id}/{folder}/{run_id}")
     blockers = _dependency_blockers(source, args.requirements_file)
     hyperparameters = {"model-id": args.model_id, "weight-experiment": args.weight_experiment}
     tags = [{"key": "scenario", "value": "B"}, {"key": "model-id", "value": args.model_id},
