@@ -1,0 +1,4 @@
+# 개발, 테스트용 최소 의존성
+numpy
+pillow
+pytest
