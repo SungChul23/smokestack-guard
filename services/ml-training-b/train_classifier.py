@@ -13,7 +13,7 @@ else:
     from monitoring import _log_memory
 
 
-def _validate_datasets(datasets, model_id, experiment):
+def _validate_datasets(datasets, model_id, experiment, positive_experiment=None):
     """행 대응·출처·Feature 순서 및 Train/Validation 두 클래스를 확인한다."""
     for name in ("train", "validation", "test"):
         data = datasets[name]
@@ -31,10 +31,10 @@ def _validate_datasets(datasets, model_id, experiment):
             not source.eq("ktms").all() or "sample_weight" in data
         ):
             raise ValueError(f"{name}: 국내 실측만 무가중 평가해야 합니다")
-    summarize_train_weights(datasets["train"], model_id, experiment)
+    summarize_train_weights(datasets["train"], model_id, experiment, positive_experiment)
 
 
-def train_classifier(model_id, experiment, source_batches=None):
+def train_classifier(model_id, experiment, source_batches=None, *, positive_experiment=None):
     """전체 적격 Train에 sample_weight를 전달해 fit 1회. 평가 데이터는 fit에 미사용."""
     if model_id not in CLASSIFICATION_MODELS:
         raise ValueError("분류 모델은 N2-C 또는 S2-C여야 합니다")
@@ -44,10 +44,10 @@ def train_classifier(model_id, experiment, source_batches=None):
     from xgboost import XGBClassifier
 
     _log_memory(f"{model_id}/{experiment}/prepare_before", include_cgroup=True)
-    prepared = prepare_mixed_datasets(model_id, experiment, source_batches)
+    prepared = prepare_mixed_datasets(model_id, experiment, source_batches, positive_experiment=positive_experiment)
     datasets, metadata = prepared["datasets"], dict(prepared["metadata"])
     del prepared
-    _validate_datasets(datasets, model_id, experiment)
+    _validate_datasets(datasets, model_id, experiment, positive_experiment)
     _log_memory(f"{model_id}/{experiment}/data_ready", include_cgroup=True)
     scale = CLASSIFICATION_MODELS[model_id]["scale_pos_weight"]
     model = XGBClassifier(random_state=42, scale_pos_weight=float(scale))
@@ -63,7 +63,8 @@ def train_classifier(model_id, experiment, source_batches=None):
     metadata["effective_booster_config"] = json.loads(model.get_booster().save_config())
     metadata.update(
         model_version="V2", model_class=type(model).__name__,
-        experiment_id=f"{model_id}-weights-{experiment}",
+        experiment_id=(f"{model_id}-positive-{positive_experiment}" if positive_experiment
+                       else f"{model_id}-weights-{experiment}"),
         baseline_reference="N1-C-V1.2-W10" if model_id == "N2-C" else "S1-C-V1.1-W5",
         xgboost_version=version("xgboost"),
     )

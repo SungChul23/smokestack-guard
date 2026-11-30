@@ -89,6 +89,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-id", required=True, choices=tuple(CLASSIFICATION_MODELS))
     parser.add_argument("--weight-experiment", required=True, choices=tuple(SOURCE_WEIGHTS))
+    parser.add_argument("--positive-experiment", choices=("P2", "P5"))
     parser.add_argument("--input-s3-uri", default=CEMS_INPUT_URI, type=_s3_uri)
     parser.add_argument("--output-s3-uri", required=True, type=_output_s3_uri)
     parser.add_argument("--role-arn", required=True, type=_role_arn)
@@ -97,6 +98,8 @@ def main(argv=None):
     parser.add_argument("--requirements-file", default="requirements.txt")
     parser.add_argument("--submit", action="store_true")
     args = parser.parse_args(argv)
+    if args.positive_experiment and (args.model_id != "N2-C" or args.weight_experiment != "A"):
+        parser.error("P2/P5는 N2-C weights-A 기준으로만 허용됩니다")
     if args.max_run <= 0:
         parser.error("--max-run은 양의 정수여야 합니다")
     if Path(args.requirements_file).name != args.requirements_file or "/" in args.requirements_file or "\\" in args.requirements_file:
@@ -112,13 +115,20 @@ def main(argv=None):
         if not (source / name).is_file():
             parser.error(f"B 소스 파일이 없습니다: {name}")
     base, run_id = _job_identity(args.model_id, args.weight_experiment)
-    run_output = f"{output_uri}/{args.model_id}/weights-{args.weight_experiment}/{run_id}"
+    folder = f"positive-{args.positive_experiment}" if args.positive_experiment else f"weights-{args.weight_experiment}"
+    if args.positive_experiment:
+        base = base.replace("-wa-", f"-{args.positive_experiment.lower()}-")
+    run_output = f"{output_uri}/{args.model_id}/{folder}/{run_id}"
     blockers = _dependency_blockers(source, args.requirements_file)
     hyperparameters = {"model-id": args.model_id, "weight-experiment": args.weight_experiment}
     tags = [{"key": "scenario", "value": "B"}, {"key": "model-id", "value": args.model_id},
             {"key": "model-version", "value": "V2"},
             {"key": "weight-experiment", "value": args.weight_experiment}]
+    if args.positive_experiment:
+        hyperparameters["positive-experiment"] = args.positive_experiment
+        tags.append({"key": "positive-experiment", "value": args.positive_experiment})
     settings = {
+        "positive_experiment": args.positive_experiment,
         "mode": "submit" if args.submit else "review_only", "blockers": blockers,
         "model_id": args.model_id, "weight_experiment": args.weight_experiment,
         "scale_pos_weight": CLASSIFICATION_MODELS[args.model_id]["scale_pos_weight"],
@@ -134,7 +144,7 @@ def main(argv=None):
                    "access": "Athena FOR VERSION AS OF; ctas_approach=False"}
             for name, item in SOURCES.items() if name != "tw_cems"
         },
-        "container_artifact_directory": f"/opt/ml/model/weights-{args.weight_experiment}/{args.model_id}",
+        "container_artifact_directory": f"/opt/ml/model/{folder}/{args.model_id}",
         "spot_training": False, "automatic_job_retry": False,
     }
     print(json.dumps(settings, ensure_ascii=False, indent=2))

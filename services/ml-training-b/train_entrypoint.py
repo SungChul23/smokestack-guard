@@ -6,6 +6,7 @@ from pathlib import Path
 if __package__:
     from .config import BATCH_SIZE, CEMS_INPUT_URI, CLASSIFICATION_MODELS, SOURCE_WEIGHTS
     from .dataset import load_source, _batch_size
+    from .mixed_dataset import validate_positive_experiment
     from .train_classifier import train_classifier
     from .evaluation import select_f2_threshold, evaluate_classifier
     from .artifacts import save_artifacts
@@ -13,23 +14,26 @@ if __package__:
 else:
     from config import BATCH_SIZE, CEMS_INPUT_URI, CLASSIFICATION_MODELS, SOURCE_WEIGHTS
     from dataset import load_source, _batch_size
+    from mixed_dataset import validate_positive_experiment
     from train_classifier import train_classifier
     from evaluation import select_f2_threshold, evaluate_classifier
     from artifacts import save_artifacts
     from monitoring import _log_memory
 
 
-def run_training(model_id, experiment, output_dir, *, source_batches=None):
+def run_training(model_id, experiment, output_dir, *, source_batches=None, positive_experiment=None):
     """실험별 weights-A/B/C/<model_id>/에 저장한다. 기존 경로는 학습 전에 거부한다."""
     if model_id not in CLASSIFICATION_MODELS or experiment not in SOURCE_WEIGHTS:
         raise ValueError("지원하지 않는 모델 또는 출처 가중치 실험입니다")
-    parent = Path(output_dir).resolve() / f"weights-{experiment}"
+    validate_positive_experiment(model_id, experiment, positive_experiment)
+    folder = f"positive-{positive_experiment}" if positive_experiment else f"weights-{experiment}"
+    parent = Path(output_dir).resolve() / folder
     target = parent / model_id
     if target.exists() or target.is_symlink():
         raise FileExistsError(f"기존 결과를 덮어쓸 수 없습니다: {target}")
     if parent.exists() and not parent.is_dir():
         raise ValueError(f"출력 경로가 디렉터리가 아닙니다: {parent}")
-    result = train_classifier(model_id, experiment, source_batches)
+    result = train_classifier(model_id, experiment, source_batches, positive_experiment=positive_experiment)
     model, datasets, metadata = result["model"], result["datasets"], result["metadata"]
     del result
     classes = list(model.classes_)
@@ -73,10 +77,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-id", required=True, choices=tuple(CLASSIFICATION_MODELS))
     parser.add_argument("--weight-experiment", required=True, choices=tuple(SOURCE_WEIGHTS))
+    parser.add_argument("--positive-experiment", choices=("P2", "P5"))
     parser.add_argument("--output-dir", default=os.environ.get("SM_MODEL_DIR"))
     parser.add_argument("--cems-input", default=os.environ.get("SM_CHANNEL_TRAIN", CEMS_INPUT_URI))
     parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
     args = parser.parse_args(argv)
+    validate_positive_experiment(args.model_id, args.weight_experiment, args.positive_experiment)
     if not args.output_dir:
         parser.error("--output-dir 또는 SM_MODEL_DIR가 필요합니다")
     _batch_size(args.batch_size)
@@ -87,7 +93,7 @@ def main(argv=None):
         "ktms_synth": load_source("ktms_synth", batch_size=args.batch_size),
     }
     return run_training(args.model_id, args.weight_experiment, args.output_dir,
-                        source_batches=sources)
+                        source_batches=sources, positive_experiment=args.positive_experiment)
 
 
 if __name__ == "__main__":

@@ -25,7 +25,28 @@ def make_sample_weights(data_source, experiment):
     return data_source.map(SOURCE_WEIGHTS[experiment]).astype("float64").rename("sample_weight")
 
 
-def summarize_train_weights(train, model_id, experiment):
+def validate_positive_experiment(model_id, experiment, positive_experiment):
+    if positive_experiment not in (None, "P2", "P5"):
+        raise ValueError("양성 전용 실험은 P2 또는 P5입니다")
+    if positive_experiment and (model_id != "N2-C" or experiment != "A"):
+        raise ValueError("양성 전용 실험은 N2-C weights-A 기준으로만 허용됩니다")
+
+
+def make_positive_sample_weights(data_source, y, positive_experiment):
+    """출처 가중치와 독립적으로 국내 실측 양성만 P2/P5, 나머지는 1."""
+    validate_positive_experiment("N2-C", "A", positive_experiment)
+    if positive_experiment is None:
+        raise ValueError("P2 또는 P5를 지정해야 합니다")
+    if not isinstance(y, pd.Series) or not data_source.index.equals(y.index):
+        raise ValueError("출처/Label 인덱스가 다릅니다")
+    if not y.isin((0, 1)).all():
+        raise ValueError("분류 Label은 0/1이어야 합니다")
+    weight = make_sample_weights(data_source, "A")
+    weight.loc[data_source.eq("ktms") & y.eq(1)] = int(positive_experiment[1:])
+    return weight
+
+
+def summarize_train_weights(train, model_id, experiment, positive_experiment=None):
     """실제 행별 가중치를 검증하고 출처 비중을 계산한다.
 
     sample_weight_share는 출처 가중치 합의 비중이다.
@@ -41,7 +62,9 @@ def summarize_train_weights(train, model_id, experiment):
         raise ValueError("Train X/y/출처/가중치 인덱스가 다릅니다")
     if not y.isin((0, 1)).all():
         raise ValueError("분류 Label은 0 또는 1이어야 합니다")
-    expected = make_sample_weights(source, experiment)
+    validate_positive_experiment(model_id, experiment, positive_experiment)
+    expected = (make_positive_sample_weights(source, y, positive_experiment)
+                if positive_experiment else make_sample_weights(source, experiment))
     if not weight.equals(expected):
         raise ValueError("실제 sample_weight가 승인된 출처 가중치와 다릅니다")
     scale = CLASSIFICATION_MODELS[model_id]["scale_pos_weight"]
@@ -49,12 +72,17 @@ def summarize_train_weights(train, model_id, experiment):
     for name, row_weight in SOURCE_WEIGHTS[experiment].items():
         mask = source.eq(name)
         n, positive = int(mask.sum()), int(y.loc[mask].eq(1).sum())
+        positive_weight = (int(positive_experiment[1:]) if positive_experiment and name == "ktms"
+                           else row_weight)
         records.append({
             "data_source": name, "rows": n, "positive": positive,
             "positive_ratio": positive / n if n else None,
-            "row_weight": row_weight, "sample_weight_sum": n * row_weight,
-            "negative_weight": row_weight, "positive_weight": row_weight * scale,
-            "combined_label_weight_sum": row_weight * (n - positive + positive * scale),
+            "row_weight": None if positive_weight != row_weight else row_weight,
+            "sample_weight_sum": float(weight.loc[mask].sum()),
+            "positive_sample_weight": positive_weight,
+            "positive_sample_weight_sum": positive * positive_weight,
+            "negative_weight": row_weight, "positive_weight": positive_weight * scale,
+            "combined_label_weight_sum": row_weight * (n - positive) + positive_weight * positive * scale,
         })
     total = len(source)
     weight_total = sum(r["sample_weight_sum"] for r in records)
@@ -69,7 +97,7 @@ def summarize_train_weights(train, model_id, experiment):
     return records
 
 
-def prepare_mixed_datasets(model_id, experiment, source_batches=None):
+def prepare_mixed_datasets(model_id, experiment, source_batches=None, *, positive_experiment=None):
     """세 출처의 검증·분할된 적격 행으로 분류 데이터를 구성한다.
 
     source_batches: 출처별 DataFrame 배치 iterator 사전. None일 때만 기존 로더 사용.
@@ -82,6 +110,7 @@ def prepare_mixed_datasets(model_id, experiment, source_batches=None):
         raise ValueError("지원하는 분류 모델은 N2-C, S2-C입니다")
     if experiment not in SOURCE_WEIGHTS:
         raise ValueError("출처 가중치 실험은 A, B, C 중 하나여야 합니다")
+    validate_positive_experiment(model_id, experiment, positive_experiment)
     if source_batches is None:
         source_batches = {source: load_source(source) for source in SOURCES}
     if set(source_batches) != set(SOURCES):
@@ -134,8 +163,9 @@ def prepare_mixed_datasets(model_id, experiment, source_batches=None):
         }
         del packed
     train = datasets["train"]
-    train["sample_weight"] = make_sample_weights(train["data_source"], experiment)
-    summary = summarize_train_weights(train, model_id, experiment)
+    train["sample_weight"] = (make_positive_sample_weights(train["data_source"], train["y"], positive_experiment)
+                              if positive_experiment else make_sample_weights(train["data_source"], experiment))
+    summary = summarize_train_weights(train, model_id, experiment, positive_experiment)
     if any(record["rows"] == 0 for record in summary):
         raise ValueError("Train에서 적격 행이 없는 출처가 있습니다")
     return {
@@ -147,7 +177,14 @@ def prepare_mixed_datasets(model_id, experiment, source_batches=None):
             "feature_columns": list(FEATURE_COLUMNS), "label_column": "label_entry_60m",
             "source_audit": source_metadata, "train_sources": summary,
             "split_rows": {name: len(data["y"]) for name, data in datasets.items()},
-            "weight_policy": "Train sample_weight=source_weight; positive objective weight=source_weight*scale_pos_weight",
+            "weight_policy": ("Train ktms positive=P2/P5; all other rows=1; positive objective weight=sample_weight*scale_pos_weight"
+                              if positive_experiment else "Train sample_weight=source_weight; positive objective weight=source_weight*scale_pos_weight"),
             "evaluation_weighted": False,
+            "positive_experiment": positive_experiment,
+            "positive_weight_audit": {
+                "target_rows": int((train["data_source"].eq("ktms") & train["y"].eq(1)).sum()),
+                "target_sample_weight_sum": float(train["sample_weight"].loc[train["data_source"].eq("ktms") & train["y"].eq(1)].sum()),
+                "total_sample_weight_sum": float(train["sample_weight"].sum()),
+            },
         },
     }
