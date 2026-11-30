@@ -128,7 +128,7 @@ locals {
       timeout = 120
       vpc     = true
       layers  = [var.pandas_layer_arn, data.aws_lambda_layer_version.pg8000.arn] # db.py가 pandas를 import
-      env     = { DB_USER = "tms_inference" }
+      env     = { DB_USER = "tms_inference", CODE_URI = var.inference_code_uri }
     }
   }
 }
