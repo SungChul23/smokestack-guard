@@ -127,8 +127,8 @@ locals {
       memory  = 512
       timeout = 120
       vpc     = true
-      layers  = [var.pandas_layer_arn, data.aws_lambda_layer_version.pg8000.arn] # db.py가 pandas를 import
-      env     = { DB_USER = "tms_inference", CODE_URI = var.inference_code_uri }
+      layers  = [var.pandas_layer_arn, data.aws_lambda_layer_version.pg8000.arn]                                                # db.py가 pandas를 import
+      env     = merge({ DB_USER = "tms_inference" }, var.inference_code_uri == "" ? {} : { CODE_URI = var.inference_code_uri }) # 빈 값은 Lambda가 저장하지 않아 매번 바뀜으로 잡힘
     }
   }
 }

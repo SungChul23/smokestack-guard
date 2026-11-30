@@ -34,8 +34,8 @@
 - [X] T016 [US1] `save.py`: IAM 인증 접속(012 `db.connect`), `ml.run`·`ml.decision` UPSERT
 - [X] T017 [US1] `state_machine.tf`: Precheck → Features → Invoke → Decide → CheckDb → Save → NotifyStage → Commit, 실패 → NotifyFailure, 단계 변경 SNS `tms-inference-stage` + `alert_email` 구독, 예약 `cron(20,50 * * * ? *)` Asia/Seoul `DISABLED` 기본, 상태 머신·예약 역할, 실행 실패 알람 → 운영 SNS; `outputs.tf`(상태 머신 ARN, 결과 버킷, 단계 토픽, 활성 엔드포인트)
 - [X] T018 [US1] `terraform fmt -recursive`·`validate`
-- [ ] T019 사람: quickstart §1 `migrate` → §2 plan(SageMaker 0개)·apply
-- [ ] T020 사람: quickstart §3 수동 실행 `{"force": true}` 2회 + `force` 없이 1회 → SC-001·SC-002·SC-006·SC-007
+- [X] T019 사람: quickstart §1 `migrate` → §2 plan(SageMaker 0개)·apply
+- [X] T020 사람: quickstart §3 수동 실행 `{"force": true}` 2회 + `force` 없이 1회 → SC-001·SC-002·SC-006·SC-007
 
 ## Phase 4: User Story 2 — 피처가 학습과 같은 규칙으로 계산된다 (P1)
 
