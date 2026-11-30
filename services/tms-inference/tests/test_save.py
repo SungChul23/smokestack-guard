@@ -44,7 +44,7 @@ ROWS = [
 def test_writes_run_then_decisions_in_one_transaction(fake_s3):
     conn = FakeConn()
     out = save.handler(_event(_decisions(fake_s3, ROWS)), s3=fake_s3, conn=conn)
-    assert out == {"saved": 2, "n_changed": 0, "changed": []}
+    assert out == {"saved": 2, "n_predictions": 0, "n_changed": 0, "changed": []}
     verbs = [c[0] for c in conn.calls]
     assert verbs[0] == ["BEGIN"] and verbs[-1] == ["COMMIT"]
     assert verbs[1][:3] == ["INSERT", "INTO", "ml.run"] and verbs[2][:3] == ["INSERT", "INTO", "ml.decision"]
@@ -104,3 +104,35 @@ def test_many_changes_are_capped_in_payload(fake_s3):
 def test_no_message_when_nothing_changed(fake_s3):
     out = save.handler(_event(_decisions(fake_s3, ROWS)), s3=fake_s3, conn=FakeConn())
     assert "message" not in out
+
+
+def test_predictions_and_explanations_are_saved(fake_s3):
+    body = {"model_id": "N3-C", "predictions": [
+        {"stack_key": "서울|공장|1", "item": "nox", "measured_at": T, "entry_prob_60m": 0.42, "pred_level_60m": "경고",
+         "explanation": [{"feature": "ratio_slope_3h", "contribution": 0.12, "value": 3.4},
+                         {"feature": "ratio_diff_30m", "contribution": 0.08, "value": float("nan")}]}]}
+    p_uri = common.put_json(fake_s3, common.RESULTS_BUCKET, common.gold_key("predictions", RUN, "nox_clf.json"),
+                            {**body, "predictions": [{**body["predictions"][0],
+                                                      "explanation": [body["predictions"][0]["explanation"][0]]}]})
+    event = _event(_decisions(fake_s3, ROWS), invoke={"slots": {"nox_clf": {"status": "ok", "uri": p_uri}}, "result": "ok"})
+    conn = FakeConn()
+    out = save.handler(event, s3=fake_s3, conn=conn)
+    assert out["n_predictions"] == 1
+    calls = {" ".join(c[0]): c[1] for c in conn.calls}
+    pred = json.loads(calls["INSERT INTO ml.prediction"]["rows"])
+    assert pred == [{"stack_key": "서울|공장|1", "item": "nox", "measured_at": T, "slot": "nox_clf", "model_id": "N3-C",
+                     "values": {"entry_prob_60m": 0.42, "pred_level_60m": "경고"}}]  # 판정 칸도 참고로 보관
+    assert calls["DELETE FROM ml.explanation"] == {"as_of": T, "slot": "nox_clf"}
+    expl = json.loads(calls["INSERT INTO ml.explanation"]["rows"])
+    assert expl[0]["rank"] == 1 and expl[0]["feature"] == "ratio_slope_3h"
+
+
+def test_prediction_rows_nan_becomes_null():
+    preds, expl = save.prediction_rows({"nox_clf": {"model_id": "m", "predictions": [
+        {"stack_key": "a", "item": "nox", "measured_at": T, "explanation": [{"feature": "x", "contribution": float("nan")}]}]}})
+    assert expl["nox_clf"][0]["contribution"] is None and preds[0]["values"] == {}
+
+
+def test_failed_or_skipped_slot_results():
+    assert save.run_result({"slots": {"nox_clf": {"status": "ok"}, "sox_clf": {"status": "skipped"}}}) == "ok"
+    assert save.run_result({"slots": {"nox_clf": {"status": "failed"}}, "result": "failed"}) == "partial"

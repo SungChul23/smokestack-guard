@@ -57,11 +57,11 @@
 
 **Independent Test**: 코드 비움 → plan 0개. `-var`로 코드 + 슬롯 1개 → 모델·설정·엔드포인트·로그 그룹 각 1개(apply는 하지 않음).
 
-- [ ] T027 [US4] `sagemaker.tf`: 실행 역할(슬롯 모델 경로·결과 `code/*` 읽기, ECR, 엔드포인트 로그), 활성 슬롯별 `aws_sagemaker_model`(`SAGEMAKER_SUBMIT_DIRECTORY`·`SAGEMAKER_PROGRAM`), 서버리스 설정(이름 해시, `create_before_destroy`), 엔드포인트 `tms-inference-<슬롯>`, 로그 그룹 14일
-- [ ] T028 [P] [US4] `tests/test_invoke.py`(추가): 슬롯 항목·`inference_eligible` 행만, 500행씩, 요청이 계약 §2 모양, 응답 행 수 다르면 그 슬롯 `failed`·다른 슬롯 계속, 일시 오류 3회 재시도, 응답 원문 `gold/predictions/…/<slot>.json`
-- [ ] T029 [US4] `invoke.py`: 호출 경로(계약 §2·§3)
-- [ ] T030 [US4] 저장 확장: `save.py`가 `ml.prediction`(응답 행 → `values`)·`ml.explanation` UPSERT, `tests/test_save.py` 추가
-- [ ] T031 [US4] fmt·validate, 코드 비움 plan(0개)과 `-var` 슬롯 1개 plan 결과 기록
+- [X] T027 [US4] `sagemaker.tf`: 실행 역할(슬롯 모델 경로·결과 `code/*` 읽기, ECR, 엔드포인트 로그), 활성 슬롯별 `aws_sagemaker_model`(`SAGEMAKER_SUBMIT_DIRECTORY`·`SAGEMAKER_PROGRAM`), 서버리스 설정(이름 해시, `create_before_destroy`), 엔드포인트 `tms-inference-<슬롯>`, 로그 그룹 14일
+- [X] T028 [P] [US4] `tests/test_invoke.py`(추가): 슬롯 항목·`inference_eligible` 행만, 500행씩, 요청이 계약 §2 모양, 응답 행 수 다르면 그 슬롯 `failed`·다른 슬롯 계속, 일시 오류 3회 재시도, 응답 원문 `gold/predictions/…/<slot>.json`
+- [X] T029 [US4] `invoke.py`: 호출 경로(계약 §2·§3)
+- [X] T030 [US4] 저장 확장: `save.py`가 `ml.prediction`(응답 행 → `values`)·`ml.explanation` UPSERT, `tests/test_save.py` 추가
+- [X] T031 [US4] fmt·validate, 코드 비움 plan(0개, Lambda 2개 코드만 → apply 2026-11-30)과 슬롯 1개 plan(`-var-file`: 역할·정책·로그 그룹·모델·서버리스 설정·엔드포인트 6개 + SLOTS·CODE_URI 환경 변수, apply 안 함)
 
 ## Phase 7: User Story 5 — 로그와 실행 결과를 로그 검색에서 본다 (P2)
 

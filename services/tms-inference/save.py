@@ -3,6 +3,7 @@
 판정 파일(정본, gold/decisions/)을 화면용 복사본 ml.*에 옮긴다. 판정은 여기서 하지 않는다(④ decide).
 - ml.run: 실행마다 1행
 - ml.decision: (기준 시각, 굴뚝, 항목)마다 1행, 다시 실행하면 덮어씀
+- ml.prediction·ml.explanation: 모델 응답(슬롯별, gold/predictions/)과 설명(SHAP). 모델이 붙은 뒤에만 채워짐
 - ml.alert_sent: 단계가 오른 굴뚝·항목을 (굴뚝, 항목, 기준 시각)마다 한 번만 → 알림 대상(changed)
 한 번의 문장으로 넣는다(jsonb_to_recordset). 같은 실행을 다시 넣어도 결과는 같다.
 상태 머신이 RDS 존재·상태를 먼저 확인하고 db_host를 넣어 부른다(012와 같음).
@@ -89,15 +90,54 @@ def alert_message(as_of: str, run_id: str, changed: list[dict], total: int, rati
     return "\n".join(lines)
 
 
+PREDICTION_SQL = """
+INSERT INTO ml.prediction (measured_at, stack_key, item, slot, run_id, model_id, "values", written_at)
+SELECT r.measured_at, r.stack_key, r.item, r.slot, :run_id, r.model_id, COALESCE(r."values", '{}'::jsonb), now()
+FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS r(
+  measured_at timestamp, stack_key text, item text, slot text, model_id text, "values" jsonb)
+ON CONFLICT (measured_at, stack_key, item, slot) DO UPDATE SET
+  run_id = EXCLUDED.run_id, model_id = EXCLUDED.model_id, "values" = EXCLUDED."values", written_at = EXCLUDED.written_at
+"""
+
+# 다시 실행하면 설명 순위 수가 달라질 수 있어 그 칸·슬롯의 설명을 지우고 새로 넣는다
+EXPLANATION_DELETE_SQL = "DELETE FROM ml.explanation WHERE measured_at = CAST(:as_of AS timestamp) AND slot = :slot"
+EXPLANATION_SQL = """
+INSERT INTO ml.explanation (measured_at, stack_key, item, slot, rank, feature, contribution, value)
+SELECT r.measured_at, r.stack_key, r.item, r.slot, r.rank, r.feature, r.contribution, r.value
+FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS r(
+  measured_at timestamp, stack_key text, item text, slot text, rank smallint, feature text,
+  contribution double precision, value double precision)
+"""
+
+KEY_FIELDS = ("stack_key", "item", "measured_at")
+
+
+def prediction_rows(predictions: dict[str, dict]) -> tuple[list[dict], dict[str, list[dict]]]:
+    """슬롯별 응답 → (ml.prediction 행, {slot: ml.explanation 행}). 키·설명 밖의 칸은 values에 그대로."""
+    preds, expl = [], {}
+    for slot, body in sorted(predictions.items()):
+        model_id = body.get("model_id")
+        rows = expl.setdefault(slot, [])
+        for p in body.get("predictions", []):
+            key = {k: p[k] for k in KEY_FIELDS}
+            values = {k: v for k, v in p.items() if k not in KEY_FIELDS and k != "explanation"}
+            preds.append({**key, "slot": slot, "model_id": model_id, "values": values})
+            for rank, e in enumerate(p.get("explanation") or [], start=1):
+                rows.append({**key, "slot": slot, "rank": rank, "feature": str(e.get("feature")),
+                             "contribution": common.num(e.get("contribution")), "value": common.num(e.get("value"))})
+    return preds, expl
+
+
 def run_result(invoke: dict) -> str:
+    """ml.run.result: 슬롯이 없으면 skipped_no_model, 하나라도 실패면 partial (행이 없어 건너뛴 슬롯은 실패가 아님)."""
     if invoke.get("result") == "skipped_no_model":
         return "skipped_no_model"
     statuses = [s.get("status") for s in (invoke.get("slots") or {}).values()]
-    return "partial" if any(st != "ok" for st in statuses) else "ok"
+    return "partial" if any(st not in ("ok", "skipped") for st in statuses) else "ok"
 
 
-def write(conn, event: dict, decisions: dict) -> dict:
-    """ml.run → ml.decision 순서로 한 트랜잭션에 쓴다."""
+def write(conn, event: dict, decisions: dict, predictions: dict[str, dict] | None = None) -> dict:
+    """ml.run → ml.decision → ml.prediction·explanation → 단계 상승, 한 트랜잭션."""
     rows = decisions["rows"]
     invoke = event.get("invoke") or {}
     conn.run("BEGIN")
@@ -120,13 +160,21 @@ def write(conn, event: dict, decisions: dict) -> dict:
         changed = []
         if rows:
             conn.run(DECISION_SQL, run_id=event["run_id"], rows=json.dumps(rows, ensure_ascii=False))
+            preds, expl = prediction_rows(predictions or {})
+            if preds:
+                conn.run(PREDICTION_SQL, run_id=event["run_id"], rows=json.dumps(preds, ensure_ascii=False))
+            for slot, erows in expl.items():
+                conn.run(EXPLANATION_DELETE_SQL, as_of=decisions["as_of"], slot=slot)
+                if erows:
+                    conn.run(EXPLANATION_SQL, rows=json.dumps(erows, ensure_ascii=False))
             got = conn.run(ALERT_SQL, as_of=decisions["as_of"], run_id=event["run_id"]) or []
             changed = [dict(zip(("stack_key", "item", "prev_stage", "stage", "rule"), r)) for r in got]
         conn.run("COMMIT")
     except Exception:
         conn.run("ROLLBACK")
         raise
-    out = {"saved": len(rows), "n_changed": len(changed), "changed": changed[:MAX_LISTED]}
+    out = {"saved": len(rows), "n_predictions": len(prediction_rows(predictions or {})[0]),
+           "n_changed": len(changed), "changed": changed[:MAX_LISTED]}
     if changed:
         ratios = {(r["stack_key"], r["item"]): r["ratio_pct"] for r in rows}
         out["message"] = alert_message(decisions["as_of"], event["run_id"], changed[:MAX_LISTED], len(changed), ratios)
@@ -142,16 +190,20 @@ def handler(event, context=None, s3=None, conn=None):
     decisions = common.get_json(s3, *common.split_uri(event["decisions_uri"]))
     if decisions is None:
         raise RuntimeError(f"판정 파일이 없다: {event['decisions_uri']}")
+    predictions = {}
+    for slot, info in ((event.get("invoke") or {}).get("slots") or {}).items():
+        if info.get("status") == "ok" and info.get("uri"):
+            predictions[slot] = common.get_json(s3, *common.split_uri(info["uri"])) or {}
     own = conn is None
     if own:
         import db
 
         conn = db.connect(event["db_host"], int(event.get("db_port", 5432)), DB_USER)
     try:
-        out = write(conn, event, decisions)
+        out = write(conn, event, decisions, predictions)
     finally:
         if own:
             conn.close()
-    common.log("save", run_id=event["run_id"], saved=out["saved"], n_changed=out["n_changed"],  # "changed"는 수집기 로그가 참·거짓으로 써서 OpenSearch 칸 형이 충돌
+    common.log("save", run_id=event["run_id"], saved=out["saved"], n_predictions=out["n_predictions"], n_changed=out["n_changed"],  # "changed"는 수집기 로그가 참·거짓으로 써서 OpenSearch 칸 형이 충돌
                ms=round((time.monotonic() - t0) * 1000))
     return out
