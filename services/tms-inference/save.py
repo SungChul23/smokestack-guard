@@ -3,6 +3,7 @@
 판정 파일(정본, gold/decisions/)을 화면용 복사본 ml.*에 옮긴다. 판정은 여기서 하지 않는다(④ decide).
 - ml.run: 실행마다 1행
 - ml.decision: (기준 시각, 굴뚝, 항목)마다 1행, 다시 실행하면 덮어씀
+- ml.alert_sent: 단계가 오른 굴뚝·항목을 (굴뚝, 항목, 기준 시각)마다 한 번만 → 알림 대상(changed)
 한 번의 문장으로 넣는다(jsonb_to_recordset). 같은 실행을 다시 넣어도 결과는 같다.
 상태 머신이 RDS 존재·상태를 먼저 확인하고 db_host를 넣어 부른다(012와 같음).
 """
@@ -45,6 +46,49 @@ ON CONFLICT (measured_at, stack_key, item) DO UPDATE SET
 """
 
 
+# 단계 상승 판정과 알림 중복 방지 (FR-023·FR-024, data-model §5).
+# 이번 기준 시각의 판정을, 같은 굴뚝·항목의 "직전 판단 보류가 아닌 판정"과 비교한다.
+# 판단 보류는 비교하지 않는다(보류 → 위험처럼 데이터가 돌아온 뒤 오른 경우는 보류 전 판정과 비교).
+# 직전 판정이 없으면(처음 본 굴뚝) 알리지 않는다. ml.alert_sent에 새로 들어간 행만 돌려준다.
+ALERT_SQL = """
+WITH cur AS (
+  SELECT stack_key, item, measured_at, stage, rule, ratio_pct
+  FROM ml.decision
+  WHERE measured_at = CAST(:as_of AS timestamp) AND stage <> '판단 보류'
+), prev AS (
+  SELECT DISTINCT ON (d.stack_key, d.item) d.stack_key, d.item, d.stage
+  FROM ml.decision d
+  JOIN cur ON cur.stack_key = d.stack_key AND cur.item = d.item
+  WHERE d.measured_at < cur.measured_at AND d.stage <> '판단 보류'
+  ORDER BY d.stack_key, d.item, d.measured_at DESC
+), up AS (
+  SELECT cur.*, prev.stage AS prev_stage
+  FROM cur JOIN prev ON prev.stack_key = cur.stack_key AND prev.item = cur.item
+  WHERE array_position(ARRAY['정상','주의','경고','위험','초과']::text[], cur.stage)
+      > array_position(ARRAY['정상','주의','경고','위험','초과']::text[], prev.stage)
+)
+INSERT INTO ml.alert_sent (stack_key, item, measured_at, prev_stage, stage, rule, run_id, sent_at)
+SELECT stack_key, item, measured_at, prev_stage, stage, rule, :run_id, now() FROM up
+ON CONFLICT (stack_key, item, measured_at) DO NOTHING
+RETURNING stack_key, item, prev_stage, stage, rule
+"""
+
+MAX_LISTED = 50  # 메일·상태 머신 페이로드(256KB)를 넘지 않게 목록은 앞 50개만, 수는 전부
+
+
+def alert_message(as_of: str, run_id: str, changed: list[dict], total: int, ratios: dict) -> str:
+    """사람이 읽는 알림 본문. 높은 단계부터."""
+    order = {s: i for i, s in enumerate(common.STAGES)}
+    lines = [f"기준 시각 {as_of.replace('T', ' ')[:16]} 판정에서 단계가 오른 굴뚝·항목 {total}개 (실행 {run_id})", ""]
+    for c in sorted(changed, key=lambda c: (-order[c["stage"]], c["stack_key"], c["item"])):
+        ratio = ratios.get((c["stack_key"], c["item"]))
+        now = f", 현재 {ratio:.1f}%" if ratio is not None else ""
+        lines.append(f"[{c['stage']}] {c['stack_key']} {c['item'].upper()}: {c['prev_stage']} → {c['stage']} ({c['rule']}{now})")
+    if total > len(changed):
+        lines.append(f"… 외 {total - len(changed)}개는 ml.alert_sent에서 확인")
+    return "\n".join(lines)
+
+
 def run_result(invoke: dict) -> str:
     if invoke.get("result") == "skipped_no_model":
         return "skipped_no_model"
@@ -73,13 +117,20 @@ def write(conn, event: dict, decisions: dict) -> dict:
             result=run_result(invoke),
             decisions_uri=event["decisions_uri"],
         )
+        changed = []
         if rows:
             conn.run(DECISION_SQL, run_id=event["run_id"], rows=json.dumps(rows, ensure_ascii=False))
+            got = conn.run(ALERT_SQL, as_of=decisions["as_of"], run_id=event["run_id"]) or []
+            changed = [dict(zip(("stack_key", "item", "prev_stage", "stage", "rule"), r)) for r in got]
         conn.run("COMMIT")
     except Exception:
         conn.run("ROLLBACK")
         raise
-    return {"saved": len(rows), "changed": []}  # 단계 상승·알림 중복 방지는 US6(T034·T035)
+    out = {"saved": len(rows), "n_changed": len(changed), "changed": changed[:MAX_LISTED]}
+    if changed:
+        ratios = {(r["stack_key"], r["item"]): r["ratio_pct"] for r in rows}
+        out["message"] = alert_message(decisions["as_of"], event["run_id"], changed[:MAX_LISTED], len(changed), ratios)
+    return out
 
 
 def handler(event, context=None, s3=None, conn=None):
@@ -101,6 +152,6 @@ def handler(event, context=None, s3=None, conn=None):
     finally:
         if own:
             conn.close()
-    common.log("save", run_id=event["run_id"], saved=out["saved"], changed=len(out["changed"]),
+    common.log("save", run_id=event["run_id"], saved=out["saved"], n_changed=out["n_changed"],  # "changed"는 수집기 로그가 참·거짓으로 써서 OpenSearch 칸 형이 충돌
                ms=round((time.monotonic() - t0) * 1000))
     return out

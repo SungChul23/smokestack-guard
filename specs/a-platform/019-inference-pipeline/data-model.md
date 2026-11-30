@@ -148,11 +148,13 @@ PK `(stack_key, item, measured_at)`, 칸 `prev_stage`, `stage`, `rule`, `run_id`
 | `tms_inference` (새, IAM 인증) | `ml` 읽기·쓰기, `ref`·`obs` 읽기 |
 | `tms_app` (D) | `ml` 읽기(뷰 포함) |
 
-## 5. 단계 변경 판정 (저장 단계)
+## 5. 단계 변경 판정 (저장 단계, `save.ALERT_SQL`)
 
-- 굴뚝·항목마다 이번 판정 단계와 **직전 기준 시각**(`ml.decision`에서 `measured_at < 이번`인 가장 최근 행)의 단계를 비교한다.
+- 굴뚝·항목마다 이번 판정 단계와 **직전의 "판단 보류가 아닌" 판정**(`ml.decision`에서 `measured_at < 이번`이고 `stage <> '판단 보류'`인 가장 최근 행)을 비교한다.
 - 순서 `정상(0) < 주의(1) < 경고(2) < 위험(3) < 초과(4)`. 이번이 더 높고 `ml.alert_sent`에 새로 들어간 행만 알림.
-- "판단 보류"는 비교하지 않는다(어느 쪽이든 알림 없음). 직전 행이 없으면(첫 판정) 알림 없음.
+- "판단 보류"는 비교하지 않는다. 이번이 보류면 알림 없음. 보류를 건너뛰고 비교하므로 "정상 → 보류 → 위험"은 정상 → 위험으로 알린다(데이터가 돌아온 뒤 오른 경우를 놓치지 않게).
+- 판단 보류가 아닌 직전 판정이 없으면(처음 본 굴뚝) 알림 없음. 첫 실행에 알림이 몰리지 않게 한다.
+- 알림 본문은 저장 단계가 만든다: 높은 단계부터 한 줄씩(`[위험] 지역|사업장|배출구 NOX: 주의 → 위험 (규칙, 현재 %)`), 최대 50줄, 나머지는 개수만. 전체 수는 `n_changed`.
 
 ## 6. 상태 머신 입력·출력
 
@@ -164,4 +166,4 @@ PK `(stack_key, item, measured_at)`, 칸 `prev_stage`, `stage`, `rule`, `run_id`
 | features | `{run_id, as_of, features_uri, n_targets, n_eligible}` |
 | invoke | `{slots: {slot: {status, rows, uri, model_id}}, result}` |
 | decide | `{decisions_uri, rules_version, stage_counts}` |
-| save | `{changed: [{stack_key, item, prev_stage, stage, rule}], saved}` |
+| save | `{saved, n_changed, changed: [{stack_key, item, prev_stage, stage, rule}] (최대 50), message?}` |

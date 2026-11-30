@@ -140,8 +140,8 @@ locals {
         Resource = "arn:aws:states:::sns:publish"
         Parameters = {
           TopicArn    = aws_sns_topic.stage.arn
-          Subject     = "[tms] 경고 단계 상승"
-          "Message.$" = "States.Format('기준 시각 {} 판정에서 단계가 오른 굴뚝·항목입니다 (실행 {}).\n\n{}', $.features.Payload.as_of, $.features.Payload.run_id, States.JsonToString($.save.Payload.changed))"
+          Subject     = "[tms] 굴뚝 경고 단계 상승"
+          "Message.$" = "$.save.Payload.message" # save가 만든 본문(높은 단계부터, 최대 50개)
         }
         ResultPath = null
         Catch      = local.to_failure

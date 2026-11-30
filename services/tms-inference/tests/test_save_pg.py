@@ -56,3 +56,23 @@ def test_save_upserts_and_outcome_view(pg, fake_s3):
                t=T, m=minutes, r=ratio)
     out = pg.run("SELECT actual_max_ratio_60m, actual_entry_60m, actual_ratio_60m FROM ml.v_decision_outcome")
     assert out == [[92.0, True, 92.0]]
+
+
+def _save(pg, s3, run_id, as_of, stages):
+    rows = [{"stack_key": f"서울|공장|{k}", "item": "nox", "measured_at": as_of, "stage": st, "rule": "r",
+             "rules_version": "v0", "ratio_pct": 50.0, "entry_prob_60m": None, "pred_ratio_60m": None, "model_ids": {}}
+            for k, st in stages.items()]
+    uri = common.put_json(s3, common.RESULTS_BUCKET, common.gold_key("decisions", run_id),
+                          {"run_id": run_id, "as_of": as_of, "rules_version": "v0", "slots": {}, "rows": rows})
+    return save.handler({"run_id": run_id, "decisions_uri": uri, "started_at": "2026-11-30T01:05:00Z",
+                         "invoke": {"result": "skipped_no_model"}, "decide": {}}, s3=s3, conn=pg)
+
+
+def test_stage_rise_rules_on_real_sql(pg, fake_s3):
+    _save(pg, fake_s3, "20261130T1000-a", "2026-11-30T10:00:00", {"1": "정상", "2": "경고", "3": "정상", "4": "주의"})
+    _save(pg, fake_s3, "20261130T1030-a", "2026-11-30T10:30:00", {"1": "주의", "2": "주의", "3": "판단 보류", "4": "주의", "5": "위험"})
+    out = _save(pg, fake_s3, "20261130T1100-a", "2026-11-30T11:00:00", {"1": "주의", "3": "위험", "4": "판단 보류"})
+    # 1: 주의→주의 변화 없음 / 3: 보류 뒤 위험 → 보류 전 정상과 비교해 상승 / 4: 보류는 비교 안 함
+    assert [(c["stack_key"][-1], c["prev_stage"], c["stage"]) for c in out["changed"]] == [("3", "정상", "위험")]
+    again = _save(pg, fake_s3, "20261130T1100-b", "2026-11-30T11:00:00", {"1": "주의", "3": "위험", "4": "판단 보류"})
+    assert again["changed"] == []  # 같은 기준 시각 다시 → 알림 한 번만

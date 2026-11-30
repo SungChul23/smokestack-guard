@@ -11,14 +11,14 @@ T = "2026-11-30T13:30:00"
 
 
 class FakeConn:
-    def __init__(self, fail_on=None):
-        self.calls, self.fail_on = [], fail_on
+    def __init__(self, fail_on=None, alerts=None):
+        self.calls, self.fail_on, self.alerts = [], fail_on, alerts or []
 
     def run(self, sql, **kw):
         self.calls.append((sql.strip().split()[0:3], kw))
         if self.fail_on and self.fail_on in sql:
             raise RuntimeError("db error")
-        return []
+        return self.alerts if "ml.alert_sent" in sql else []
 
 
 def _decisions(s3, rows):
@@ -44,7 +44,7 @@ ROWS = [
 def test_writes_run_then_decisions_in_one_transaction(fake_s3):
     conn = FakeConn()
     out = save.handler(_event(_decisions(fake_s3, ROWS)), s3=fake_s3, conn=conn)
-    assert out == {"saved": 2, "changed": []}
+    assert out == {"saved": 2, "n_changed": 0, "changed": []}
     verbs = [c[0] for c in conn.calls]
     assert verbs[0] == ["BEGIN"] and verbs[-1] == ["COMMIT"]
     assert verbs[1][:3] == ["INSERT", "INTO", "ml.run"] and verbs[2][:3] == ["INSERT", "INTO", "ml.decision"]
@@ -53,6 +53,7 @@ def test_writes_run_then_decisions_in_one_transaction(fake_s3):
     assert run_kw["n_targets"] == 2 and run_kw["as_of"] == T
     assert json.loads(run_kw["stage_counts"]) == {"정상": 1, "판단 보류": 1}
     assert json.loads(conn.calls[2][1]["rows"]) == ROWS
+    assert conn.calls[3][1] == {"as_of": T, "run_id": RUN}  # 단계 상승 판정 (같은 트랜잭션)
 
 
 def test_same_run_twice_sends_same_statements(fake_s3):
@@ -78,3 +79,28 @@ def test_rollback_on_error(fake_s3):
 ])
 def test_run_result(invoke, want):
     assert save.run_result(invoke) == want
+
+
+def test_stage_rise_returns_changed_and_readable_message(fake_s3):
+    alerts = [["서울|공장|1", "nox", "정상", "주의", "current_caution"],
+              ["서울|공장|3", "sox", "경고", "초과", "current_exceed"]]
+    rows = ROWS + [{**ROWS[0], "stack_key": "서울|공장|3", "item": "sox", "stage": "초과", "ratio_pct": 104.2}]
+    out = save.handler(_event(_decisions(fake_s3, rows)), s3=fake_s3, conn=FakeConn(alerts=alerts))
+    assert out["n_changed"] == 2 and out["changed"][1] == {
+        "stack_key": "서울|공장|3", "item": "sox", "prev_stage": "경고", "stage": "초과", "rule": "current_exceed"}
+    lines = out["message"].split("\n")
+    assert lines[0].startswith("기준 시각 2026-11-30 13:30 판정에서 단계가 오른 굴뚝·항목 2개")
+    assert lines[2] == "[초과] 서울|공장|3 SOX: 경고 → 초과 (current_exceed, 현재 104.2%)"  # 높은 단계부터
+    assert lines[3] == "[주의] 서울|공장|1 NOX: 정상 → 주의 (current_caution, 현재 40.0%)"
+
+
+def test_many_changes_are_capped_in_payload(fake_s3):
+    alerts = [[f"서울|공장|{i}", "nox", "정상", "주의", "current_caution"] for i in range(120)]
+    out = save.handler(_event(_decisions(fake_s3, ROWS)), s3=fake_s3, conn=FakeConn(alerts=alerts))
+    assert out["n_changed"] == 120 and len(out["changed"]) == save.MAX_LISTED
+    assert out["message"].endswith("… 외 70개는 ml.alert_sent에서 확인")
+
+
+def test_no_message_when_nothing_changed(fake_s3):
+    out = save.handler(_event(_decisions(fake_s3, ROWS)), s3=fake_s3, conn=FakeConn())
+    assert "message" not in out
