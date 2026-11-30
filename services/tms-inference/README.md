@@ -1,0 +1,41 @@
+# tms-inference — 추론 파이프라인 틀 (A, spec 019)
+
+30분마다 실측 K-TMS 최신 값으로 피처를 만들고, 채워진 모델 슬롯의 SageMaker 서버리스 엔드포인트를 부르고, **규칙 파일로 최종 판정**을 내려 저장한다. **추론 로직(`inference.py`)은 이 폴더에 없다.** E가 작성해 결과 버킷 `code/<버전>/`에 올리고, Terraform 변수로 위치만 넘긴다.
+
+```
+예약(:20·:50, 처음 꺼짐) → 상태 머신 tms-inference
+  ① precheck  수집기 상태 vs 추론 상태 → 새 데이터 없으면 종료
+  ② features  Bronze 최근 4시간 → C to_silver → C to_inference_features(PR #61)
+              → 기준 시각의 nox·sox 전부(데이터 부족·상태 이상 포함) → gold/features/
+  ③ invoke    활성 슬롯 엔드포인트 호출(없으면 건너뜀) → 응답 원문 gold/predictions/
+              모델은 확률·예측값·설명만 돌려준다
+  ④ decide    규칙 파일(rules.json)로 최종 판정 → gold/decisions/
+              정상·주의·경고·위험·초과·판단 보류 + 이유(규칙 이름)·규칙 버전·모델 버전
+  ⑤ save      RDS ml.* 저장, 단계가 오른 굴뚝만 알림 대상 (VPC)
+  → 단계 변경 SNS → state/latest.json 기록
+```
+
+결과 버킷: `smokestack-tms-inference-952900391026` (`gold/`가 정본, RDS `ml`은 복사본).
+
+| 파일 | 역할 |
+|---|---|
+| `common.py` | S3 JSON 읽고 쓰기, run_id, gold 경로, 요약 로그, 단계 순서 |
+| `precheck.py` · `features.py` · `invoke.py` · `decide.py` · `save.py` | Lambda 5개 (진입점 `handler`) |
+| `rules.json` | 판정 규칙. 위에서부터 처음 맞는 규칙으로 정한다. **내용(임계값·구간·순서)은 E가 PR로 바꾼다** |
+
+피처 단계는 `services/dashboard-load/load.py`(012 Bronze 읽기)와 `services/tms-silver/ktms_pipeline.py`를 zip에 함께 넣고, C 규칙은 레이어로 받는다. 같은 규칙을 이 폴더에 다시 만들지 않는다.
+
+## 시험
+
+```bash
+cd services/tms-inference
+../dashboard-load/.venv/bin/python -m pytest -q
+```
+
+가짜 S3·가짜 엔드포인트 응답으로 규칙만 본다. 실제 확인은 [quickstart](../../specs/a-platform/019-inference-pipeline/quickstart.md).
+
+## 관련 문서
+
+- 멘토 자료 비교·결정 근거: [research.md R0](../../specs/a-platform/019-inference-pipeline/research.md)
+- 엔드포인트 요청·응답 약속(A ↔ E): [contracts/inference-endpoint.md](../../specs/a-platform/019-inference-pipeline/contracts/inference-endpoint.md)
+- 표·파일·규칙 파일 모양: [data-model.md](../../specs/a-platform/019-inference-pipeline/data-model.md)

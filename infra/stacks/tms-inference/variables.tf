@@ -1,0 +1,116 @@
+variable "raw_bucket_name" {
+  description = "원본 버킷 (tms_cleansys/ 읽기만)"
+  type        = string
+  default     = "smokestack-tms-raw-952900391026"
+}
+
+variable "results_bucket_name" {
+  description = "추론 결과 버킷(이 스택이 만든다). gold/ 판정·예측·피처, state/, code/ (research R12)"
+  type        = string
+  default     = "smokestack-tms-inference-952900391026"
+}
+
+variable "model_bucket_name" {
+  description = "E의 학습 결과(model.tar.gz)가 있는 버킷. 읽기만 한다(SageMaker 실행 역할)"
+  type        = string
+  default     = "sagemaker-ap-northeast-2-952900391026"
+}
+
+variable "features_retention_days" {
+  description = "gold/features/ 보관 일수. 피처는 원본에서 다시 계산할 수 있다. 판정·예측은 지우지 않는다(FR-025)"
+  type        = number
+  default     = 90
+}
+
+variable "pandas_layer_arn" {
+  description = "AWS SDK for pandas 관리형 레이어(Python 3.12) ARN. 012·010과 같은 값"
+  type        = string
+  default     = "arn:aws:lambda:ap-northeast-2:336392948345:layer:AWSSDKPandas-Python312:18"
+}
+
+variable "rules_layer_name" {
+  description = "C의 규칙 패키지(src/smokestack_guard) 레이어 이름. tms-silver 스택이 만든 최신 버전을 쓴다(PR #61 추론용 피처 포함)"
+  type        = string
+  default     = "tms-smokestack-guard-rules"
+}
+
+variable "pg8000_layer_name" {
+  description = "pg8000 레이어 이름. tms-dashboard-load 스택이 만든 최신 버전을 쓴다"
+  type        = string
+  default     = "tms-pg8000"
+}
+
+variable "alert_topic_name" {
+  description = "실행 실패를 알릴 운영 SNS 토픽"
+  type        = string
+  default     = "tms-collector-alerts"
+}
+
+variable "alert_email" {
+  description = "단계 변경 알림을 받을 이메일 주소 (파일에 쓰지 않고 TF_VAR_alert_email 환경 변수로 전달, 수집 스택과 같은 값)"
+  type        = string
+  sensitive   = true
+}
+
+variable "db_instance_identifier" {
+  description = "결과를 저장할 RDS 인스턴스 (009 tms-database)"
+  type        = string
+  default     = "tms-db"
+}
+
+variable "feature_hours" {
+  description = "피처 Lambda가 읽는 최근 수집 시각 범위(시간). 피처는 6칸(3시간)이 필요하고 1시간은 지연·누락 여유 (research R1)"
+  type        = number
+  default     = 4
+}
+
+variable "model_slots" {
+  description = "슬롯별 model.tar.gz S3 경로. 빈 문자열이면 그 슬롯의 SageMaker 자원을 만들지 않고 호출하지 않는다. 흐름 확인용 모델은 채택이 아니다 (spec Assumptions)"
+  type = object({
+    nox_clf = string
+    sox_clf = string
+    nox_reg = string
+    sox_reg = string
+  })
+  default = {
+    nox_clf = ""
+    sox_clf = ""
+    nox_reg = ""
+    sox_reg = ""
+  }
+}
+
+variable "inference_code_uri" {
+  description = "추론 코드 묶음 S3 경로(s3://<결과 버킷>/code/<버전>/sourcedir.tar.gz). E가 작성한다. 비면 SageMaker 자원을 하나도 만들지 않는다(엔드포인트는 추론 코드 없이 시작하지 못함). 고칠 때는 새 버전 경로로 바꾼다"
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.inference_code_uri == "" || can(regex("^s3://[^/]+/code/[^/]+/sourcedir\\.tar\\.gz$", var.inference_code_uri))
+    error_message = "inference_code_uri는 비우거나 s3://<결과 버킷>/code/<버전>/sourcedir.tar.gz 모양이어야 한다."
+  }
+}
+
+variable "sklearn_image_uri" {
+  description = "추론 컨테이너 이미지. E의 학습 잡과 같은 이미지 (research R4)"
+  type        = string
+  default     = "366743142698.dkr.ecr.ap-northeast-2.amazonaws.com/sagemaker-scikit-learn:1.9-0"
+}
+
+variable "serverless_memory_mb" {
+  description = "서버리스 엔드포인트 메모리(MB): 1024·2048·3072·4096·5120·6144"
+  type        = number
+  default     = 2048
+}
+
+variable "serverless_max_concurrency" {
+  description = "서버리스 엔드포인트 최대 동시 실행. 30분에 한 번 부르므로 1"
+  type        = number
+  default     = 1
+}
+
+variable "schedule_enabled" {
+  description = "30분 예약(:20·:50) 실행 여부. 추론 코드·슬롯을 채우고 수동 실행으로 확인한 뒤 켠다 (quickstart §6)"
+  type        = bool
+  default     = false
+}
