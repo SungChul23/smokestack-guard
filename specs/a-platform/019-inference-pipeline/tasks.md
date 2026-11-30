@@ -65,14 +65,15 @@
 
 ## Phase 7: User Story 5 — 로그와 실행 결과를 로그 검색에서 본다 (P2)
 
-- [ ] T032 [US5] `infra/stacks/tms-log-search/variables.tf`: `pipeline_log_groups`에 `/aws/lambda/tms-inference-{precheck,features,invoke,decide,save}`, `state_machines`에 `tms-inference`
-- [ ] T033 사람: `tms-log-search` plan·apply → 수동 실행 → Dashboards 확인, 실패 1회 → 운영 메일 (SC-005)
+- [X] T032 [US5] `infra/stacks/tms-log-search/variables.tf`: `pipeline_log_groups`에 `/aws/lambda/tms-inference-{precheck,features,invoke,decide,save}`, `state_machines`에 `tms-inference`
+- [X] T033 사람: `tms-log-search` plan·apply → 수동 실행 → Dashboards 확인 (2026-11-30 추론 로그 25건 색인 확인, 저장 로그 1건은 `json.changed` 형 충돌로 거부 → T033b)
+- [ ] T033b [US5] 저장 로그 칸 `changed` → `n_changed` (수집기 로그의 참·거짓 `json.changed`와 형 충돌), `services/log-search/dashboards/inference.ndjson` "추론 판정" 대시보드(패널 9개) → 사람: apply·수동 실행 뒤 Import
 
 ## Phase 8: User Story 6 — 단계가 오른 굴뚝만 알림 (P2)
 
-- [ ] T034 [P] [US6] `tests/test_save.py`(추가): 직전 기준 시각 대비 상승만 `changed`, 판단 보류는 비교 안 함, 첫 판정 알림 없음, 같은 실행 두 번 → 두 번째 `changed = []`(`ml.alert_sent` ON CONFLICT)
-- [ ] T035 [US6] `save.py`: 단계 비교·`ml.alert_sent`(data-model §5)
-- [ ] T036 [US6] `state_machine.tf`: `NotifyStage` 메시지(굴뚝·항목·이전→이번 단계·규칙·기준 시각)
+- [X] T034 [P] [US6] `tests/test_save.py`(추가): 직전 기준 시각 대비 상승만 `changed`, 판단 보류는 비교 안 함, 첫 판정 알림 없음, 같은 실행 두 번 → 두 번째 `changed = []`(`ml.alert_sent` ON CONFLICT)
+- [X] T035 [US6] `save.py`: 단계 비교·`ml.alert_sent`(data-model §5)
+- [X] T036 [US6] `state_machine.tf`: `NotifyStage` 메시지(굴뚝·항목·이전→이번 단계·규칙·기준 시각)
 
 ## Phase 9: User Story 7 — 예측이 맞았는지 확인 (P3)
 
