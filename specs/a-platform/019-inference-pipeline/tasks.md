@@ -44,7 +44,7 @@
 - [X] T021 [P] [US2] `tests/test_features.py`: 가짜 Bronze 스냅샷(`_SUCCESS` 있음/없음, 8칸) → 판정 대상 = `as_of` Silver 행(nox·sox, `not_monitored` 제외), 6칸 미만은 `inference_eligible=false`로 **남음**, 상태 이상 행은 `features=null`·`status` 유지, `stack_key = 지역|사업장|굴뚝번호`, 빈 원본 → 0행·성공, NaN → null
 - [X] T022 [US2] `features.py`: `load.read_recent` → Silver `as_of` 행 + `to_inference_features` 왼쪽 결합 → `gold/features/dt=…/<run_id>.json.gz`
 - [X] T023 [US2] `README.md`: 피처 대조 Athena 쿼리
-- [ ] T024 사람: 규칙 레이어 갱신(`tms-silver` apply, #61·T005 포함) → `tms-inference` apply → 수동 실행 → §5 대조(SC-003)
+- [X] T024 사람: 규칙 레이어 갱신(`tms-silver` apply, #61·T005 포함) → `tms-inference` apply → 수동 실행 → 피처 대조(SC-003). 2026-11-30 결과: 11-27 14:30 칸(공백 전)을 피처 코드로 계산(로컬, 읽기만)해 `tms_silver2.ktms_ml_ready`와 비교 — 추론 가능 2,166행 = `feature_valid` 2,166행(목록 동일), 공통 3,031행 × 22칸 = 66,682칸 **차이 0**. 행 수 차이(4,084 vs 3,031)는 판단 보류용 상태 이상·끊김 행
 
 ## Phase 5: User Story 3 — 최종 판정은 규칙으로, 이유가 남는다 (P1)
 
