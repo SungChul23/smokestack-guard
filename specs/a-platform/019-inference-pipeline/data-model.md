@@ -37,14 +37,14 @@ code/<버전>/sourcedir.tar.gz                          추론 코드 (E, 덮어
 
 ### 판정 대상 행 (`gold/features/…`)
 
-기준 시각(`as_of`)에 Silver 행이 있는 nox·sox 굴뚝·항목 전부. `not_monitored`(기준치 없음 = 그 항목을 재지 않는 굴뚝)는 판정 대상이 아니므로 뺀다.
+창(최근 4시간) 안에 Silver 행이 있는 nox·sox 굴뚝·항목 전부를 기준 시각(`as_of` = 창 안 가장 최근 측정 시각)에 대해 남긴다. `not_monitored`(기준치 없음 = 그 항목을 재지 않는 굴뚝)는 판정 대상이 아니므로 뺀다.
 
 | 칸 | 출처 | 뜻 |
 |---|---|---|
 | `stack_key` | Silver `지역|사업장|굴뚝번호` | 피처의 `stack_code`와 같은 값 |
 | `item` | Silver | nox · sox |
 | `measured_at` | Silver `ts_kst` | = `as_of` |
-| `status` | Silver | ok · stopped · checking · no_signal · maintenance · inspection · ambiguous · other |
+| `status` | Silver | ok · stopped · checking · no_signal · maintenance · inspection · ambiguous · other, 창 안에 행이 있었지만 기준 시각에 없으면 `missing`(늦음·끊김) |
 | `ratio_pct` | Silver `ratio × 100` | 현재 비율 (상태 이상이면 null) |
 | `inference_eligible` | PR #61 | 피처가 없으면 false |
 | `features` | PR #61 | 22개 칸 이름 → 값 (피처가 없으면 null) |

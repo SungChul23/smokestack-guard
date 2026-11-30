@@ -13,7 +13,7 @@ py-modules = []
 
 [tool.pytest.ini_options]
 # C 규칙(src/), 012 읽기·DB 함수, 008 범위 함수를 그대로 import한다 (Lambda에서는 레이어·zip으로 같은 파일)
-pythonpath = [".", "../../src", "../dashboard-load", "../tms-silver"]
+pythonpath = [".", "../../src", "../dashboard-load", "../tms-silver", "../tms-silver/tests"]
 testpaths = ["tests"]
 
 [tool.ruff]

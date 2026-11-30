@@ -34,6 +34,29 @@ cd services/tms-inference
 
 가짜 S3·가짜 엔드포인트 응답으로 규칙만 본다. 실제 확인은 [quickstart](../../specs/a-platform/019-inference-pipeline/quickstart.md).
 
+## 피처 대조 (quickstart §5, SC-003)
+
+같은 기준 시각의 피처가 학습 테이블과 같은지 본다. 학습 테이블은 매일 03:00에 최근 2일을 계산하므로 **전날 기준 시각**의 실행 파일로 비교한다.
+
+1. 결과 파일을 내려받는다: `aws s3 cp s3://smokestack-tms-inference-952900391026/gold/features/dt=<날짜>/<run_id>.json.gz .`
+2. Athena(`tms_silver2`)에서 같은 시각을 조회한다.
+
+```sql
+SELECT stack_code, item_code,
+       ratio_pct, headroom_pct, ratio_lag_30m, ratio_lag_60m, ratio_lag_90m, ratio_lag_120m, ratio_lag_150m,
+       ratio_diff_30m, ratio_diff_60m, ratio_acceleration, ratio_rolling_mean_1h, ratio_rolling_mean_3h,
+       ratio_rolling_std_3h, ratio_rolling_max_3h, ratio_range_3h, ratio_slope_3h, rise_count_3h,
+       hour_sin, hour_cos, month_sin, month_cos, day_of_week
+FROM tms_silver2.ktms_ml_ready
+WHERE measured_at = TIMESTAMP '<as_of, 예: 2026-11-29 13:30:00>'
+  AND item_code IN ('nox', 'sox')
+  AND feature_valid
+ORDER BY stack_code, item_code
+LIMIT 50
+```
+
+3. 결과 CSV와 파일의 `rows[].features`를 `stack_key = stack_code`, `item = item_code`로 맞춰 22개 칸을 비교한다(소수 6자리). `inference_eligible = true`인 행 10개 이상이 모두 같아야 한다.
+
 ## 관련 문서
 
 - 멘토 자료 비교·결정 근거: [research.md R0](../../specs/a-platform/019-inference-pipeline/research.md)

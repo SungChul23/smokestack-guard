@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
 import os
 import sys
 from datetime import datetime
@@ -26,6 +27,27 @@ HOLD = "판단 보류"                                  # 순서 없음 — 비�
 ALL_STAGES = [*STAGES, HOLD]
 ITEMS = ("nox", "sox")
 SLOTS = {"nox_clf": "nox", "sox_clf": "sox", "nox_reg": "nox", "sox_reg": "sox"}
+
+# 엔드포인트로 보내는 피처 22개 (계약 inference-endpoint.md §2, PR #61 결과의 칸 이름 그대로)
+FEATURE_COLUMNS = [
+    "ratio_pct", "headroom_pct",
+    "ratio_lag_30m", "ratio_lag_60m", "ratio_lag_90m", "ratio_lag_120m", "ratio_lag_150m",
+    "ratio_diff_30m", "ratio_diff_60m", "ratio_acceleration",
+    "ratio_rolling_mean_1h", "ratio_rolling_mean_3h", "ratio_rolling_std_3h", "ratio_rolling_max_3h",
+    "ratio_range_3h", "ratio_slope_3h", "rise_count_3h",
+    "hour_sin", "hour_cos", "month_sin", "month_cos", "day_of_week",
+]
+
+
+def num(v) -> float | None:
+    """NaN·None·pandas NA → None, 그 밖에는 float. JSON에 NaN을 쓰지 않는다(계약 §2)."""
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(f) else f
 
 
 def stage_rank(stage: str | None) -> int | None:

@@ -26,14 +26,14 @@
 
 **Independent Test**: quickstart §2·§3 — plan에 SageMaker 0개, 수동 실행 성공, 판정 행 수 = 판정 대상 수, `ml.run.result = skipped_no_model`.
 
-- [ ] T011 [P] [US1] `tests/test_precheck.py`: 수집 상태가 더 새로우면 진행, 같거나 오래되면 `has_new=false`, 추론 상태 없으면 진행, `force`면 진행
-- [ ] T012 [US1] `precheck.py` (research R2)
-- [ ] T013 [P] [US1] `tests/test_invoke.py`: 활성 슬롯 없음 → `skipped_no_model`, 피처 파일 읽지 않음
-- [ ] T014 [US1] `invoke.py`: `SLOTS` 해석, 비면 건너뜀(호출 경로는 US4)
-- [ ] T015 [P] [US1] `tests/test_save.py`: 판정 파일 → `ml.run`·`ml.decision` UPSERT SQL·인자, 같은 run 두 번 → 같은 키, RDS 쓰기는 가짜 연결
-- [ ] T016 [US1] `save.py`: IAM 인증 접속(012 `db.connect`), `ml.run`·`ml.decision` UPSERT
-- [ ] T017 [US1] `state_machine.tf`: Precheck → Features → Invoke → Decide → CheckDb → Save → NotifyStage → Commit, 실패 → NotifyFailure, 단계 변경 SNS `tms-inference-stage` + `alert_email` 구독, 예약 `cron(20,50 * * * ? *)` Asia/Seoul `DISABLED` 기본, 상태 머신·예약 역할, 실행 실패 알람 → 운영 SNS; `outputs.tf`(상태 머신 ARN, 결과 버킷, 단계 토픽, 활성 엔드포인트)
-- [ ] T018 [US1] `terraform fmt -recursive`·`validate`
+- [X] T011 [P] [US1] `tests/test_precheck.py`: 수집 상태가 더 새로우면 진행, 같거나 오래되면 `has_new=false`, 추론 상태 없으면 진행, `force`면 진행
+- [X] T012 [US1] `precheck.py` (research R2)
+- [X] T013 [P] [US1] `tests/test_invoke.py`: 활성 슬롯 없음 → `skipped_no_model`, 피처 파일 읽지 않음
+- [X] T014 [US1] `invoke.py`: `SLOTS` 해석, 비면 건너뜀(호출 경로는 US4)
+- [X] T015 [P] [US1] `tests/test_save.py`: 판정 파일 → `ml.run`·`ml.decision` UPSERT SQL·인자, 같은 run 두 번 → 같은 키, RDS 쓰기는 가짜 연결
+- [X] T016 [US1] `save.py`: IAM 인증 접속(012 `db.connect`), `ml.run`·`ml.decision` UPSERT
+- [X] T017 [US1] `state_machine.tf`: Precheck → Features → Invoke → Decide → CheckDb → Save → NotifyStage → Commit, 실패 → NotifyFailure, 단계 변경 SNS `tms-inference-stage` + `alert_email` 구독, 예약 `cron(20,50 * * * ? *)` Asia/Seoul `DISABLED` 기본, 상태 머신·예약 역할, 실행 실패 알람 → 운영 SNS; `outputs.tf`(상태 머신 ARN, 결과 버킷, 단계 토픽, 활성 엔드포인트)
+- [X] T018 [US1] `terraform fmt -recursive`·`validate`
 - [ ] T019 사람: quickstart §1 `migrate` → §2 plan(SageMaker 0개)·apply
 - [ ] T020 사람: quickstart §3 수동 실행 `{"force": true}` 2회 + `force` 없이 1회 → SC-001·SC-002·SC-006·SC-007
 
@@ -41,17 +41,17 @@
 
 **Independent Test**: quickstart §5 (SC-003).
 
-- [ ] T021 [P] [US2] `tests/test_features.py`: 가짜 Bronze 스냅샷(`_SUCCESS` 있음/없음, 8칸) → 판정 대상 = `as_of` Silver 행(nox·sox, `not_monitored` 제외), 6칸 미만은 `inference_eligible=false`로 **남음**, 상태 이상 행은 `features=null`·`status` 유지, `stack_key = 지역|사업장|굴뚝번호`, 빈 원본 → 0행·성공, NaN → null
-- [ ] T022 [US2] `features.py`: `load.read_recent` → Silver `as_of` 행 + `to_inference_features` 왼쪽 결합 → `gold/features/dt=…/<run_id>.json.gz`
-- [ ] T023 [US2] `README.md`: 피처 대조 Athena 쿼리
+- [X] T021 [P] [US2] `tests/test_features.py`: 가짜 Bronze 스냅샷(`_SUCCESS` 있음/없음, 8칸) → 판정 대상 = `as_of` Silver 행(nox·sox, `not_monitored` 제외), 6칸 미만은 `inference_eligible=false`로 **남음**, 상태 이상 행은 `features=null`·`status` 유지, `stack_key = 지역|사업장|굴뚝번호`, 빈 원본 → 0행·성공, NaN → null
+- [X] T022 [US2] `features.py`: `load.read_recent` → Silver `as_of` 행 + `to_inference_features` 왼쪽 결합 → `gold/features/dt=…/<run_id>.json.gz`
+- [X] T023 [US2] `README.md`: 피처 대조 Athena 쿼리
 - [ ] T024 사람: 규칙 레이어 갱신(`tms-silver` apply, #61·T005 포함) → `tms-inference` apply → 수동 실행 → §5 대조(SC-003)
 
 ## Phase 5: User Story 3 — 최종 판정은 규칙으로, 이유가 남는다 (P1)
 
 **Independent Test**: 시험 입력(104%, 6칸 부족, 상태 이상, 확률 높음·낮음, 모델 없음)과 규칙 파일 → 단계·규칙 이름. 임계값만 바꾸면 해당 행만 바뀜(SC-008).
 
-- [ ] T025 [P] [US3] `tests/test_decide.py`: 위 경우별 판정, 위에서부터 처음 맞는 규칙, 빈 `when`은 항상 맞음, 확률·예측값 조건은 결과 없으면 안 맞음, 알 수 없는 조건 칸·단계 → 실패, 응답의 판정 칸(`pred_level_60m` 등)은 무시, 판정 행 수 = 대상 행 수, 규칙·모델 버전 기록, 슬롯 실패여도 판정 진행
-- [ ] T026 [US3] `decide.py`: 판정 대상 + 슬롯 응답(항목별 분류 확률·회귀 예측값) 결합 → 규칙 적용 → `gold/decisions/…`, 반환 `{decisions_uri, rules_version, stage_counts}` (research R11)
+- [X] T025 [P] [US3] `tests/test_decide.py`: 위 경우별 판정, 위에서부터 처음 맞는 규칙, 빈 `when`은 항상 맞음, 확률·예측값 조건은 결과 없으면 안 맞음, 알 수 없는 조건 칸·단계 → 실패, 응답의 판정 칸(`pred_level_60m` 등)은 무시, 판정 행 수 = 대상 행 수, 규칙·모델 버전 기록, 슬롯 실패여도 판정 진행
+- [X] T026 [US3] `decide.py`: 판정 대상 + 슬롯 응답(항목별 분류 확률·회귀 예측값) 결합 → 규칙 적용 → `gold/decisions/…`, 반환 `{decisions_uri, rules_version, stage_counts}` (research R11)
 
 ## Phase 6: User Story 4 — 모델과 추론 코드를 설정 값만으로 붙이고 뺀다 (P1)
 

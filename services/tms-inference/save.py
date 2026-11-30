@@ -1,0 +1,106 @@
+"""⑤ 저장 (spec 019 FR-021·FR-022·FR-025, data-model §4). VPC 안, RDS IAM 인증(tms_inference).
+
+판정 파일(정본, gold/decisions/)을 화면용 복사본 ml.*에 옮긴다. 판정은 여기서 하지 않는다(④ decide).
+- ml.run: 실행마다 1행
+- ml.decision: (기준 시각, 굴뚝, 항목)마다 1행, 다시 실행하면 덮어씀
+한 번의 문장으로 넣는다(jsonb_to_recordset). 같은 실행을 다시 넣어도 결과는 같다.
+상태 머신이 RDS 존재·상태를 먼저 확인하고 db_host를 넣어 부른다(012와 같음).
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+
+import common
+
+DB_USER = os.environ.get("DB_USER", "tms_inference")
+CODE_URI = os.environ.get("CODE_URI", "")
+
+RUN_SQL = """
+INSERT INTO ml.run (run_id, as_of, source_changed_at, started_at, finished_at, n_targets, n_eligible,
+                    stage_counts, slots, code_uri, rules_version, result, decisions_uri)
+VALUES (:run_id, CAST(:as_of AS timestamp), CAST(:source_changed_at AS timestamptz), CAST(:started_at AS timestamptz),
+        now(), :n_targets, :n_eligible, CAST(:stage_counts AS jsonb), CAST(:slots AS jsonb), :code_uri,
+        :rules_version, :result, :decisions_uri)
+ON CONFLICT (run_id) DO UPDATE SET
+  finished_at = now(), n_targets = EXCLUDED.n_targets, n_eligible = EXCLUDED.n_eligible,
+  stage_counts = EXCLUDED.stage_counts, slots = EXCLUDED.slots, code_uri = EXCLUDED.code_uri,
+  rules_version = EXCLUDED.rules_version, result = EXCLUDED.result, decisions_uri = EXCLUDED.decisions_uri
+"""
+
+DECISION_SQL = """
+INSERT INTO ml.decision (measured_at, stack_key, item, stage, rule, rules_version, ratio_pct,
+                         entry_prob_60m, pred_ratio_60m, model_ids, run_id, written_at)
+SELECT r.measured_at, r.stack_key, r.item, r.stage, r.rule, r.rules_version, r.ratio_pct,
+       r.entry_prob_60m, r.pred_ratio_60m, COALESCE(r.model_ids, '{}'::jsonb), :run_id, now()
+FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS r(
+  measured_at timestamp, stack_key text, item text, stage text, rule text, rules_version text,
+  ratio_pct double precision, entry_prob_60m double precision, pred_ratio_60m double precision, model_ids jsonb)
+ON CONFLICT (measured_at, stack_key, item) DO UPDATE SET
+  stage = EXCLUDED.stage, rule = EXCLUDED.rule, rules_version = EXCLUDED.rules_version,
+  ratio_pct = EXCLUDED.ratio_pct, entry_prob_60m = EXCLUDED.entry_prob_60m,
+  pred_ratio_60m = EXCLUDED.pred_ratio_60m, model_ids = EXCLUDED.model_ids,
+  run_id = EXCLUDED.run_id, written_at = EXCLUDED.written_at
+"""
+
+
+def run_result(invoke: dict) -> str:
+    if invoke.get("result") == "skipped_no_model":
+        return "skipped_no_model"
+    statuses = [s.get("status") for s in (invoke.get("slots") or {}).values()]
+    return "partial" if any(st != "ok" for st in statuses) else "ok"
+
+
+def write(conn, event: dict, decisions: dict) -> dict:
+    """ml.run → ml.decision 순서로 한 트랜잭션에 쓴다."""
+    rows = decisions["rows"]
+    invoke = event.get("invoke") or {}
+    conn.run("BEGIN")
+    try:
+        conn.run(
+            RUN_SQL,
+            run_id=event["run_id"],
+            as_of=decisions["as_of"],
+            source_changed_at=event.get("source_changed_at"),
+            started_at=event["started_at"],
+            n_targets=len(rows),
+            n_eligible=int((event.get("features") or {}).get("n_eligible", 0)),
+            stage_counts=json.dumps((event.get("decide") or {}).get("stage_counts", {}), ensure_ascii=False),
+            slots=json.dumps(invoke.get("slots") or {}, ensure_ascii=False),
+            code_uri=CODE_URI or None,
+            rules_version=decisions["rules_version"],
+            result=run_result(invoke),
+            decisions_uri=event["decisions_uri"],
+        )
+        if rows:
+            conn.run(DECISION_SQL, run_id=event["run_id"], rows=json.dumps(rows, ensure_ascii=False))
+        conn.run("COMMIT")
+    except Exception:
+        conn.run("ROLLBACK")
+        raise
+    return {"saved": len(rows), "changed": []}  # 단계 상승·알림 중복 방지는 US6(T034·T035)
+
+
+def handler(event, context=None, s3=None, conn=None):
+    t0 = time.monotonic()
+    if s3 is None:
+        import boto3
+
+        s3 = boto3.client("s3")
+    decisions = common.get_json(s3, *common.split_uri(event["decisions_uri"]))
+    if decisions is None:
+        raise RuntimeError(f"판정 파일이 없다: {event['decisions_uri']}")
+    own = conn is None
+    if own:
+        import db
+
+        conn = db.connect(event["db_host"], int(event.get("db_port", 5432)), DB_USER)
+    try:
+        out = write(conn, event, decisions)
+    finally:
+        if own:
+            conn.close()
+    common.log("save", run_id=event["run_id"], saved=out["saved"], changed=len(out["changed"]),
+               ms=round((time.monotonic() - t0) * 1000))
+    return out
