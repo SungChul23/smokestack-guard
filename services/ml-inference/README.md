@@ -65,7 +65,9 @@ XGBoost native `pred_contribs=True`의 정확한 TreeSHAP을 배치 계산하며
 
 ## 의존성·미확정 사항
 
-requirements.txt는 기존 성공 학습 버전의 로딩 런타임을 고정했다. native SHAP이므로 shap 패키지, 학습용 Arrow/Athena/SageMaker SDK는 추가하지 않는다. Python>=3.12 및 XGBoost 3.4.1 환경 필요. 실제 SageMaker 서빙 이미지의 Python/wheel/공유 라이브러리·서버리스 설치·기동 호환성은 A파트와 확인해야 한다. 이번에는 설치/배포하지 않았다.
+requirements.txt는 `xgboost==3.4.1`만 명시한다. 서버리스 콜드 스타트 시 중복 설치를 줄이기 위해 numpy·pandas·scipy·scikit-learn·joblib은 SageMaker 기본 서빙 이미지(`sagemaker-scikit-learn:1.9-0`)의 환경을 우선 활용한다. 이 패키지들은 추론 및 모델 로딩에 여전히 필요하며, 설치 생략이 의존성 제거를 뜻하지는 않는다. native SHAP을 사용하므로 shap 패키지와 학습용 Arrow/Athena/SageMaker SDK는 추가하지 않는다.
+
+XGBoost 3.4.1 및 저장 모델과의 버전 일치 검사 정책은 유지한다. 기존 학습 환경은 Python>=3.12 기준이며, 실제 서빙 이미지의 Python·wheel·공유 라이브러리 및 기본 패키지의 버전·직렬화 호환성은 아직 확인되지 않았다. A파트에서 실제 모델 로딩·예측·SHAP 및 서버리스 콜드 스타트 시간을 검증한 뒤 환경을 확정한다. 필요 시 XGBoost를 사전 설치한 ECR 이미지 사용을 검토한다. 이번 문서 변경으로 설치·배포 또는 호환성 검증이 완료된 것은 아니다.
 
 운영 모델/회귀 단계 매핑, 최대 배치·payload/시간 한계, HTTP 오류 코드 매핑은 별도 확정한다. 현재 잘못된 배치는 예외로 전체 거부한다. 상세 JSON과 history 전달 연결은 A와 통합 확인이 필요하다. [Issue #98](https://github.com/SungChul23/smokestack-guard/issues/98).
 
