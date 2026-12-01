@@ -1,0 +1,7 @@
+# 평가 결과(재현 가능한 산출물)와 로컬 도구 산출물은 올리지 않는다
+scripts/eval_toolcall/results/
+uv.lock
+scripts/kb_eval/results/
+
+# 가드 시험 문장(욕설 포함)과 결과는 저장소에 올리지 않는다
+scripts/guard_cases/

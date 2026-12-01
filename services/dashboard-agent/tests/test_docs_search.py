@@ -1,0 +1,247 @@
+"""법령·문서 검색(app/docs_search.py): 가짜 지식 기반·가짜 모델로 규칙(현행만, 숫자·인용 확인, 출처 줄, 출력 근거 확인)을 확인한다."""
+
+from __future__ import annotations
+
+import pytest
+
+from app import guard_result as gr
+from app.chat import AskInput, ask
+from app.docs_search import DocSearch, bad_citations, compose_text, unsupported_numbers
+from app.tools.core import PsycopgDb
+from tests.conftest import NOW
+from tests.test_chat import FakeBedrock, FakeGuardrail, say, use
+
+
+def hit(text, **meta):
+    m = {"law_name": "대기환경보전법 시행규칙", "title_ko": "대기환경보전법 시행규칙 별표 7", "effective_date": "2025-01-01", "effective_status": "현행", **meta}
+    return {"content": {"text": text}, "score": 0.8, "metadata": m, "location": {"s3Location": {"uri": "s3://b/docs/x.md"}}}
+
+
+class FakeRt:
+    def __init__(self, results):
+        self.results, self.calls = results, []
+
+    def retrieve(self, **kw):
+        self.calls.append(kw)
+        return {"retrievalResults": list(self.results)}
+
+
+class FakeBr:
+    def __init__(self, text):
+        self.text, self.calls = text, []
+
+    def converse(self, **kw):
+        self.calls.append(kw)
+        return {"output": {"message": {"content": [{"text": self.text}]}}, "usage": {"inputTokens": 900, "outputTokens": 80}}
+
+
+BODY = "측정기기의 정도검사는 매 2년마다 받아야 한다. <!-- 쪽 3 -->"
+
+
+def search(summary, results=None, **kw):
+    rt = FakeRt([hit(BODY)] if results is None else results)
+    d = DocSearch(rt, FakeBr(summary), "KB1")
+    return d, rt, d.search("정도검사 주기", **kw)
+
+
+def test_search_uses_current_documents_only():
+    _d, rt, _ans = search("정도검사는 2년마다입니다 [1].", question="정도검사 주기가 어떻게 돼?")
+    assert rt.calls  # 검색은 했다
+    for c in rt.calls:  # 구판을 피한다: 모든 검색 줄에 효력 '현행' 필터가 있다(필터 없는 줄이 없다)
+        vc = c["retrievalConfiguration"]["vectorSearchConfiguration"]
+        assert "effective_status" in str(vc.get("filter")) and "현행" in str(vc.get("filter"))
+        assert vc["overrideSearchType"] == "HYBRID"
+
+
+def test_named_document_is_searched_inside_that_document_and_still_current_only():
+    rt = FakeRt([hit(BODY)])
+    DocSearch(rt, FakeBr("값은 2년입니다 [1]."), "KB1").search("정도검사 주기", question="시행규칙 별표 7 정도검사 주기")
+    filters = [str(c["retrievalConfiguration"]["vectorSearchConfiguration"].get("filter")) for c in rt.calls]
+    assert any("별표7" in f for f in filters) and all("현행" in f for f in filters)
+
+
+def test_ok_answer_has_code_made_sources():
+    _d, _rt, ans = search("정도검사는 매 2년마다 받습니다 [1].")
+    assert ans.status == "ok" and ans.summary and ans.rows[0]["n"] == 1 and ans.rows[0]["pages"] == "3"
+    text = compose_text(ans, "정도검사 주기")
+    assert text.startswith("정도검사는 매 2년마다 받습니다 [1].") and "근거:" in text
+    assert "[1] 대기환경보전법 시행규칙 별표 7 (2025-01-01 시행, 현행) · 쪽 3" in text
+
+
+def test_a_number_not_in_the_sources_drops_the_summary_and_keeps_the_sources():
+    _d, _rt, ans = search("정도검사는 매 5년마다 받습니다 [1].")  # 근거는 2년
+    assert ans.status == "unverified" and ans.summary == "" and ans.rows
+    assert "5" in ans.notes[0] and "근거만 보여" in ans.notes[0]
+    text = compose_text(ans, "정도검사 주기")
+    assert "5년마다" not in text and "[1] 대기환경보전법" in text
+
+
+def test_citation_numbers_must_point_at_real_sources():
+    assert bad_citations("가나 [1] 다라 [3]", 2) == ["3"]
+    _d, _rt, ans = search("매 2년마다입니다 [2].")
+    assert ans.status == "unverified"
+    assert unsupported_numbers("2년마다 [1], 제2조", "[1] 2년 ... 제2조") == []
+    assert unsupported_numbers("5년마다", "[1] 2025-01-01 시행 2년") == ["5"]  # '2025' 안의 5는 근거가 아니다
+    assert unsupported_numbers("1월부터 1,500원", "2025-01-01 시행 1500원") == []  # 01=1, 쉼표는 무시
+
+
+def test_no_current_source_is_an_honest_empty_answer():
+    d = DocSearch(FakeRt([]), FakeBr("무엇이든"), "KB1")
+    ans = d.search("없는 내용")
+    assert ans.status == "empty" and "찾지 못했습니다" in compose_text(ans, "없는 내용") and d.br.calls == []  # 근거가 없으면 모델을 부르지 않는다
+
+
+def _ask(pgdb, bedrock, docs, guardrail=None):
+    return ask(AskInput(message="정도검사 주기가 어떻게 돼?", sub="t"), db=PsycopgDb(pgdb.conn), bedrock=bedrock, now=NOW, favorites=[], guardrail=guardrail, docs=docs)
+
+
+def test_chat_flow_law_question_gets_a_sourced_summary(pgdb):
+    d = DocSearch(FakeRt([hit(BODY)]), FakeBr("정도검사는 매 2년마다 받습니다 [1]."), "KB1")
+    out = _ask(pgdb, FakeBedrock(use(("search_law", {"query": "정도검사 주기"}))), d)
+    assert out["status"] == "ok" and out["text"].startswith("정도검사는 매 2년마다") and "[1] 대기환경보전법" in out["text"]
+    assert out["result"]["rows"][0]["source"].startswith("대기환경보전법 시행규칙 별표 7")
+    stages = [s["stage"] for s in out["trace"]["steps"]]
+    assert {"법령 검색 요청", "문서 검색", "문서 요약", "숫자·인용 확인"} <= set(stages)
+    assert any("현행만" in s["detail"] for s in out["trace"]["steps"] if s["stage"] == "문서 검색")
+
+
+def test_chat_flow_output_guardrail_gets_the_sources_as_grounding_and_can_block(pgdb):
+    d = DocSearch(FakeRt([hit(BODY)]), FakeBr("정도검사는 매 2년마다 받습니다 [1]."), "KB1")
+    gd = FakeGuardrail()
+    _ask(pgdb, FakeBedrock(use(("search_law", {"query": "정도검사 주기"}))), d, gd)
+    src, text, grounding = gd.seen[-1]
+    assert src == "OUTPUT" and text.startswith("정도검사는") and "2년마다" in grounding and "별표 7" in grounding
+
+    class Blocking(FakeGuardrail):
+        def check(self, source, text, grounding=None, query=None):
+            if source == "OUTPUT":
+                return gr.Result(True, [gr.Hit("grounding", "GROUNDING", "BLOCKED")], False, gr.BLOCKED_OUTPUT, True, 7.0)
+            return super().check(source, text, grounding, query)
+
+    out = _ask(pgdb, FakeBedrock(use(("search_law", {"query": "정도검사 주기"}))), d, Blocking())
+    assert "매 2년마다 받습니다 [1]" not in out["text"] and "[1] 대기환경보전법" in out["text"] and gr.BLOCKED_OUTPUT in out["text"]
+
+
+def test_chat_flow_search_failure_is_a_plain_message_not_a_crash(pgdb):
+    class Boom:
+        def search(self, *a, **k):
+            raise TimeoutError("read timeout")
+
+    out = _ask(pgdb, FakeBedrock(use(("search_law", {"query": "정도검사 주기"})), say("끝")), Boom())
+    assert "법령 검색에 실패했습니다" in out["text"]
+    assert any("실패(TimeoutError)" in s["detail"] for s in out["trace"]["steps"] if s["stage"] == "문서 검색")
+
+
+def test_chat_flow_without_the_knowledge_base_only_records_the_request(pgdb):
+    out = _ask(pgdb, FakeBedrock(use(("search_law", {"query": "정도검사 주기"})), say("끝")), None)
+    assert "연결되지 않았습니다" in out["text"] and "정도검사 주기" in out["text"]
+
+
+def test_docsearch_auto_mode_stays_off_when_retrieve_is_not_allowed(monkeypatch):
+    import app.docs_search as ds
+
+    monkeypatch.setattr(ds, "_state", {"d": None, "retry_at": 0.0})
+    monkeypatch.delenv("DOCS_SEARCH_ENABLED", raising=False)
+    calls = []
+
+    def denied():
+        calls.append(1)
+        raise PermissionError("AccessDenied: bedrock:Retrieve")
+
+    monkeypatch.setattr(ds, "_make", denied)
+    assert ds.get_docsearch() is None and ds.get_docsearch() is None and len(calls) == 1
+    monkeypatch.setenv("DOCS_SEARCH_ENABLED", "0")
+    assert ds.get_docsearch() is None and len(calls) == 1
+    ok = object()
+    monkeypatch.setenv("DOCS_SEARCH_ENABLED", "1")
+    monkeypatch.setattr(ds, "_make", lambda: ok)
+    assert ds.get_docsearch() is ok
+
+
+def test_unverified_answer_shows_sources_only(pgdb):
+    d = DocSearch(FakeRt([hit(BODY)]), FakeBr("매 5년마다입니다 [1]."), "KB1")
+    out = _ask(pgdb, FakeBedrock(use(("search_law", {"query": "정도검사 주기"}))), d)
+    assert out["results"][0]["summary"]["status"] == "unverified" and "5년마다" not in out["text"]
+
+
+@pytest.mark.parametrize("pollutant,expect", [("nox", "질소산화물"), ("dust", "먼지"), (None, "")])
+def test_pollutant_is_added_to_the_search_text(pollutant, expect):
+    rt = FakeRt([hit(BODY)])
+    DocSearch(rt, FakeBr("매 2년마다 [1]."), "KB1").search("배출허용기준", pollutant)
+    assert all(expect in c["retrievalQuery"]["text"] for c in rt.calls)
+
+
+def test_grounded_checks_use_the_longer_timeout_client():
+    from app.guardrail import Guardrail
+
+    class Br:
+        def __init__(self, name):
+            self.name, self.calls = name, []
+
+        def apply_guardrail(self, **kw):
+            self.calls.append(kw)
+            return {"action": "NONE", "assessments": []}
+
+    class Ssm:
+        def get_parameters(self, Names):  # noqa: N803
+            return {"Parameters": [{"Name": n, "Value": v} for n, v in zip(Names, ["gid", "3", "none"], strict=True)]}
+
+    fast, slow = Br("fast"), Br("slow")
+    g = Guardrail(fast, Ssm(), slow)
+    g.check("INPUT", "질문")
+    g.check("OUTPUT", "요약", grounding="근거 조각", query="질문")
+    assert len(fast.calls) == 1 and len(slow.calls) == 1  # 근거가 있는 검사만 느린 클라이언트로
+
+
+def test_agent_ask_record_counts_the_law_summary_tokens_and_marks_the_answer_as_rag(pgdb, caplog):
+    import json
+
+    d = DocSearch(FakeRt([hit(BODY)]), FakeBr("정도검사는 매 2년마다 받습니다 [1]."), "KB1")
+    with caplog.at_level("INFO", logger="agent"):
+        _ask(pgdb, FakeBedrock(use(("search_law", {"query": "정도검사 주기"}))), d)
+    rec = next(json.loads(r.message) for r in caplog.records if '"event": "agent_ask"' in r.message)
+    assert rec["answer_by"] == "rag" and rec["bedrock"]["tokens_in"] == 100 + 900 and rec["bedrock"]["tokens_out"] == 10 + 80
+    assert rec["bedrock"]["out"][0]["tools"][0] == {"tool": "search_law", "args": {"query": "정도검사 주기"}}
+
+
+def _many(doc_counts):
+    out = []
+    for doc, n in doc_counts:
+        out += [hit(f"{doc} 본문 {i} 정도검사", law_name=doc, title_ko=f"{doc} {i}") for i in range(n)]
+    return out
+
+
+def test_generic_questions_fetch_ten_and_spread_the_five_over_documents(monkeypatch):
+    """(켰을 때) 시행규칙 조각이 상위를 채워도 다른 문서(시행령·고시)의 근거가 5개 안에 들어온다."""
+    import app.docs_search as ds
+
+    monkeypatch.setattr(ds, "DIVERSIFY", True)
+    rt = FakeRt(_many([("대기환경보전법 시행규칙", 6), ("대기환경보전법 시행령", 2), ("형식승인 고시", 2)]))
+    d = DocSearch(rt, FakeBr("요약 [1]"), "KB1")
+    ans = d.search("정도검사 주기", question="정도검사 주기가 어떻게 돼?")
+    assert all(c["retrievalConfiguration"]["vectorSearchConfiguration"]["numberOfResults"] == 10 for c in rt.calls)
+    sources = [r["source"] for r in ans.rows]
+    assert len(sources) == 5
+    assert any("시행령" in s for s in sources) and any("형식승인" in s for s in sources)  # 밀려나지 않는다
+    assert [r["n"] for r in ans.rows] == [1, 2, 3, 4, 5]  # 번호는 다시 매긴다(요약의 [n] 인용과 맞아야 한다)
+
+
+def test_a_named_document_keeps_its_own_chunks_and_five_results(monkeypatch):
+    """'시행령 별표 8'처럼 문서를 지목하면 그 문서 조각을 그대로 쓴다(켰을 때도 문서별로 흩지 않는다)."""
+    import app.docs_search as ds
+
+    monkeypatch.setattr(ds, "DIVERSIFY", True)
+    rt = FakeRt(_many([("대기환경보전법 시행령", 6), ("대기환경보전법 시행규칙", 2)]))
+    d = DocSearch(rt, FakeBr("요약 [1]"), "KB1")
+    d.search("시행령 별표 8", question="시행령 별표 8에는 뭐가 있어?")
+    assert all(c["retrievalConfiguration"]["vectorSearchConfiguration"]["numberOfResults"] == 5 for c in rt.calls)
+
+
+def test_spreading_is_off_by_default():
+    import app.docs_search as ds
+
+    assert ds.DIVERSIFY is False
+    rt = FakeRt(_many([("대기환경보전법 시행규칙", 6), ("대기환경보전법 시행령", 2)]))
+    d = DocSearch(rt, FakeBr("요약 [1]"), "KB1")
+    d.search("정도검사 주기", question="정도검사 주기가 어떻게 돼?")
+    assert all(c["retrievalConfiguration"]["vectorSearchConfiguration"]["numberOfResults"] == 5 for c in rt.calls)
