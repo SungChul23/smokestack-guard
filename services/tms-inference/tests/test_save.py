@@ -107,30 +107,39 @@ def test_no_message_when_nothing_changed(fake_s3):
 
 
 def test_predictions_and_explanations_are_saved(fake_s3):
-    body = {"model_id": "N3-C", "predictions": [
-        {"stack_key": "서울|공장|1", "item": "nox", "measured_at": T, "entry_prob_60m": 0.42, "pred_level_60m": "경고",
-         "explanation": [{"feature": "ratio_slope_3h", "contribution": 0.12, "value": 3.4},
-                         {"feature": "ratio_diff_30m", "contribution": 0.08, "value": float("nan")}]}]}
+    # E #100 응답 모양 (invoke가 as_of → measured_at을 붙여 저장한 뒤)
+    pred = {"stack_key": "서울|공장|1", "item": "nox", "as_of": T + "+09:00", "measured_at": T, "model_id": "N3-C",
+            "model_version": None, "entry_prob_60m": 0.42, "entry_pred_60m": 1, "threshold": 0.09, "history_cohort": "complete",
+            "shap": {"status": "available", "contribution_unit": "log_odds", "base_value": -1.9, "raw_margin": -0.3,
+                     "top3": [{"feature": "ratio_pct", "value": 86.2, "value_unit": "%", "contribution": 0.94},
+                              {"feature": "ratio_lag_90m", "value": None, "value_unit": "%", "contribution": float("nan")}]}}
     p_uri = common.put_json(fake_s3, common.RESULTS_BUCKET, common.gold_key("predictions", RUN, "nox_clf.json"),
-                            {**body, "predictions": [{**body["predictions"][0],
-                                                      "explanation": [body["predictions"][0]["explanation"][0]]}]})
+                            {"model_id": "N3-C", "predictions": [{**pred, "shap": {**pred["shap"], "top3": pred["shap"]["top3"][:1]}}]})
     event = _event(_decisions(fake_s3, ROWS), invoke={"slots": {"nox_clf": {"status": "ok", "uri": p_uri}}, "result": "ok"})
     conn = FakeConn()
     out = save.handler(event, s3=fake_s3, conn=conn)
     assert out["n_predictions"] == 1
     calls = {" ".join(c[0]): c[1] for c in conn.calls}
-    pred = json.loads(calls["INSERT INTO ml.prediction"]["rows"])
-    assert pred == [{"stack_key": "서울|공장|1", "item": "nox", "measured_at": T, "slot": "nox_clf", "model_id": "N3-C",
-                     "values": {"entry_prob_60m": 0.42, "pred_level_60m": "경고"}}]  # 판정 칸도 참고로 보관
+    got = json.loads(calls["INSERT INTO ml.prediction"]["rows"])
+    assert got == [{"stack_key": "서울|공장|1", "item": "nox", "measured_at": T, "slot": "nox_clf", "model_id": "N3-C",
+                    "values": {"model_version": None, "entry_prob_60m": 0.42, "entry_pred_60m": 1, "threshold": 0.09},
+                    "history_cohort": "complete", "shap_status": "available", "contribution_unit": "log_odds",
+                    "base_value": -1.9, "raw_margin": -0.3}]
     assert calls["DELETE FROM ml.explanation"] == {"as_of": T, "slot": "nox_clf"}
     expl = json.loads(calls["INSERT INTO ml.explanation"]["rows"])
-    assert expl[0]["rank"] == 1 and expl[0]["feature"] == "ratio_slope_3h"
+    assert expl == [{"stack_key": "서울|공장|1", "item": "nox", "measured_at": T, "slot": "nox_clf", "rank": 1,
+                     "feature": "ratio_pct", "contribution": 0.94, "value": 86.2, "value_unit": "%"}]
 
 
-def test_prediction_rows_nan_becomes_null():
-    preds, expl = save.prediction_rows({"nox_clf": {"model_id": "m", "predictions": [
+def test_prediction_rows_nan_becomes_null_and_unsupported_shap():
+    preds, expl = save.prediction_rows({"nox_reg": {"model_id": "m", "predictions": [
+        {"stack_key": "a", "item": "nox", "measured_at": T, "model_id": "RN1", "pred_ratio_60m": 80.0,
+         "shap": {"status": "unsupported_model", "top3": [], "reason": "RF"}}]}})
+    assert preds[0]["shap_status"] == "unsupported_model" and expl["nox_reg"] == []
+    assert preds[0]["values"] == {"pred_ratio_60m": 80.0} and preds[0]["model_id"] == "RN1"
+    _, expl = save.prediction_rows({"nox_clf": {"model_id": "m", "predictions": [
         {"stack_key": "a", "item": "nox", "measured_at": T, "explanation": [{"feature": "x", "contribution": float("nan")}]}]}})
-    assert expl["nox_clf"][0]["contribution"] is None and preds[0]["values"] == {}
+    assert expl["nox_clf"][0]["contribution"] is None
 
 
 def test_failed_or_skipped_slot_results():

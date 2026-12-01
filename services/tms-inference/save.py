@@ -91,40 +91,53 @@ def alert_message(as_of: str, run_id: str, changed: list[dict], total: int, rati
 
 
 PREDICTION_SQL = """
-INSERT INTO ml.prediction (measured_at, stack_key, item, slot, run_id, model_id, "values", written_at)
-SELECT r.measured_at, r.stack_key, r.item, r.slot, :run_id, r.model_id, COALESCE(r."values", '{}'::jsonb), now()
+INSERT INTO ml.prediction (measured_at, stack_key, item, slot, run_id, model_id, "values", written_at,
+                           history_cohort, shap_status, contribution_unit, base_value, raw_margin)
+SELECT r.measured_at, r.stack_key, r.item, r.slot, :run_id, r.model_id, COALESCE(r."values", '{}'::jsonb), now(),
+       r.history_cohort, r.shap_status, r.contribution_unit, r.base_value, r.raw_margin
 FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS r(
-  measured_at timestamp, stack_key text, item text, slot text, model_id text, "values" jsonb)
+  measured_at timestamp, stack_key text, item text, slot text, model_id text, "values" jsonb,
+  history_cohort text, shap_status text, contribution_unit text, base_value double precision, raw_margin double precision)
 ON CONFLICT (measured_at, stack_key, item, slot) DO UPDATE SET
-  run_id = EXCLUDED.run_id, model_id = EXCLUDED.model_id, "values" = EXCLUDED."values", written_at = EXCLUDED.written_at
+  run_id = EXCLUDED.run_id, model_id = EXCLUDED.model_id, "values" = EXCLUDED."values", written_at = EXCLUDED.written_at,
+  history_cohort = EXCLUDED.history_cohort, shap_status = EXCLUDED.shap_status,
+  contribution_unit = EXCLUDED.contribution_unit, base_value = EXCLUDED.base_value, raw_margin = EXCLUDED.raw_margin
 """
 
 # 다시 실행하면 설명 순위 수가 달라질 수 있어 그 칸·슬롯의 설명을 지우고 새로 넣는다
 EXPLANATION_DELETE_SQL = "DELETE FROM ml.explanation WHERE measured_at = CAST(:as_of AS timestamp) AND slot = :slot"
 EXPLANATION_SQL = """
-INSERT INTO ml.explanation (measured_at, stack_key, item, slot, rank, feature, contribution, value)
-SELECT r.measured_at, r.stack_key, r.item, r.slot, r.rank, r.feature, r.contribution, r.value
+INSERT INTO ml.explanation (measured_at, stack_key, item, slot, rank, feature, contribution, value, value_unit)
+SELECT r.measured_at, r.stack_key, r.item, r.slot, r.rank, r.feature, r.contribution, r.value, r.value_unit
 FROM jsonb_to_recordset(CAST(:rows AS jsonb)) AS r(
   measured_at timestamp, stack_key text, item text, slot text, rank smallint, feature text,
-  contribution double precision, value double precision)
+  contribution double precision, value double precision, value_unit text)
 """
 
 KEY_FIELDS = ("stack_key", "item", "measured_at")
+# 키·설명·키 변환 칸 밖의 응답 칸은 values(jsonb)에 그대로 (확률·예측값·entry_pred_60m·threshold 등)
+NOT_VALUES = {*KEY_FIELDS, "as_of", "model_id", "shap", "explanation", "history_cohort"}
 
 
 def prediction_rows(predictions: dict[str, dict]) -> tuple[list[dict], dict[str, list[dict]]]:
-    """슬롯별 응답 → (ml.prediction 행, {slot: ml.explanation 행}). 키·설명 밖의 칸은 values에 그대로."""
+    """슬롯별 응답(E #100 형식) → (ml.prediction 행, {slot: ml.explanation 행}).
+    설명은 shap.top3(순위 1..3)를 쓴다. 예전 모양 explanation 목록도 받는다."""
     preds, expl = [], {}
     for slot, body in sorted(predictions.items()):
-        model_id = body.get("model_id")
         rows = expl.setdefault(slot, [])
         for p in body.get("predictions", []):
             key = {k: p[k] for k in KEY_FIELDS}
-            values = {k: v for k, v in p.items() if k not in KEY_FIELDS and k != "explanation"}
-            preds.append({**key, "slot": slot, "model_id": model_id, "values": values})
-            for rank, e in enumerate(p.get("explanation") or [], start=1):
+            shap = p.get("shap") if isinstance(p.get("shap"), dict) else {}
+            preds.append({**key, "slot": slot, "model_id": p.get("model_id") or body.get("model_id"),
+                          "values": {k: v for k, v in p.items() if k not in NOT_VALUES},
+                          "history_cohort": p.get("history_cohort"), "shap_status": shap.get("status"),
+                          "contribution_unit": shap.get("contribution_unit"),
+                          "base_value": common.num(shap.get("base_value")), "raw_margin": common.num(shap.get("raw_margin"))})
+            top = shap.get("top3") if shap else p.get("explanation")
+            for rank, e in enumerate(top or [], start=1):
                 rows.append({**key, "slot": slot, "rank": rank, "feature": str(e.get("feature")),
-                             "contribution": common.num(e.get("contribution")), "value": common.num(e.get("value"))})
+                             "contribution": common.num(e.get("contribution")), "value": common.num(e.get("value")),
+                             "value_unit": e.get("value_unit")})
     return preds, expl
 
 
