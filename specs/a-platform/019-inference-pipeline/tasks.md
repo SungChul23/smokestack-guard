@@ -79,6 +79,19 @@
 
 - [ ] T037 [US7] 사람: 판정이 쌓인 뒤 `ml.v_decision_outcome`에서 60분 뒤 실제 칸이 채워지는지 확인(뷰는 T006에 포함)
 
+## Phase 9b: E 추론 코드 연결 (PR #100, 2026-12-01)
+
+- [X] T043 [US4] `invoke.py`를 #100 형식으로: 요청 `rows`만·`as_of`(+09:00)·`feature_valid`·`inference_eligible`, 분류 슬롯은 비율 < 90, 응답은 행별 `model_id`·`as_of` → `measured_at`. `tests/test_invoke.py`
+- [X] T044 [US4] SOx 분류 부분 이력: `features.py`가 `history` 6칸 증빙(E 검사 통과 모양일 때만), `invoke.py`가 `sox_clf`에 따로 묶어 보냄(실패해도 완전 이력 결과 유지), `rules.json` v1(`insufficient_history`에 `has_model: false`). 시험 추가
+- [X] T045 [US4] 마이그레이션 `010_ml_shap.sql`(`ml.prediction` SHAP·이력 칸 5개, `ml.explanation.value_unit`), `save.py`가 `shap.top3`·메타를 저장
+- [X] T046 [US4] `tests/test_e100_integration.py`: E 코드 + 실제 모델 4개 + 실제 피처로 invoke → decide → save 변환 (11-27 14:30, 12-01 09:30 칸 통과, SOx 부분 이력 109행 E 검사 통과)
+- [X] T047 사람: `migrate`(010) → `tms-inference` plan·apply(Lambda 코드) → 수동 실행으로 변화 없음 확인(슬롯 비어 있음, 12-01 09:30 칸 `cc63da7f`)
+- [X] T048 같이: E 코드(#100 `52622b6`)를 `code/v1/sourcedir.tar.gz`(requirements xgboost만)로 올림 → 슬롯 `sox_clf` = S3-C(부분 이력까지 시험) → AWS 이미지는 켜질 때 설치 불가로 실패 → xgboost를 넣은 ECR 이미지(`serving-image/`, `ecr.tf`)로 교체 → 직접 호출(콜드 스타트 22초) → 수동 실행 `45f22617`로 `ml.prediction` 725행·SHAP 저장, 채점 뷰 확인 (research R16)
+- [ ] T049 #100 리뷰 댓글(사용자 말투 초안, 승인 뒤 게시)
+- [ ] T050 슬롯 4개를 채울 때 호출을 Step Functions Map(슬롯별 병렬)으로: invoke Lambda는 슬롯 하나만 처리, 슬롯별 재시도·시간 제한, 결과를 모아 decide에 넘김. 2026-12-01 측정 콜드 스타트 약 22초(6분 유휴 뒤) → 순차 4개면 약 90초, 병렬이면 가장 느린 것 하나
+- [ ] T051 화면용 굴뚝별 최신 예측 뷰(마이그레이션 011): 현재 비율·단계·진입 확률·임계·예상 비율·이력 6칸·SHAP 상위 3·직전 예측 채점. D의 UI 데이터 형태(StackForecast)에 맞춤. 예측이 없으면 null이라 슬롯을 채우면 화면 수정 없이 값이 나타난다
+- [ ] T052 #100 머지 뒤: 손으로 올린 `code/v1/` 대신 Terraform이 `services/ml-inference/`를 묶어 `code/<내용 해시>/`에 올리고 `inference_code_uri`를 자동으로 채움(requirements는 xgboost만)
+
 ## Phase 10: Polish
 
 - [ ] T038 [P] `README.md`: 흐름, 규칙 파일 바꾸는 법(PR, E 리뷰), 슬롯·코드 채우는 법, 되돌리기, 로그 칸

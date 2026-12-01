@@ -48,6 +48,7 @@ code/<버전>/sourcedir.tar.gz                          추론 코드 (E, 덮어
 | `ratio_pct` | Silver `ratio × 100` | 현재 비율 (상태 이상이면 null) |
 | `inference_eligible` | PR #61 | 피처가 없으면 false |
 | `features` | PR #61 | 22개 칸 이름 → 값 (피처가 없으면 null) |
+| `history` | Silver | SOx 부분 이력 행만: 최근 6칸 증빙(현재, -30 … -150분), ok가 아닌 칸·없는 칸은 null (contracts §2, research R14) |
 
 ### 판정 행 (`gold/decisions/…`)
 
@@ -66,10 +67,10 @@ code/<버전>/sourcedir.tar.gz                          추론 코드 (E, 덮어
 
 ```json
 {
-  "version": "v0",
+  "version": "v1",
   "rules": [
     {"name": "status_not_ok",        "when": {"status_not_ok": true},  "stage": "판단 보류"},
-    {"name": "insufficient_history", "when": {"eligible": false},      "stage": "판단 보류"},
+    {"name": "insufficient_history", "when": {"eligible": false, "has_model": false}, "stage": "판단 보류"},
     {"name": "current_exceed",       "when": {"ratio_gte": 100},       "stage": "초과"},
     {"name": "current_danger",       "when": {"ratio_gte": 90},        "stage": "위험"},
     {"name": "current_warn",         "when": {"ratio_gte": 80},        "stage": "경고"},
@@ -79,6 +80,7 @@ code/<버전>/sourcedir.tar.gz                          추론 코드 (E, 덮어
 }
 ```
 
+- v1(2026-12-01): `insufficient_history`에 `has_model: false`를 더해, 모델 결과가 온 SOx 부분 이력 행은 판단 보류로 끝내지 않는다.
 - 위에서부터 보고 처음 맞는 규칙으로 정한다. `when`의 조건은 모두 만족해야 맞는다. 빈 `when`은 항상 맞는다(마지막 줄).
 - 조건 칸(이 밖의 칸이면 판정 실패):
 
@@ -119,11 +121,11 @@ PK `(measured_at, stack_key, item)`. 칸은 §2 판정 행 + `run_id`, `written_
 
 ### `ml.prediction` — (기준 시각, 굴뚝, 항목, 슬롯)마다 1행
 
-PK `(measured_at, stack_key, item, slot)`. 칸 `run_id`, `model_id`, `"values"` jsonb(응답의 행 칸 그대로, 판정 칸이 있어도 참고로만), `written_at`.
+PK `(measured_at, stack_key, item, slot)`. 칸 `run_id`, `model_id`, `"values"` jsonb(확률·예측값·`entry_pred_60m`·`threshold` 등 응답 칸, 판정 칸은 참고로만), `written_at`. 마이그레이션 010(2026-12-01): `history_cohort`(complete·partial), `shap_status`, `contribution_unit`(분류 log_odds · 회귀 ratio_pct), `base_value`, `raw_margin`.
 
 ### `ml.explanation` — 예측 1행에 설명 여러 행
 
-PK `(measured_at, stack_key, item, slot, rank)`, 칸 `feature`, `contribution`, `value`. 응답에 `explanation`이 있을 때만.
+PK `(measured_at, stack_key, item, slot, rank)`, 칸 `feature`, `contribution`, `value`, `value_unit`(010). 응답의 `shap.top3`(순위 1~3).
 
 ### `ml.alert_sent` — 알림 멱등
 
