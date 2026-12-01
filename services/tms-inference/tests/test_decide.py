@@ -44,7 +44,7 @@ def test_v0_rules_without_model():
     assert got == [("초과", "current_exceed"), ("위험", "current_danger"), ("경고", "current_warn"),
                    ("주의", "current_caution"), ("정상", "normal"), ("판단 보류", "insufficient_history"),
                    ("판단 보류", "status_not_ok"), ("판단 보류", "status_not_ok")]
-    assert all(r["rules_version"] == "v0" and r["model_ids"] == {} for r in rows)
+    assert all(r["rules_version"] == "v1" and r["model_ids"] == {} for r in rows)
 
 
 def test_row_count_equals_targets():
@@ -117,7 +117,7 @@ def test_handler_writes_decisions_and_skips_failed_slots(fake_s3):
                             preds("nox_clf", "N3-C", **{"1": 0.9})["nox_clf"])
     slots = {"nox_clf": {"status": "failed", "uri": p_uri}}
     out = decide.handler({"run_id": run_id, "features_uri": f_uri, "slots": slots}, s3=fake_s3)
-    assert out["rules_version"] == "v0" and out["stage_counts"] == {"정상": 1}
+    assert out["rules_version"] == "v1" and out["stage_counts"] == {"정상": 1}
     body = common.get_json(fake_s3, *common.split_uri(out["decisions_uri"]))
     assert out["decisions_uri"].endswith("gold/decisions/dt=2026-11-30/20261130T1330-abcdef12.json.gz")
     assert body["rows"][0]["entry_prob_60m"] is None  # 실패한 슬롯 결과는 쓰지 않음
@@ -125,6 +125,17 @@ def test_handler_writes_decisions_and_skips_failed_slots(fake_s3):
 
 def test_rules_file_in_repo_is_valid():
     rules = decide.load_rules()
-    assert rules["version"] == "v0"
+    assert rules["version"] == "v1"
     assert {r["stage"] for r in rules["rules"]} <= set(common.ALL_STAGES)
     assert copy.deepcopy(rules)["rules"][-1]["when"] == {}
+
+
+def test_partial_history_row_with_model_result_is_not_held():
+    rules = decide.load_rules()
+    partial = target("9", item="sox", ratio=60, eligible=False)
+    no_model = target("8", item="sox", ratio=60, eligible=False)
+    p = {"sox_clf": {"model_id": "S3-C", "predictions": [
+        {"stack_key": "서울|공장|9", "item": "sox", "measured_at": T, "entry_prob_60m": 0.7}]}}
+    rows = decide.decide_rows(rules, [partial, no_model], p)
+    assert (rows[0]["stage"], rows[0]["rule"], rows[0]["entry_prob_60m"]) == ("정상", "normal", 0.7)  # v1: 모델 결과가 있으면 보류 아님
+    assert (rows[1]["stage"], rows[1]["rule"]) == ("판단 보류", "insufficient_history")           # 모델 결과 없으면 그대로 보류
