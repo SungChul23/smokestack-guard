@@ -1,0 +1,920 @@
+[
+ {
+  "toolSpec": {
+   "description": "허용기준을 넘었거나 기준에 가까운 굴뚝 목록(범위: 전국·지역·즐겨찾기·사업장). '초과한 굴뚝', '기준 90% 넘은 곳'.",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "condition": {
+       "description": "exceed 허용기준 초과, near 기준에 가까움(threshold 이상, 초과 미만). [비우면 기본값 exceed]",
+       "enum": [
+        "exceed",
+        "near"
+       ],
+       "type": "string"
+      },
+      "date": {
+       "description": "period=date일 때의 날짜 YYYY-MM-DD(올해 기준으로 보충하지 말고 사용자가 말한 날짜만).",
+       "type": "string"
+      },
+      "name": {
+       "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다.",
+       "type": "string"
+      },
+      "period": {
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 today]",
+       "enum": [
+        "latest",
+        "yesterday",
+        "today",
+        "h24",
+        "h72",
+        "month",
+        "last_month",
+        "date"
+       ],
+       "type": "string"
+      },
+      "pollutant": {
+       "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다. [비우면 기본값 nox]",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      },
+      "region": {
+       "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북",
+       "type": "string"
+      },
+      "scope": {
+       "description": "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, 지역이면 region + region, 대상을 한정하지 않았으면 national. 화면에서 선택한 대상을 쓸 때는 stack_selected(굴뚝)·site_selected(사업장 전체)이고 name은 비운다(규칙 3). 이름도 선택도 없으면 이름을 지어내지 말고 request_form을 부른다. [비우면 기본값 national]",
+       "enum": [
+        "national",
+        "region",
+        "favorites",
+        "site_named",
+        "stack_selected",
+        "site_selected"
+       ],
+       "type": "string"
+      },
+      "threshold": {
+       "description": "condition=near일 때 기준 대비 몇 % 이상(기본 90). [비우면 기본값 90]",
+       "maximum": 100,
+       "minimum": 50,
+       "type": "number"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "name": "attention"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "굴뚝 하나의 값을 본다(최신 값, 기간의 평균·최댓값·최솟값, 기준 대비 %, 가장 높았던 시각).",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "date": {
+       "description": "period=date일 때의 날짜 YYYY-MM-DD(올해 기준으로 보충하지 말고 사용자가 말한 날짜만).",
+       "type": "string"
+      },
+      "measure": {
+       "description": "last 최신 값, mean 평균, max 최댓값, min 최솟값, ratio 기준 대비 %, peak_time 가장 높았던 시각. [비우면 기본값 last]",
+       "enum": [
+        "last",
+        "mean",
+        "max",
+        "min",
+        "ratio",
+        "peak_time"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다.",
+       "type": "string"
+      },
+      "period": {
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 latest]",
+       "enum": [
+        "latest",
+        "yesterday",
+        "today",
+        "h24",
+        "h72",
+        "month",
+        "last_month",
+        "date"
+       ],
+       "type": "string"
+      },
+      "pollutant": {
+       "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다. [비우면 기본값 nox]",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      },
+      "region": {
+       "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북",
+       "type": "string"
+      },
+      "scope": {
+       "description": "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, 지역이면 region + region, 대상을 한정하지 않았으면 national. 화면에서 선택한 대상을 쓸 때는 stack_selected(굴뚝)·site_selected(사업장 전체)이고 name은 비운다(규칙 3). 이름도 선택도 없으면 이름을 지어내지 말고 request_form을 부른다.",
+       "enum": [
+        "stack_named",
+        "site_named",
+        "stack_selected"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "scope"
+     ],
+     "type": "object"
+    }
+   },
+   "name": "value"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "굴뚝 순위(높은 순·낮은 순, 몇 곳). 범위는 전국·지역·즐겨찾기·사업장.",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "date": {
+       "description": "period=date일 때의 날짜 YYYY-MM-DD(올해 기준으로 보충하지 말고 사용자가 말한 날짜만).",
+       "type": "string"
+      },
+      "direction": {
+       "description": "high 높은 순, low 낮은 순. [비우면 기본값 high]",
+       "enum": [
+        "high",
+        "low"
+       ],
+       "type": "string"
+      },
+      "measure": {
+       "description": "순위를 매길 집계. max 최댓값, mean 평균, min 최솟값. [비우면 기본값 max]",
+       "enum": [
+        "max",
+        "mean",
+        "min"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다.",
+       "type": "string"
+      },
+      "period": {
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 yesterday]",
+       "enum": [
+        "latest",
+        "yesterday",
+        "today",
+        "h24",
+        "h72",
+        "month",
+        "last_month",
+        "date"
+       ],
+       "type": "string"
+      },
+      "pollutant": {
+       "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다. [비우면 기본값 nox]",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      },
+      "region": {
+       "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북",
+       "type": "string"
+      },
+      "scope": {
+       "description": "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, 지역이면 region + region, 대상을 한정하지 않았으면 national. 화면에서 선택한 대상을 쓸 때는 stack_selected(굴뚝)·site_selected(사업장 전체)이고 name은 비운다(규칙 3). 이름도 선택도 없으면 이름을 지어내지 말고 request_form을 부른다. [비우면 기본값 national]",
+       "enum": [
+        "national",
+        "region",
+        "favorites",
+        "site_named",
+        "stack_selected",
+        "site_selected"
+       ],
+       "type": "string"
+      },
+      "top_n": {
+       "description": "몇 곳. '하나만'·'가장 높은 곳 하나'는 1. [비우면 기본값 5]",
+       "maximum": 40,
+       "minimum": 1,
+       "type": "integer"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "name": "rank"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "사업장 하나의 굴뚝 전부('이 사업장 굴뚝 전부·목록·전체 굴뚝의 값')를 한 표로 본다. 사업장 이름이 있으면 find가 아니라 이것을 쓴다.",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "measure": {
+       "description": "굴뚝별로 보여 줄 집계. [비우면 기본값 mean]",
+       "enum": [
+        "max",
+        "mean",
+        "min"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다.",
+       "type": "string"
+      },
+      "period": {
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 yesterday]",
+       "enum": [
+        "latest",
+        "yesterday",
+        "today",
+        "h24",
+        "h72",
+        "month",
+        "last_month",
+        "date"
+       ],
+       "type": "string"
+      },
+      "pollutant": {
+       "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다. [비우면 기본값 nox]",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      },
+      "region": {
+       "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북",
+       "type": "string"
+      },
+      "scope": {
+       "description": "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, 지역이면 region + region, 대상을 한정하지 않았으면 national. 화면에서 선택한 대상을 쓸 때는 stack_selected(굴뚝)·site_selected(사업장 전체)이고 name은 비운다(규칙 3). 이름도 선택도 없으면 이름을 지어내지 말고 request_form을 부른다.",
+       "enum": [
+        "site_named",
+        "site_selected"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "scope"
+     ],
+     "type": "object"
+    }
+   },
+   "name": "site_view"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "**이름이 정해진 굴뚝 하나**의 값이 비어 있는(결측) 시간 구간. 여러 굴뚝 중 안 들어온 곳을 찾는 질문은 reception이다.",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "date": {
+       "description": "period=date일 때의 날짜 YYYY-MM-DD(올해 기준으로 보충하지 말고 사용자가 말한 날짜만).",
+       "type": "string"
+      },
+      "name": {
+       "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다.",
+       "type": "string"
+      },
+      "period": {
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 yesterday]",
+       "enum": [
+        "latest",
+        "yesterday",
+        "today",
+        "h24",
+        "h72",
+        "month",
+        "last_month",
+        "date"
+       ],
+       "type": "string"
+      },
+      "pollutant": {
+       "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다. [비우면 기본값 nox]",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      },
+      "region": {
+       "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북",
+       "type": "string"
+      },
+      "scope": {
+       "description": "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, 지역이면 region + region, 대상을 한정하지 않았으면 national. 화면에서 선택한 대상을 쓸 때는 stack_selected(굴뚝)·site_selected(사업장 전체)이고 name은 비운다(규칙 3). 이름도 선택도 없으면 이름을 지어내지 말고 request_form을 부른다.",
+       "enum": [
+        "stack_named",
+        "site_named",
+        "stack_selected"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "scope"
+     ],
+     "type": "object"
+    }
+   },
+   "name": "gaps"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "굴뚝 하나의 빈 구간 원인 후보(점검·통신·미수신).",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "name": {
+       "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다.",
+       "type": "string"
+      },
+      "period": {
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 yesterday]",
+       "enum": [
+        "latest",
+        "yesterday",
+        "today",
+        "h24",
+        "h72",
+        "month",
+        "last_month",
+        "date"
+       ],
+       "type": "string"
+      },
+      "pollutant": {
+       "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다. [비우면 기본값 nox]",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      },
+      "region": {
+       "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북",
+       "type": "string"
+      },
+      "scope": {
+       "description": "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, 지역이면 region + region, 대상을 한정하지 않았으면 national. 화면에서 선택한 대상을 쓸 때는 stack_selected(굴뚝)·site_selected(사업장 전체)이고 name은 비운다(규칙 3). 이름도 선택도 없으면 이름을 지어내지 말고 request_form을 부른다.",
+       "enum": [
+        "stack_named",
+        "site_named",
+        "stack_selected"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "scope"
+     ],
+     "type": "object"
+    }
+   },
+   "name": "why_empty"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "수신 현황: **여러 굴뚝**(전국·지역·즐겨찾기·사업장) 중 값이 안 들어온 굴뚝 목록 또는 굴뚝별 수신률. '오늘 값이 안 들어온 굴뚝은?'처럼 굴뚝을 하나로 정하지 않은 질문은 이 도구다.",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "name": {
+       "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다.",
+       "type": "string"
+      },
+      "period": {
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 today]",
+       "enum": [
+        "latest",
+        "yesterday",
+        "today",
+        "h24",
+        "h72",
+        "month",
+        "last_month",
+        "date"
+       ],
+       "type": "string"
+      },
+      "pollutant": {
+       "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다. [비우면 기본값 nox]",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      },
+      "region": {
+       "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북",
+       "type": "string"
+      },
+      "scope": {
+       "description": "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, 지역이면 region + region, 대상을 한정하지 않았으면 national. 화면에서 선택한 대상을 쓸 때는 stack_selected(굴뚝)·site_selected(사업장 전체)이고 name은 비운다(규칙 3). 이름도 선택도 없으면 이름을 지어내지 말고 request_form을 부른다. [비우면 기본값 national]",
+       "enum": [
+        "national",
+        "region",
+        "favorites",
+        "site_named",
+        "stack_selected",
+        "site_selected"
+       ],
+       "type": "string"
+      },
+      "view": {
+       "description": "missing 값이 한 번도 안 들어온 굴뚝, rate 굴뚝별 수신률. [비우면 기본값 missing]",
+       "enum": [
+        "missing",
+        "rate"
+       ],
+       "type": "string"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "name": "reception"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "굴뚝 하나의 시간별 추이(시계열).",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "date": {
+       "description": "period=date일 때의 날짜 YYYY-MM-DD(올해 기준으로 보충하지 말고 사용자가 말한 날짜만).",
+       "type": "string"
+      },
+      "grain": {
+       "description": "추이 단위: slot 30분, hour 1시간, day 하루. [비우면 기본값 hour]",
+       "enum": [
+        "slot",
+        "hour",
+        "day"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다.",
+       "type": "string"
+      },
+      "period": {
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 h24]",
+       "enum": [
+        "latest",
+        "yesterday",
+        "today",
+        "h24",
+        "h72",
+        "month",
+        "last_month",
+        "date"
+       ],
+       "type": "string"
+      },
+      "pollutant": {
+       "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다. [비우면 기본값 nox]",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      },
+      "region": {
+       "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북",
+       "type": "string"
+      },
+      "scope": {
+       "description": "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, 지역이면 region + region, 대상을 한정하지 않았으면 national. 화면에서 선택한 대상을 쓸 때는 stack_selected(굴뚝)·site_selected(사업장 전체)이고 name은 비운다(규칙 3). 이름도 선택도 없으면 이름을 지어내지 말고 request_form을 부른다.",
+       "enum": [
+        "stack_named",
+        "site_named",
+        "stack_selected"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "scope"
+     ],
+     "type": "object"
+    }
+   },
+   "name": "trend"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "굴뚝 하나가 마지막으로 정상 값을 보낸 시각.",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "name": {
+       "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다.",
+       "type": "string"
+      },
+      "pollutant": {
+       "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다. [비우면 기본값 nox]",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      },
+      "region": {
+       "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북",
+       "type": "string"
+      },
+      "scope": {
+       "description": "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, 지역이면 region + region, 대상을 한정하지 않았으면 national. 화면에서 선택한 대상을 쓸 때는 stack_selected(굴뚝)·site_selected(사업장 전체)이고 name은 비운다(규칙 3). 이름도 선택도 없으면 이름을 지어내지 말고 request_form을 부른다.",
+       "enum": [
+        "stack_named",
+        "site_named",
+        "stack_selected"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "scope"
+     ],
+     "type": "object"
+    }
+   },
+   "name": "last_ok"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "굴뚝 하나의 값이 허용기준까지 얼마나 여유가 있는지.",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "name": {
+       "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다.",
+       "type": "string"
+      },
+      "period": {
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 latest]",
+       "enum": [
+        "latest",
+        "yesterday",
+        "today",
+        "h24",
+        "h72",
+        "month",
+        "last_month",
+        "date"
+       ],
+       "type": "string"
+      },
+      "pollutant": {
+       "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다. [비우면 기본값 nox]",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      },
+      "region": {
+       "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북",
+       "type": "string"
+      },
+      "scope": {
+       "description": "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, 지역이면 region + region, 대상을 한정하지 않았으면 national. 화면에서 선택한 대상을 쓸 때는 stack_selected(굴뚝)·site_selected(사업장 전체)이고 name은 비운다(규칙 3). 이름도 선택도 없으면 이름을 지어내지 말고 request_form을 부른다.",
+       "enum": [
+        "stack_named",
+        "site_named",
+        "stack_selected"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "scope"
+     ],
+     "type": "object"
+    }
+   },
+   "name": "margin"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "굴뚝 하나의 현재값·오늘 최고·어제 평균·자료 상태를 한 장으로.",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "name": {
+       "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다.",
+       "type": "string"
+      },
+      "pollutant": {
+       "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다. [비우면 기본값 nox]",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      },
+      "region": {
+       "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북",
+       "type": "string"
+      },
+      "scope": {
+       "description": "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, 지역이면 region + region, 대상을 한정하지 않았으면 national. 화면에서 선택한 대상을 쓸 때는 stack_selected(굴뚝)·site_selected(사업장 전체)이고 name은 비운다(규칙 3). 이름도 선택도 없으면 이름을 지어내지 말고 request_form을 부른다.",
+       "enum": [
+        "stack_named",
+        "site_named",
+        "stack_selected"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "scope"
+     ],
+     "type": "object"
+    }
+   },
+   "name": "stack_summary"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "사업장 하나의 정보(지역·주소·굴뚝 수·굴뚝별 허용기준). '이 사업장 정보', '굴뚝이 몇 개야', '주소가 어디야'.",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "name": {
+       "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다.",
+       "type": "string"
+      },
+      "region": {
+       "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북",
+       "type": "string"
+      },
+      "scope": {
+       "description": "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, 지역이면 region + region, 대상을 한정하지 않았으면 national. 화면에서 선택한 대상을 쓸 때는 stack_selected(굴뚝)·site_selected(사업장 전체)이고 name은 비운다(규칙 3). 이름도 선택도 없으면 이름을 지어내지 말고 request_form을 부른다.",
+       "enum": [
+        "site_named",
+        "site_selected"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "scope"
+     ],
+     "type": "object"
+    }
+   },
+   "name": "site_info"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "사용자가 사업장·굴뚝의 **이름·위치를 찾아 달라**(어디 있냐, 어떤 사업장이 있냐)고 할 때만 쓴다. 사업장 안의 굴뚝들을 보여 달라는 요청은 site_view다. 이름이 정해진 조회(값·추이·순위 등)는 이 도구 없이 해당 도구의 name 칸에 이름을 넣어 바로 부른다(이름 해석은 시스템이 한다).",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "query": {
+       "description": "찾을 이름 또는 지역 일부.",
+       "type": "string"
+      }
+     },
+     "required": [
+      "query"
+     ],
+     "type": "object"
+    }
+   },
+   "name": "find"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "측정 상태 코드(점검·교정·미수신 등)의 뜻을 설명한다.",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {},
+     "type": "object"
+    }
+   },
+   "name": "status_help"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "배출허용기준·처분·측정기기 관리·용어 정의·보고 기한 같은 법령·고시 근거를 찾는다. 측정기기 고장·값 안 들어옴·점검 중단·경고·초과·교체 같은 상황에서 '어떻게 해야 해·해도 돼·안 하면 어떻게 돼' 하고 해야 할 일과 받는 처분을 묻는 질문도 이 도구다. 검색어와 물질만 넘긴다(내용은 검색 결과로만 말한다).",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "pollutant": {
+       "description": "특정 물질에 관한 것일 때만.",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      },
+      "query": {
+       "description": "찾을 내용을 한국어 구로. 상황은 법령·고시 용어로 바꾼다(핵심 명사는 사용자 말 그대로 두고 처분·의무·기한·신고 같은 말을 더한다). 사용자가 말하지 않은 조항 번호·수치는 넣지 않는다. 예: 배출허용기준, 측정기기 고장 처분, 정도검사 주기",
+       "type": "string"
+      }
+     },
+     "required": [
+      "query"
+     ],
+     "type": "object"
+    }
+   },
+   "name": "search_law"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "굴뚝 하나의 AI 판정 상태(정상·주의·경고·경고 후보·초과·판단 보류)와 판정 근거, '왜 경고 상태야'·'경고 단계야 주의 단계야'를 묻는 질문 전용. 어느 굴뚝이 지금 기준을 넘었는지·경고가 뜬 곳이 있는지 같은 **목록 질문은 attention이다**. 판정 결과(Decision History) 연결 전이라 부르면 '준비 중'이라고 시스템이 안내한다. 칸만 채워 부르면 된다(내용을 지어내지 않는다).",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "name": {
+       "description": "사용자가 말한 굴뚝·사업장 이름(말하지 않았으면 비운다).",
+       "type": "string"
+      },
+      "pollutant": {
+       "description": "특정 물질에 관한 것일 때만.",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "name": "decision_status"
+  }
+ },
+ {
+  "toolSpec": {
+   "description": "사용자에게 폼으로 직접 고르게 한다. 대상·기간 등 꼭 필요한 값을 알 수 없거나, 화면 선택과 직전 대화의 대상이 달라 '그 굴뚝'이 어느 쪽인지 정할 수 없을 때. 값을 짐작해 채우지 않는다.",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "card": {
+       "description": "열 카드(도구 이름).",
+       "enum": [
+        "attention",
+        "find",
+        "gaps",
+        "last_ok",
+        "margin",
+        "rank",
+        "reception",
+        "site_info",
+        "site_view",
+        "stack_summary",
+        "status_help",
+        "trend",
+        "value",
+        "why_empty"
+       ],
+       "type": "string"
+      },
+      "missing": {
+       "description": "비어 있거나 정할 수 없는 칸 이름.",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "reason": {
+       "description": "왜 물어야 하는지 한 줄(사용자에게 보이지 않아도 된다).",
+       "type": "string"
+      }
+     },
+     "required": [
+      "card",
+      "missing"
+     ],
+     "type": "object"
+    }
+   },
+   "name": "request_form"
+  }
+ }
+]

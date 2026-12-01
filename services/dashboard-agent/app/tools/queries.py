@@ -1,0 +1,644 @@
+"""조회 도구. 모두 읽기 전용이고, 구조화된 ToolResult만 돌려준다(문장은 render.py).
+
+규칙(코드로 지킨다):
+- 물질·집계·방향은 허용 목록만 받는다. 사용자 말은 바인딩 인자로만 SQL에 들어간다.
+- "유효한 값"은 의미 뷰 obs.v_valid_measurement(상태 코드 0)만 쓴다. 상태 행은 0으로 채우지 않고 세어서 알린다.
+- 초과(비율 ≥ 100)·근접(비율 ≥ 기준 %)은 뷰의 정의를 쓴다. 허용기준은 자료에 실린 값이고 법적 판정이 아니다.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from app.tools.core import (
+    ITEM_LABEL,
+    ITEMS,
+    SLOT,
+    Db,
+    Meta,
+    Period,
+    Scope,
+    ToolResult,
+    col,
+    find_sites,
+    stack_label,
+)
+
+MEASURES = {"mean": "avg", "max": "max", "min": "min"}
+DIRECTIONS = {"high": "DESC", "low": "ASC"}
+METRICS = {"value": "v.value", "ratio": "v.ratio_pct"}
+MAX_ROWS = 40
+EXTREME_NOTE = "극단값(기준의 200% 초과)이 섞인 굴뚝이 있습니다. 측정기 이상일 수 있어 값을 그대로 믿기 전에 확인해 주십시오."
+FROM_VALID = (
+    "FROM obs.v_valid_measurement v "
+    "JOIN ref.v_stack s ON s.stack_key = v.stack_key "
+    "JOIN ref.site si ON si.site_id = s.site_id"
+)
+
+
+def _check_item(item: str) -> None:
+    if item not in ITEMS:
+        raise ValueError(f"지원하지 않는 물질입니다: {item}")
+
+
+def _meta(item: str | None, period: Period | None, as_of: datetime | None) -> Meta:
+    return Meta(
+        item=ITEM_LABEL.get(item or "", item),
+        period_label=period.label if period else None,
+        start=period.start if period else None,
+        end=period.end if period else None,
+        as_of=as_of,
+    )
+
+
+def _round(v: float | None, n: int = 2) -> float | None:
+    return None if v is None else round(float(v), n)
+
+
+# ── 한 굴뚝의 값 ──────────────────────────────────────────────
+def stack_value(db: Db, scope: Scope, item: str, period: Period, measure: str, as_of: datetime | None) -> ToolResult:
+    """measure: last 최신 값 · mean·max·min · ratio 기준 대비 % · peak_time 가장 높았던 시각"""
+    _check_item(item)
+    if scope.kind != "stack":
+        raise ValueError("굴뚝 하나를 정해야 합니다.")
+    meta = _meta(item, period, as_of)
+    p = [scope.stack_key, item, period.start, period.end]
+    agg = db.query(
+        """
+        SELECT count(*) AS n_rows,
+               count(*) FILTER (WHERE status_code = 0 AND value IS NOT NULL) AS n_used,
+               count(*) FILTER (WHERE status_code <> 0) AS n_excluded,
+               avg(value) FILTER (WHERE status_code = 0) AS mean, max(value) FILTER (WHERE status_code = 0) AS max,
+               min(value) FILTER (WHERE status_code = 0) AS min,
+               max(ratio_pct) FILTER (WHERE status_code = 0) AS max_ratio, avg(ratio_pct) FILTER (WHERE status_code = 0) AS mean_ratio,
+               max(limit_value) FILTER (WHERE status_code = 0) AS limit_value
+        FROM obs.measurement_30m
+        WHERE stack_key = %s AND item = %s AND measured_at >= %s AND measured_at < %s
+        """,
+        p,
+    )[0]
+    n_used, n_rows = int(agg["n_used"]), int(agg["n_rows"])
+    counts = {"n_used": n_used, "n_excluded": int(agg["n_excluded"]), "n_missing": max(period.slots - n_rows, 0)}
+    title = stack_label(db, scope.stack_key or "")
+    if n_used == 0:
+        reasons = db.query(
+            """
+            SELECT c.display_ko AS reason, count(*) AS n FROM obs.measurement_30m m JOIN ref.status_code c ON c.code = m.status_code
+            WHERE m.stack_key = %s AND m.item = %s AND m.measured_at >= %s AND m.measured_at < %s AND m.status_code <> 0
+            GROUP BY 1 ORDER BY n DESC
+            """,
+            p,
+        )
+        r = ToolResult("stack_value", "empty", title, meta=meta, summary={**counts, "measure": measure, "excluded_reasons": reasons})
+        r.notices.append("이 기간에는 정상 숫자 관측이 없어 값을 계산하지 못했습니다.")
+        return r
+    summary: dict = {**counts, "measure": measure, "limit_value": _round(agg["limit_value"])}
+    if measure == "last":
+        row = db.query(
+            """
+            SELECT value, ratio_pct, limit_value, measured_at FROM obs.v_valid_measurement
+            WHERE stack_key = %s AND item = %s AND measured_at >= %s AND measured_at < %s AND value IS NOT NULL
+            ORDER BY measured_at DESC LIMIT 1
+            """,
+            p,
+        )[0]
+        summary.update(value=_round(row["value"]), ratio_pct=_round(row["ratio_pct"], 1), limit_value=_round(row["limit_value"]), at=row["measured_at"])
+    elif measure in MEASURES:
+        summary.update(value=_round(agg[measure]), ratio_pct=_round(agg[f"{measure}_ratio"] if measure != "min" else None, 1))
+    elif measure == "ratio":
+        summary.update(max_ratio_pct=_round(agg["max_ratio"], 1), mean_ratio_pct=_round(agg["mean_ratio"], 1), value=_round(agg["max_ratio"], 1))
+    elif measure == "peak_time":
+        row = db.query(
+            """
+            SELECT value, ratio_pct, measured_at FROM obs.v_valid_measurement
+            WHERE stack_key = %s AND item = %s AND measured_at >= %s AND measured_at < %s AND value IS NOT NULL
+            ORDER BY value DESC, measured_at LIMIT 1
+            """,
+            p,
+        )[0]
+        ties = db.query(
+            "SELECT count(*) AS n FROM obs.v_valid_measurement WHERE stack_key = %s AND item = %s AND measured_at >= %s AND measured_at < %s AND value = %s",
+            [*p, row["value"]],
+        )[0]["n"]
+        summary.update(value=_round(row["value"]), ratio_pct=_round(row["ratio_pct"], 1), at=row["measured_at"], n_same=int(ties))
+    else:
+        raise ValueError(f"지원하지 않는 보기입니다: {measure}")
+    r = ToolResult("stack_value", "ok", title, meta=meta, summary=summary)
+    if counts["n_excluded"]:
+        r.notices.append(f"상태 행 {counts['n_excluded']}건은 계산에서 뺐습니다.")
+    return r
+
+
+# ── 조건에 맞는 굴뚝 목록(초과·근접) ──────────────────────────
+def list_by_condition(
+    db: Db, scope: Scope, item: str, period: Period, condition: str, threshold: float, as_of: datetime | None, limit: int = MAX_ROWS
+) -> ToolResult:
+    """condition: exceed(비율 ≥ 100) · near(비율 ≥ threshold, < 100)"""
+    _check_item(item)
+    if condition not in ("exceed", "near"):
+        raise ValueError(f"지원하지 않는 조건입니다: {condition}")
+    limit = max(1, min(int(limit), MAX_ROWS))
+    where, sp = scope.sql()
+    low = 100.0 if condition == "exceed" else float(threshold)
+    high = None if condition == "exceed" else 100.0
+    having = "max(v.ratio_pct) >= %s" + (" AND max(v.ratio_pct) < %s" if high is not None else "")
+    having_params = [low] + ([high] if high is not None else [])
+    base = [item, period.start, period.end, *sp]
+    rows = db.query(
+        f"""
+        SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu,
+               max(v.ratio_pct) AS max_ratio, max(v.value) AS max_value, max(v.limit_value) AS limit_value,
+               count(*) FILTER (WHERE v.ratio_pct >= %s) AS n_slots, count(*) AS n_used, count(*) FILTER (WHERE v.is_extreme) AS n_extreme,
+               min(v.measured_at) FILTER (WHERE v.ratio_pct >= %s) AS first_at,
+               max(v.measured_at) FILTER (WHERE v.ratio_pct >= %s) AS last_at
+        {FROM_VALID}
+        WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where}
+        GROUP BY s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu
+        HAVING {having}
+        ORDER BY max(v.ratio_pct) DESC, s.stack_key
+        LIMIT %s
+        """,
+        [low, low, low, *base, *having_params, limit + 1],
+    )
+    n_rep = db.query(
+        f"SELECT count(DISTINCT s.stack_key) AS n {FROM_VALID} WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where}",
+        base,
+    )[0]["n"]
+    limited = len(rows) > limit
+    rows = rows[:limit]
+    meta = _meta(item, period, as_of)
+    out_rows = [
+        {
+            "rank": i,
+            "subject": f"{r['display_name']} 굴뚝 {r['stack_code']}",
+            "site_id": r["site_id"],
+            "stack_key": r["stack_key"],
+            "region": " ".join(x for x in (r["region_sido"], r["region_sigungu"]) if x),
+            "max_ratio_pct": _round(r["max_ratio"], 1),
+            "max_value": _round(r["max_value"]),
+            "limit_value": _round(r["limit_value"]),
+            "n_slots": int(r["n_slots"]),
+            "extreme": int(r["n_extreme"]) > 0,
+            "first_at": r["first_at"],
+            "last_at": r["last_at"],
+        }
+        for i, r in enumerate(rows, start=1)
+    ]
+    columns = [
+        col("rank", "순위"), col("subject", "굴뚝"), col("max_ratio_pct", "기준 대비 최대", "%"), col("max_value", "최대값", "ppm"),
+        col("limit_value", "허용기준", "ppm"), col("n_slots", "넘은 칸 수"), col("first_at", "처음"), col("last_at", "마지막"), col("extreme", "극단값"),
+    ]
+    status = "empty" if int(n_rep) == 0 else "ok"
+    r = ToolResult(
+        "list_by_condition", status, f"{scope.label} {ITEM_LABEL[item]} {'허용기준 초과' if condition == 'exceed' else f'기준 {int(low)}% 이상 근접'} 굴뚝",
+        columns, out_rows, {"condition": condition, "threshold": low, "n_listed": len(out_rows), "n_reporting": int(n_rep), "limited": limited, "limit": limit}, meta,
+    )
+    if status == "empty":
+        r.notices.append("이 범위·기간에는 정상 숫자 관측이 있는 굴뚝이 없습니다.")
+    if limited:
+        r.notices.append(f"해당하는 굴뚝이 많아 비율이 높은 {limit}곳만 보여 드립니다.")
+    if any(x["extreme"] for x in out_rows):
+        r.notices.append(EXTREME_NOTE)
+    return r
+
+
+# ── 순위 ──────────────────────────────────────────────────────
+def rank_stacks(
+    db: Db, scope: Scope, item: str, period: Period, measure: str, metric: str, direction: str, top_n: int, as_of: datetime | None
+) -> ToolResult:
+    _check_item(item)
+    if measure not in MEASURES or direction not in DIRECTIONS or metric not in METRICS:
+        raise ValueError("지원하지 않는 집계·방향·지표입니다.")
+    top_n = max(1, min(int(top_n), MAX_ROWS))
+    where, sp = scope.sql()
+    agg = f"{MEASURES[measure]}({METRICS[metric]})"
+    rows = db.query(
+        f"""
+        SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu,
+               {agg} AS score, count(*) AS n_used, max(v.limit_value) AS limit_value, count(*) FILTER (WHERE v.is_extreme) AS n_extreme
+        {FROM_VALID}
+        WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where} AND {METRICS[metric]} IS NOT NULL
+        GROUP BY s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu
+        ORDER BY {agg} {DIRECTIONS[direction]}, s.stack_key
+        LIMIT %s
+        """,
+        [item, period.start, period.end, *sp, top_n],
+    )
+    unit = "%" if metric == "ratio" else "ppm"
+    meta = _meta(item, period, as_of)
+    out = [
+        {
+            "rank": i,
+            "subject": f"{r['display_name']} 굴뚝 {r['stack_code']}",
+            "site_id": r["site_id"],
+            "stack_key": r["stack_key"],
+            "region": " ".join(x for x in (r["region_sido"], r["region_sigungu"]) if x),
+            "score": _round(r["score"], 1 if metric == "ratio" else 2),
+            "n_used": int(r["n_used"]),
+            "limit_value": _round(r["limit_value"]),
+            "extreme": int(r["n_extreme"]) > 0,
+        }
+        for i, r in enumerate(rows, start=1)
+    ]
+    word = {"max": "최댓값", "mean": "평균", "min": "최솟값"}[measure]
+    what = "기준 대비 " if metric == "ratio" else ""
+    res = ToolResult(
+        "rank_stacks", "ok" if out else "empty",
+        f"{scope.label} {ITEM_LABEL[item]} {what}{word} {'높은' if direction == 'high' else '낮은'} 순서",
+        [col("rank", "순위"), col("subject", "굴뚝"), col("score", f"{what}{word}", unit), col("n_used", "사용 건수"), col("limit_value", "허용기준", "ppm"), col("extreme", "극단값")],
+        out, {"measure": measure, "metric": metric, "direction": direction, "top_n": top_n, "unit": unit}, meta,
+    )
+    if not out:
+        res.notices.append("이 범위·기간에는 정상 숫자 관측이 있는 굴뚝이 없어 순위를 만들지 못했습니다.")
+    if any(x["extreme"] for x in out):
+        res.notices.append(EXTREME_NOTE)
+    return res
+
+
+# ── 사업장의 굴뚝 전부 ────────────────────────────────────────
+def site_stacks(db: Db, scope: Scope, item: str, period: Period, measure: str, as_of: datetime | None) -> ToolResult:
+    _check_item(item)
+    if scope.kind not in ("site", "sites") or len(scope.site_ids) != 1 or measure not in MEASURES:
+        raise ValueError("사업장 하나와 집계를 정해야 합니다.")
+    rows = db.query(
+        f"""
+        SELECT s.stack_key, s.stack_code, {MEASURES[measure]}(v.value) AS value, max(v.ratio_pct) AS max_ratio,
+               count(v.value) AS n_used, max(v.limit_value) AS limit_value
+        FROM ref.v_stack s
+        LEFT JOIN obs.v_valid_measurement v ON v.stack_key = s.stack_key AND v.item = %s AND v.measured_at >= %s AND v.measured_at < %s
+        WHERE s.site_id = %s
+        GROUP BY s.stack_key, s.stack_code
+        ORDER BY s.stack_code
+        """,
+        [item, period.start, period.end, scope.site_ids[0]],
+    )
+    word = {"max": "최댓값", "mean": "평균", "min": "최솟값"}[measure]
+    out = [
+        {
+            "subject": f"굴뚝 {r['stack_code']}",
+            "stack_key": r["stack_key"],
+            "value": _round(r["value"]),
+            "max_ratio_pct": _round(r["max_ratio"], 1),
+            "n_used": int(r["n_used"]),
+            "limit_value": _round(r["limit_value"]),
+            "note": "" if int(r["n_used"]) else "정상 관측 없음",
+        }
+        for r in rows
+    ]
+    res = ToolResult(
+        "site_stacks", "ok" if out else "empty", f"{scope.label} {ITEM_LABEL[item]} 굴뚝별 {word}",
+        [col("subject", "굴뚝"), col("value", word, "ppm"), col("max_ratio_pct", "기준 대비 최대", "%"), col("n_used", "사용 건수"), col("limit_value", "허용기준", "ppm"), col("note", "비고")],
+        out, {"measure": measure, "n_stacks": len(out)}, _meta(item, period, as_of),
+    )
+    if not out:
+        res.notices.append("이 사업장에 연결된 굴뚝이 없습니다.")
+    return res
+
+
+# ── 찾기 ──────────────────────────────────────────────────────
+def find(db: Db, query: str) -> ToolResult:
+    sites = find_sites(db, query, limit=MAX_ROWS)
+    rows = [
+        {"site_id": s["site_id"], "name": s["display_name"], "region": " ".join(x for x in (s["region_sido"], s["region_sigungu"]) if x), "stacks": ", ".join(s["stack_codes"] or [])}
+        for s in sites
+    ]
+    return ToolResult(
+        "find", "ok" if rows else "empty", f"'{query}'에 맞는 사업장",
+        [col("name", "사업장"), col("region", "지역"), col("stacks", "굴뚝 번호")], rows, {"n_found": len(rows)}, Meta(),
+        notices=[] if rows else ["맞는 사업장을 찾지 못했습니다. 이름의 일부만 입력해도 찾습니다."],
+    )
+
+
+# ── 사업장 정보 ───────────────────────────────────────────────
+def site_info(db: Db, scope: Scope) -> ToolResult:
+    """사업장 하나의 정보: 지역·주소·굴뚝 수와 굴뚝별 허용기준(자료에 실린 가장 최근 값)."""
+    if scope.kind != "site" or not scope.site_ids:
+        raise ValueError("사업장 하나를 정해야 합니다.")
+    site_id = scope.site_ids[0]
+    site = db.query("SELECT display_name, region_sido, region_sigungu, address FROM ref.site WHERE site_id = %s", [site_id])
+    if not site:
+        return ToolResult("site_info", "empty", scope.label + " 사업장 정보", notices=["사업장 정보를 찾지 못했습니다."])
+    s = site[0]
+    stacks = db.query("SELECT stack_key, stack_code FROM ref.v_stack WHERE site_id = %s ORDER BY stack_code", [site_id])
+    limits: dict[tuple[str, str], float] = {}
+    if stacks:
+        for r in db.query(
+            """
+            SELECT DISTINCT ON (stack_key, item) stack_key, item, limit_value FROM obs.measurement_30m
+            WHERE stack_key = ANY(%s) AND limit_value IS NOT NULL ORDER BY stack_key, item, measured_at DESC
+            """,
+            [[x["stack_key"] for x in stacks]],
+        ):
+            limits[(r["stack_key"], r["item"])] = r["limit_value"]
+    rows = [{"stack": f"굴뚝 {x['stack_code']}", "nox_limit": limits.get((x["stack_key"], "nox")), "sox_limit": limits.get((x["stack_key"], "sox"))} for x in stacks]
+    region = " ".join(v for v in (s["region_sido"], s["region_sigungu"]) if v)
+    notices = [] if s["address"] else ["이 사업장의 주소는 아직 자료에 없습니다."]
+    return ToolResult(
+        "site_info", "ok", f"{s['display_name']} 사업장 정보",
+        [col("stack", "굴뚝"), col("nox_limit", "NOx 허용기준", "ppm"), col("sox_limit", "SOx 허용기준", "ppm")], rows,
+        {"name": s["display_name"], "region": region or None, "address": s["address"], "n_stacks": len(stacks)}, Meta(), notices=notices,
+    )
+
+
+# ── 신호등(정상·근접·초과·자료 없음) ──────────────────────────
+NEAR_PCT = 90.0  # 근접 기준(%). 초과(100%)와 섞지 않는다
+
+
+def signal(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | None, tool: str = "signal", near_pct: float = NEAR_PCT) -> ToolResult:
+    """범위의 굴뚝을 초과(비율 ≥ 100)·근접(≥ near_pct)·정상·자료 없음으로 센다. latest 기간은 가장 최근 정상 값, 나머지는 기간 중 최대 비율로 가른다."""
+    _check_item(item)
+    where, sp = scope.sql()
+    if period.id == "latest":
+        pick = "(SELECT v.ratio_pct FROM obs.v_valid_measurement v WHERE v.stack_key = s.stack_key AND v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND v.ratio_pct IS NOT NULL ORDER BY v.measured_at DESC LIMIT 1)"
+    else:
+        pick = "(SELECT max(v.ratio_pct) FROM obs.v_valid_measurement v WHERE v.stack_key = s.stack_key AND v.item = %s AND v.measured_at >= %s AND v.measured_at < %s)"
+    rows = db.query(
+        f"""
+        SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu, {pick} AS ratio
+        FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id
+        WHERE {where}
+        """,
+        [item, period.start, period.end, *sp],
+    )
+
+    def level(r: dict) -> str:
+        if r["ratio"] is None:
+            return "자료 없음"
+        return "초과" if r["ratio"] >= 100 else ("근접" if r["ratio"] >= near_pct else "정상")
+
+    counts = {"초과": 0, "근접": 0, "정상": 0, "자료 없음": 0}
+    for r in rows:
+        counts[level(r)] += 1
+    order = {"초과": 0, "근접": 1, "자료 없음": 2, "정상": 3}
+    listed = sorted((r for r in rows if level(r) != "정상"), key=lambda r: (order[level(r)], -(r["ratio"] or 0), r["stack_key"]))
+    limited = len(listed) > MAX_ROWS
+    out = [
+        {"subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack_key": r["stack_key"], "site_id": r["site_id"], "level": level(r), "ratio_pct": _round(r["ratio"], 1),
+         "region": " ".join(x for x in (r["region_sido"], r["region_sigungu"]) if x)}
+        for r in listed[:MAX_ROWS]
+    ]
+    res = ToolResult(
+        tool, "ok" if rows else "empty", f"{scope.label} {ITEM_LABEL[item]} 상태 개수",
+        [col("subject", "굴뚝"), col("level", "상태"), col("ratio_pct", "기준 대비", "%"), col("region", "지역")], out,
+        {"n_stacks": len(rows), "counts": counts, "near_pct": near_pct, "n_listed": len(out), "limited": limited, "basis": "latest" if period.id == "latest" else "max"}, _meta(item, period, as_of),
+    )
+    if not rows:
+        res.notices.append("이 범위에 굴뚝이 없습니다.")
+    if limited:
+        res.notices.append(f"정상이 아닌 굴뚝이 많아 초과·근접이 앞서도록 {MAX_ROWS}곳만 보여 드립니다.")
+    return res
+
+
+# ── 초과 이력·지속 시간 ───────────────────────────────────────
+def _exceed_runs(rows: list[dict]) -> list[dict]:
+    """초과(비율 ≥ 100) 칸을 이어진 묶음으로 만든다. 칸은 measured_at 오름차순, 30분 간격이면 이어진 것이다."""
+    runs: list[dict] = []
+    for r in rows:
+        t = r["measured_at"]
+        if runs and t - runs[-1]["last"] <= SLOT:
+            run = runs[-1]
+            run["last"], run["slots"] = t, run["slots"] + 1
+            run["max_ratio"] = max(run["max_ratio"], r["ratio_pct"])
+        else:
+            runs.append({"start": t, "last": t, "slots": 1, "max_ratio": r["ratio_pct"]})
+    return runs
+
+
+def exceed_history(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | None) -> ToolResult:
+    """범위의 굴뚝별 초과 이력: 넘은 칸 수·넘은 날 수·이어진 묶음 수(=횟수). 기준은 허용기준 100%."""
+    _check_item(item)
+    where, sp = scope.sql()
+    rows = db.query(
+        f"""
+        SELECT s.stack_key, s.stack_code, si.display_name, v.measured_at, v.ratio_pct
+        {FROM_VALID}
+        WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where} AND v.ratio_pct >= 100
+        ORDER BY s.stack_key, v.measured_at
+        """,
+        [item, period.start, period.end, *sp],
+    )
+    n_rep = db.query(f"SELECT count(DISTINCT s.stack_key) AS n {FROM_VALID} WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where}", [item, period.start, period.end, *sp])[0]["n"]
+    by_stack: dict[str, list[dict]] = {}
+    for r in rows:
+        by_stack.setdefault(r["stack_key"], []).append(r)
+    items = []
+    for key, rs in by_stack.items():
+        runs = _exceed_runs(rs)
+        items.append({
+            "subject": f"{rs[0]['display_name']} 굴뚝 {rs[0]['stack_code']}", "stack_key": key, "n_events": len(runs), "n_slots": len(rs),
+            "n_days": len({x["measured_at"].date() for x in rs}), "max_ratio_pct": _round(max(x["ratio_pct"] for x in rs), 1), "last_at": rs[-1]["measured_at"],
+        })
+    items.sort(key=lambda x: (-x["n_events"], -x["n_slots"], x["stack_key"]))
+    limited = len(items) > MAX_ROWS
+    res = ToolResult(
+        "exceed_history", "ok" if int(n_rep) else "empty", f"{scope.label} {ITEM_LABEL[item]} 허용기준 초과 이력",
+        [col("subject", "굴뚝"), col("n_events", "초과 횟수"), col("n_slots", "넘은 칸 수"), col("n_days", "넘은 날 수"), col("max_ratio_pct", "기준 대비 최대", "%"), col("last_at", "마지막")], items[:MAX_ROWS],
+        {"n_reporting": int(n_rep), "n_exceeding": len(items), "total_events": sum(x["n_events"] for x in items), "limited": limited}, _meta(item, period, as_of),
+    )
+    if not int(n_rep):
+        res.notices.append("이 범위·기간에는 정상 숫자 관측이 있는 굴뚝이 없습니다.")
+    if limited:
+        res.notices.append(f"초과한 굴뚝이 많아 횟수가 많은 {MAX_ROWS}곳만 보여 드립니다.")
+    return res
+
+
+def exceed_duration(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | None) -> ToolResult:
+    """굴뚝 하나의 초과 묶음(이어진 칸)별 시작·끝·지속 시간. 지속 시간은 넘은 칸 수 × 30분이다."""
+    _check_item(item)
+    if scope.kind != "stack":
+        raise ValueError("굴뚝 하나를 정해야 합니다.")
+    rows = db.query(
+        "SELECT measured_at, ratio_pct FROM obs.v_valid_measurement WHERE stack_key = %s AND item = %s AND measured_at >= %s AND measured_at < %s AND ratio_pct >= 100 ORDER BY measured_at",
+        [scope.stack_key, item, period.start, period.end],
+    )
+    runs = _exceed_runs(rows)
+    out = [{"from": r["start"], "to": r["last"] + SLOT, "slots": r["slots"], "minutes": r["slots"] * 30, "max_ratio_pct": _round(r["max_ratio"], 1)} for r in runs]
+    longest = max((r["slots"] * 30 for r in runs), default=0)
+    res = ToolResult(
+        "exceed_duration", "ok", f"{stack_label(db, scope.stack_key or '')} {ITEM_LABEL[item]} 초과 지속 시간",
+        [col("from", "시작"), col("to", "끝"), col("minutes", "지속", "분"), col("max_ratio_pct", "기준 대비 최대", "%")], out,
+        {"n_events": len(out), "total_minutes": sum(x["minutes"] for x in out), "longest_minutes": longest}, _meta(item, period, as_of),
+    )
+    if not out:
+        res.notices.append("이 기간에는 허용기준을 넘은 칸이 없습니다.")
+    return res
+
+
+# ── 제외·상태 코드 ────────────────────────────────────────────
+def excluded(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | None) -> ToolResult:
+    """정상(상태 0)이 아니라서 계산에서 빠진 칸을 이유별로 센다. 사업장이면 굴뚝별로 나눈다. 행이 아예 없는 칸은 여기 들어가지 않는다(gaps 참고)."""
+    _check_item(item)
+    if scope.kind not in ("stack", "site", "sites"):
+        raise ValueError("굴뚝 하나 또는 사업장을 정해야 합니다.")
+    where, sp = scope.sql()
+    rows = db.query(
+        f"""
+        SELECT s.stack_key, s.stack_code, si.display_name, c.display_ko AS reason, count(*) AS n, min(m.measured_at) AS first_at, max(m.measured_at) AS last_at
+        FROM obs.measurement_30m m
+        JOIN ref.v_stack s ON s.stack_key = m.stack_key JOIN ref.site si ON si.site_id = s.site_id JOIN ref.status_code c ON c.code = m.status_code
+        WHERE m.item = %s AND m.measured_at >= %s AND m.measured_at < %s AND m.status_code <> 0 AND {where}
+        GROUP BY s.stack_key, s.stack_code, si.display_name, c.display_ko
+        ORDER BY s.stack_code, n DESC
+        """,
+        [item, period.start, period.end, *sp],
+    )
+    out = [{"subject": f"굴뚝 {r['stack_code']}", "reason": r["reason"], "slots": int(r["n"]), "minutes": int(r["n"]) * 30, "first_at": r["first_at"], "last_at": r["last_at"]} for r in rows[:MAX_ROWS]]
+    totals: dict[str, int] = {}
+    for r in rows:
+        totals[r["reason"]] = totals.get(r["reason"], 0) + int(r["n"])
+    res = ToolResult(
+        "excluded", "ok", f"{scope.label} {ITEM_LABEL[item]} 계산에서 빠진 칸",
+        [col("subject", "굴뚝"), col("reason", "이유"), col("slots", "칸 수"), col("minutes", "시간", "분"), col("first_at", "처음"), col("last_at", "마지막")], out,
+        {"n_slots": sum(totals.values()), "by_reason": totals, "limited": len(rows) > MAX_ROWS}, _meta(item, period, as_of),
+    )
+    if not rows:
+        res.notices.append("이 기간에는 상태 코드로 빠진 칸이 없습니다.")
+    if len(rows) > MAX_ROWS:
+        res.notices.append(f"항목이 많아 {MAX_ROWS}줄만 보여 드립니다.")
+    return res
+
+
+# ── 결측·빈 구간 ──────────────────────────────────────────────
+def gap_runs(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | None) -> ToolResult:
+    """칸마다 값이 있었는지 보고, 값이 없는 구간을 이유와 함께 묶는다(행이 없는 칸은 '수신 기록 없음')."""
+    _check_item(item)
+    if scope.kind != "stack":
+        raise ValueError("굴뚝 하나를 정해야 합니다.")
+    rows = db.query(
+        """
+        SELECT m.measured_at, m.status_code, c.display_ko FROM obs.measurement_30m m JOIN ref.status_code c ON c.code = m.status_code
+        WHERE m.stack_key = %s AND m.item = %s AND m.measured_at >= %s AND m.measured_at < %s
+        """,
+        [scope.stack_key, item, period.start, period.end],
+    )
+    by_time = {r["measured_at"]: (r["status_code"], r["display_ko"]) for r in rows}
+    runs: list[dict] = []
+    t = period.start
+    while t < period.end:
+        code, why = by_time.get(t, (None, "수신 기록 없음"))
+        if code != 0:  # 정상 값이 아닌 칸
+            if runs and runs[-1]["reason"] == why and runs[-1]["end"] == t:
+                runs[-1]["end"], runs[-1]["slots"] = t + SLOT, runs[-1]["slots"] + 1
+            else:
+                runs.append({"start": t, "end": t + SLOT, "slots": 1, "reason": why})
+        t += SLOT
+    out = [{"from": r["start"], "to": r["end"], "slots": r["slots"], "minutes": r["slots"] * 30, "reason": r["reason"]} for r in runs]
+    totals: dict[str, int] = {}
+    for r in runs:
+        totals[r["reason"]] = totals.get(r["reason"], 0) + r["slots"]
+    res = ToolResult(
+        "gap_runs", "ok", f"{stack_label(db, scope.stack_key or '')} {ITEM_LABEL[item]} 비어 있는 구간",
+        [col("from", "시작"), col("to", "끝"), col("minutes", "길이", "분"), col("reason", "이유")], out,
+        {"n_runs": len(out), "n_gap_slots": sum(r["slots"] for r in runs), "n_slots": period.slots, "by_reason": totals}, _meta(item, period, as_of),
+    )
+    if not out:
+        res.notices.append("이 기간에는 비어 있는 구간이 없습니다.")
+    return res
+
+
+# ── 수신 현황 ─────────────────────────────────────────────────
+def reception(db: Db, scope: Scope, item: str, period: Period, view: str, as_of: datetime | None) -> ToolResult:
+    """view: missing 정상 값이 한 번도 없었던 굴뚝 · rate 굴뚝별 수신률(정상 칸/기대 칸)"""
+    _check_item(item)
+    if view not in ("missing", "rate"):
+        raise ValueError("지원하지 않는 보기입니다.")
+    where, sp = scope.sql()
+    rows = db.query(
+        f"""
+        SELECT s.stack_key, s.stack_code, si.site_id, si.display_name,
+               count(m.*) AS n_rows, count(m.*) FILTER (WHERE m.status_code = 0) AS n_ok, max(m.measured_at) FILTER (WHERE m.status_code = 0) AS last_ok
+        FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id
+        LEFT JOIN obs.measurement_30m m ON m.stack_key = s.stack_key AND m.item = %s AND m.measured_at >= %s AND m.measured_at < %s
+        WHERE {where}
+        GROUP BY s.stack_key, s.stack_code, si.site_id, si.display_name
+        """,
+        [item, period.start, period.end, *sp],
+    )
+    expected = max(period.slots, 1)
+    items = [
+        {"subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack_key": r["stack_key"], "n_ok": int(r["n_ok"]), "n_rows": int(r["n_rows"]),
+         "rate_pct": round(100 * int(r["n_ok"]) / expected, 1), "last_ok": r["last_ok"]}
+        for r in rows
+    ]
+    total = len(items)
+    if view == "missing":
+        out = sorted((x for x in items if x["n_ok"] == 0), key=lambda x: x["subject"])[:MAX_ROWS]
+        cols = [col("subject", "굴뚝"), col("n_rows", "받은 칸"), col("last_ok", "마지막 정상 수신")]
+        title = f"{scope.label} {ITEM_LABEL[item]} 정상 값이 없던 굴뚝"
+    else:
+        out = sorted(items, key=lambda x: (x["rate_pct"], x["subject"]))[:MAX_ROWS]
+        cols = [col("subject", "굴뚝"), col("rate_pct", "정상 수신률", "%"), col("n_ok", "정상 칸"), col("n_rows", "받은 칸")]
+        title = f"{scope.label} {ITEM_LABEL[item]} 수신률이 낮은 굴뚝"
+    rate_all = round(100 * sum(x["n_ok"] for x in items) / (expected * total), 1) if total else None
+    res = ToolResult("reception", "ok" if total else "empty", title, cols, out, {"n_stacks": total, "n_listed": len(out), "rate_all_pct": rate_all, "expected_slots": period.slots}, _meta(item, period, as_of))
+    if not total:
+        res.notices.append("이 범위에 굴뚝이 없습니다.")
+    return res
+
+
+# ── 추이 ──────────────────────────────────────────────────────
+GRAINS = {"slot": None, "hour": "hour", "day": "day"}
+
+
+def trend(db: Db, scope: Scope, item: str, period: Period, grain: str, as_of: datetime | None) -> ToolResult:
+    _check_item(item)
+    if scope.kind != "stack" or grain not in GRAINS:
+        raise ValueError("굴뚝 하나와 단위를 정해야 합니다.")
+    p = [scope.stack_key, item, period.start, period.end]
+    if GRAINS[grain] is None:
+        pts = db.query(
+            """
+            SELECT m.measured_at AS t, m.value, m.ratio_pct, m.status_code, c.display_ko AS status
+            FROM obs.measurement_30m m JOIN ref.status_code c ON c.code = m.status_code
+            WHERE m.stack_key = %s AND m.item = %s AND m.measured_at >= %s AND m.measured_at < %s ORDER BY m.measured_at
+            """,
+            p,
+        )
+        rows = [{"t": r["t"], "value": _round(r["value"]), "ratio_pct": _round(r["ratio_pct"], 1), "status": "" if r["status_code"] == 0 else r["status"]} for r in pts]
+    else:
+        unit = GRAINS[grain]  # 'hour' | 'day' (허용 목록 값만 SQL에 들어간다)
+        pts = db.query(
+            f"""
+            SELECT date_trunc('{unit}', v.measured_at) AS t, avg(v.value) AS value, max(v.value) AS max_value,
+                   max(v.ratio_pct) AS max_ratio, count(*) AS n_used
+            FROM obs.v_valid_measurement v WHERE v.stack_key = %s AND v.item = %s AND v.measured_at >= %s AND v.measured_at < %s
+            GROUP BY 1 ORDER BY 1
+            """,
+            p,
+        )
+        rows = [{"t": r["t"], "value": _round(r["value"]), "max_value": _round(r["max_value"]), "ratio_pct": _round(r["max_ratio"], 1), "n_used": int(r["n_used"]), "status": ""} for r in pts]
+    names = {"slot": "30분", "hour": "1시간 평균", "day": "하루 평균"}
+    res = ToolResult(
+        "trend", "ok" if rows else "empty", f"{stack_label(db, scope.stack_key or '')} {ITEM_LABEL[item]} {names[grain]} 추이",
+        [col("t", "시각"), col("value", "값", "ppm"), col("ratio_pct", "기준 대비", "%"), col("status", "상태")], rows, {"grain": grain, "n_points": len(rows)}, _meta(item, period, as_of),
+    )
+    if not rows:
+        res.notices.append("이 기간에는 그릴 관측이 없습니다.")
+    return res
+
+
+# ── 마지막 정상 수신·기준 여유·상태 코드 설명 ─────────────────
+def last_ok(db: Db, scope: Scope, item: str, as_of: datetime | None) -> ToolResult:
+    _check_item(item)
+    if scope.kind != "stack":
+        raise ValueError("굴뚝 하나를 정해야 합니다.")
+    rows = db.query(
+        "SELECT measured_at, value, ratio_pct FROM obs.v_valid_measurement WHERE stack_key = %s AND item = %s AND value IS NOT NULL ORDER BY measured_at DESC LIMIT 1",
+        [scope.stack_key, item],
+    )
+    title = stack_label(db, scope.stack_key or "")
+    if not rows:
+        return ToolResult("last_ok", "empty", title, meta=_meta(item, None, as_of), notices=["정상 값을 받은 기록이 없습니다."])
+    r = rows[0]
+    lag = (as_of - r["measured_at"]) if as_of else None
+    return ToolResult(
+        "last_ok", "ok", title,
+        summary={"at": r["measured_at"], "value": _round(r["value"]), "ratio_pct": _round(r["ratio_pct"], 1), "minutes_ago": int(lag / timedelta(minutes=1)) if lag is not None else None},
+        meta=_meta(item, None, as_of),
+    )
+
+
+def status_help(db: Db) -> ToolResult:
+    rows = db.query("SELECT code, display_ko, explanation_ko, counts_in_stats FROM ref.status_code ORDER BY code")
+    out = [{"code": r["code"], "name": r["display_ko"], "meaning": r["explanation_ko"] or "(설명 준비 중)", "counted": "계산에 씀" if r["counts_in_stats"] else "계산에서 뺌"} for r in rows]
+    return ToolResult("status_help", "ok", "상태 코드의 뜻", [col("name", "상태"), col("meaning", "뜻"), col("counted", "통계")], out, {"n_codes": len(out)}, Meta())

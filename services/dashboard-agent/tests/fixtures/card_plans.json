@@ -1,0 +1,244 @@
+[
+  {
+    "card": "attention",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "national",
+      "pollutant": "nox",
+      "condition": "exceed",
+      "period": "today"
+    }
+  },
+  {
+    "card": "signal",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "favorites",
+      "pollutant": "nox",
+      "period": "latest"
+    }
+  },
+  {
+    "card": "overnight",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "favorites",
+      "pollutant": "nox",
+      "since": "evening"
+    }
+  },
+  {
+    "card": "reception",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "national",
+      "pollutant": "nox",
+      "period": "today",
+      "view": "missing"
+    }
+  },
+  {
+    "card": "rank",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "national",
+      "pollutant": "nox",
+      "period": "yesterday",
+      "measure": "max",
+      "direction": "high",
+      "top_n": 5
+    }
+  },
+  {
+    "card": "stack_summary",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "value",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "measure": "last",
+      "period": "latest",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "trend",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period": "h24",
+      "grain": "hour",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "compare",
+    "version": "2026-12-01.2",
+    "args": {
+      "compare_by": "period",
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "measure": "mean",
+      "period_a": "yesterday",
+      "period_b": "today",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "site",
+    "version": "2026-12-01.2",
+    "args": {
+      "show": "stacks",
+      "scope": "site_selected",
+      "pollutant": "nox",
+      "period": "yesterday",
+      "measure": "mean",
+      "target": "S1"
+    }
+  },
+  {
+    "card": "region_compare",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "site_selected",
+      "pollutant": "nox",
+      "period": "yesterday",
+      "target": "S1"
+    }
+  },
+  {
+    "card": "find",
+    "version": "2026-12-01.2",
+    "args": {
+      "query": "가나"
+    }
+  },
+  {
+    "card": "gaps",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period": "yesterday",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "excluded",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period": "yesterday",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "device_suspect",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period": "h24",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "last_ok",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "exceed",
+    "version": "2026-12-01.2",
+    "args": {
+      "show": "count",
+      "scope": "national",
+      "pollutant": "nox",
+      "period": "month"
+    }
+  },
+  {
+    "card": "month_card",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "favorites",
+      "pollutant": "nox",
+      "period": "month"
+    }
+  },
+  {
+    "card": "complaint",
+    "version": "2026-12-01.2",
+    "args": {
+      "scope": "site_selected",
+      "pollutant": "nox",
+      "period": "yesterday",
+      "target": "S1"
+    }
+  },
+  {
+    "card": "report",
+    "version": "2026-12-01.2",
+    "args": {
+      "kind": "daily",
+      "scope": "national"
+    }
+  },
+  {
+    "card": "rules_quick",
+    "version": "2026-12-01.2",
+    "args": {
+      "subject": "exceed_time"
+    }
+  },
+  {
+    "card": "limits",
+    "version": "2026-12-01.2",
+    "args": {
+      "pollutant": "nox"
+    }
+  },
+  {
+    "card": "penalty",
+    "version": "2026-12-01.2",
+    "args": {
+      "times": "any",
+      "query": "가나"
+    }
+  },
+  {
+    "card": "law_text",
+    "version": "2026-12-01.2",
+    "args": {
+      "law": "rule",
+      "view": "text",
+      "ref": "별표 8"
+    }
+  },
+  {
+    "card": "term",
+    "version": "2026-12-01.2",
+    "args": {
+      "query": "가나"
+    }
+  },
+  {
+    "card": "status_help",
+    "version": "2026-12-01.2",
+    "args": {}
+  }
+]

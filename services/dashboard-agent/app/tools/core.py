@@ -1,0 +1,222 @@
+"""도구 공통: 기간, DB 어댑터, 결과 모양, 대상(범위) 해석.
+
+시각은 모두 KST 벽시계(timezone 없는 datetime)다. 측정 칸은 30분이고 칸의 시각(measured_at)이 하루를 가른다
+(의미 뷰의 obs_date = measured_at::date). 그래서 기간은 [시작, 끝) 반열린 구간이다: 어제 = 00:00 칸부터 23:30 칸까지 48칸.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timedelta
+from typing import Any, Protocol
+
+SLOT = timedelta(minutes=30)
+ITEMS = ("nox", "sox")  # DB 제약과 같다. 물질이 늘면 여기와 DB 제약을 함께 바꾼다
+ITEM_LABEL = {"nox": "NOx", "sox": "SOx"}
+
+
+# ── DB ────────────────────────────────────────────────────────
+class Db(Protocol):
+    def query(self, sql: str, params: Sequence[Any] = ()) -> list[dict]: ...
+
+
+class PsycopgDb:
+    """psycopg 연결을 감싼다. 읽기만 한다."""
+
+    def __init__(self, conn) -> None:  # noqa: ANN001
+        self.conn = conn
+
+    def query(self, sql: str, params: Sequence[Any] = ()) -> list[dict]:
+        from psycopg.rows import dict_row
+
+        with self.conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(sql, params)
+            return list(cur.fetchall())
+
+
+# ── 기간 ──────────────────────────────────────────────────────
+PERIOD_IDS = ("latest", "yesterday", "today", "h24", "h72", "month", "last_month", "date")
+# 카드 경로에서만 쓰는 기간. 모델이 고르는 도구 스키마(llm_schema)는 PERIOD_IDS에서 만들어지므로 여기에 넣지 않는다(넣으면 캐시된 프롬프트와 도구 선택이 바뀐다).
+CARD_ONLY_PERIODS = ("week",)
+
+
+@dataclass(frozen=True)
+class Period:
+    id: str
+    label: str
+    start: datetime  # 포함
+    end: datetime  # 제외(자료가 아직 없는 미래는 최신 칸 다음으로 잘린다)
+    slots: int  # [start, end)에 있어야 할 30분 칸 수
+
+
+class PeriodError(ValueError):
+    pass
+
+
+def _slots(start: datetime, end: datetime) -> int:
+    return max(int((end - start) / SLOT), 0)
+
+
+def resolve_period(period_id: str, now: datetime, as_of: datetime | None, day: date | str | None = None) -> Period:
+    """기간 id → 구간. 끝은 최신 자료 시각(as_of)을 넘지 않는다: 아직 오지 않은 칸을 빠진 칸으로 세지 않기 위해서다."""
+    if period_id not in PERIOD_IDS and period_id not in CARD_ONLY_PERIODS:
+        raise PeriodError(f"지원하지 않는 기간입니다: {period_id}")
+    today0 = datetime.combine(now.date(), datetime.min.time())
+    cap = as_of + SLOT if as_of else now  # 최신 칸까지 포함(그 뒤는 아직 오지 않은 칸)
+    if period_id == "latest":
+        start, end, label = cap - timedelta(hours=24), cap, "최근 24시간 안의 가장 최근 값"
+    elif period_id == "yesterday":
+        start, end = today0 - timedelta(days=1), today0
+        label = f"{start.date()} 하루"
+    elif period_id == "today":
+        start, end, label = today0, cap, f"{today0.date()} 현재까지"
+    elif period_id == "week":  # 지난 7일: 완결된 날 기준(어제까지 7일)
+        start, end = today0 - timedelta(days=7), today0
+        label = f"{start.date()} ~ {(today0 - timedelta(days=1)).date()} 지난 7일"
+    elif period_id == "h24":
+        start, end, label = cap - timedelta(hours=24), cap, "최근 24시간"
+    elif period_id == "h72":
+        start, end, label = cap - timedelta(hours=72), cap, "최근 3일"
+    elif period_id == "month":
+        start, end, label = today0.replace(day=1), cap, f"{today0.year}-{today0.month:02d} 이번 달 현재까지"
+    elif period_id == "last_month":
+        end = today0.replace(day=1)
+        start = (end - timedelta(days=1)).replace(day=1)
+        label = f"{start.year}-{start.month:02d} 지난달"
+    else:  # date
+        if day is None:
+            raise PeriodError("날짜를 정해 주십시오.")
+        d = day if isinstance(day, date) else date.fromisoformat(str(day))
+        start = datetime.combine(d, datetime.min.time())
+        end, label = start + timedelta(days=1), f"{d} 하루"
+    if as_of is not None:
+        end = min(end, cap)  # 자료가 아직 없는 칸은 빠진 칸이 아니다
+    return Period(period_id, label, start, end, _slots(start, end))
+
+
+# ── 결과 ──────────────────────────────────────────────────────
+@dataclass
+class Meta:
+    item: str | None = None
+    period_label: str | None = None
+    start: datetime | None = None
+    end: datetime | None = None
+    as_of: datetime | None = None
+    basis: str = "정상 관측만으로 계산했고 상태 행(미수신·점검 등)은 뺐습니다."
+    standard_note: str = "허용기준은 자료에 실린 굴뚝별 값이며, 법적 위반 여부를 판정하지 않습니다."
+    semantic_version: str = "v1"
+
+
+@dataclass
+class ToolResult:
+    tool: str
+    status: str  # ok | empty | needs_input | error
+    title: str = ""
+    columns: list[dict] = field(default_factory=list)  # {key, label, unit?}
+    rows: list[dict] = field(default_factory=list)
+    summary: dict = field(default_factory=dict)  # 표 위의 핵심 값(값 하나짜리 결과도 여기)
+    meta: Meta = field(default_factory=Meta)
+    notices: list[str] = field(default_factory=list)
+    needs: dict | None = None  # {slot, message, options:[{id,label}]} — 카드를 만들 재료(문구는 코드가 정한다)
+
+    def to_dict(self) -> dict:
+        def conv(v: Any) -> Any:
+            if isinstance(v, datetime):
+                return v.isoformat(timespec="minutes")
+            if isinstance(v, dict):
+                return {k: conv(x) for k, x in v.items()}
+            if isinstance(v, list):
+                return [conv(x) for x in v]
+            return v
+
+        return conv(asdict(self))
+
+
+def col(key: str, label: str, unit: str | None = None) -> dict:
+    return {"key": key, "label": label, **({"unit": unit} if unit else {})}
+
+
+def latest_as_of(db: Db) -> datetime | None:
+    rows = db.query("SELECT max(measured_at) AS t FROM obs.measurement_30m")
+    return rows[0]["t"] if rows else None
+
+
+# ── 대상(범위) ────────────────────────────────────────────────
+@dataclass
+class Scope:
+    kind: str  # stack | site | sites | region | national
+    label: str
+    stack_key: str | None = None
+    site_ids: list[str] = field(default_factory=list)
+    region: str | None = None
+
+    def sql(self) -> tuple[str, list]:
+        """v_stack(s)·site(si)에 거는 조건. 값은 모두 바인딩 인자다."""
+        if self.kind == "stack":
+            return "s.stack_key = %s", [self.stack_key]
+        if self.kind in ("site", "sites"):
+            return "s.site_id = ANY(%s)", [self.site_ids]
+        if self.kind == "region":
+            r = region_key(self.region or "")
+            return "(si.region_sido LIKE %s OR si.region_sigungu LIKE %s)", [f"{r}%", f"{r}%"]
+        return "TRUE", []
+
+
+# 사람들이 줄여 말하는 시·도 이름(충북→충청북도). 나머지(경기·서울·부산·화성…)는 앞부분이 같아 그대로 맞는다.
+REGION_ALIASES = {"충북": "충청북도", "충남": "충청남도", "전남": "전라남도", "경북": "경상북도", "경남": "경상남도"}
+
+
+def region_key(text: str) -> str:
+    t = text.strip()
+    return REGION_ALIASES.get(t, t)
+
+
+_NORM_DROP = re.compile(r"주식회사|\(주\)|㈜|\(유\)|[\s()·.,\-]")
+
+
+def norm_name(text: str) -> str:
+    """사업장 이름 비교용 정규화: 법인 표기·공백·괄호를 없애고 소문자로."""
+    return _NORM_DROP.sub("", text).lower()
+
+
+# SQL에서도 같은 정규화를 한다(standard_conforming_strings 켜짐: 역슬래시는 그대로 정규식에 들어간다)
+NORM_SQL = r"lower(regexp_replace(regexp_replace({col}, '주식회사|\(주\)|㈜|\(유\)', '', 'g'), '[\s()·.,\-]', '', 'g'))"
+
+
+def _esc_like(text: str) -> str:
+    return re.sub(r"([%_\\])", r"\\\1", text)
+
+
+def find_sites(db: Db, text: str, limit: int = 8) -> list[dict]:
+    """이름으로 사업장 후보를 찾는다. 정확히 같은 이름 → 이름으로 시작 → 이름을 포함 순서."""
+    n = norm_name(text)
+    if not n:
+        return []
+    expr = NORM_SQL.format(col="si.display_name")
+    return db.query(
+        f"""
+        SELECT si.site_id, si.display_name, si.region_sido, si.region_sigungu,
+               (SELECT array_agg(s.stack_code ORDER BY s.stack_code) FROM ref.v_stack s WHERE s.site_id = si.site_id) AS stack_codes,
+               CASE WHEN {expr} = %s THEN 0 WHEN {expr} LIKE %s THEN 1 ELSE 2 END AS match_rank
+        FROM ref.site si
+        WHERE {expr} LIKE %s
+        ORDER BY match_rank, length(si.display_name), si.site_id
+        LIMIT %s
+        """,
+        [n, _esc_like(n) + "%", "%" + _esc_like(n) + "%", limit],
+    )
+
+
+def stack_key_of(db: Db, site_id: str, stack_code: str) -> str | None:
+    rows = db.query("SELECT stack_key FROM ref.v_stack WHERE site_id = %s AND stack_code = %s", [site_id, stack_code])
+    return rows[0]["stack_key"] if rows else None
+
+
+def stack_label(db: Db, stack_key: str) -> str:
+    rows = db.query(
+        "SELECT si.display_name, s.stack_code FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id WHERE s.stack_key = %s",
+        [stack_key],
+    )
+    return f"{rows[0]['display_name']} 굴뚝 {rows[0]['stack_code']}" if rows else stack_key

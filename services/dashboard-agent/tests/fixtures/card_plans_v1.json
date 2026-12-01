@@ -1,0 +1,321 @@
+[
+  {
+    "card": "attention",
+    "readiness": "ready",
+    "args": {
+      "scope": "national",
+      "pollutant": "nox",
+      "condition": "exceed",
+      "period": "today"
+    }
+  },
+  {
+    "card": "value",
+    "readiness": "ready",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period": "latest",
+      "measure": "last",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "rank",
+    "readiness": "ready",
+    "args": {
+      "scope": "national",
+      "pollutant": "nox",
+      "period": "yesterday",
+      "measure": "max",
+      "direction": "high",
+      "top_n": 5
+    }
+  },
+  {
+    "card": "site_view",
+    "readiness": "ready",
+    "args": {
+      "scope": "site_selected",
+      "pollutant": "nox",
+      "period": "yesterday",
+      "measure": "mean",
+      "target": "S1"
+    }
+  },
+  {
+    "card": "region_view",
+    "readiness": "ready",
+    "args": {
+      "region": "경기",
+      "pollutant": "nox",
+      "period": "yesterday"
+    }
+  },
+  {
+    "card": "stack_summary",
+    "readiness": "ready",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "signal",
+    "readiness": "ready",
+    "args": {
+      "scope": "favorites",
+      "pollutant": "nox",
+      "period": "latest"
+    }
+  },
+  {
+    "card": "margin",
+    "readiness": "ready",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period": "latest",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "site_info",
+    "readiness": "ready",
+    "args": {
+      "scope": "site_selected",
+      "target": "S1"
+    }
+  },
+  {
+    "card": "favorites",
+    "readiness": "ready",
+    "args": {
+      "pollutant": "nox",
+      "period": "yesterday"
+    }
+  },
+  {
+    "card": "find",
+    "readiness": "ready",
+    "args": {
+      "query": "가나"
+    }
+  },
+  {
+    "card": "trend",
+    "readiness": "ready",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period": "h24",
+      "grain": "hour",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "compare",
+    "readiness": "ready",
+    "args": {
+      "compare_by": "period",
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period_a": "yesterday",
+      "period_b": "today",
+      "measure": "mean",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "when",
+    "readiness": "ready",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period": "today",
+      "find": "peak",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "exceed_history",
+    "readiness": "ready",
+    "args": {
+      "scope": "national",
+      "pollutant": "nox",
+      "period": "month"
+    }
+  },
+  {
+    "card": "overnight",
+    "readiness": "ready",
+    "args": {
+      "scope": "favorites",
+      "pollutant": "nox",
+      "since": "evening"
+    }
+  },
+  {
+    "card": "month_card",
+    "readiness": "ready",
+    "args": {
+      "scope": "favorites",
+      "pollutant": "nox",
+      "period": "month"
+    }
+  },
+  {
+    "card": "complaint",
+    "readiness": "ready",
+    "args": {
+      "scope": "site_selected",
+      "pollutant": "nox",
+      "period": "yesterday",
+      "target": "S1"
+    }
+  },
+  {
+    "card": "exceed_duration",
+    "readiness": "ready",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period": "today",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "region_compare",
+    "readiness": "ready",
+    "args": {
+      "scope": "site_selected",
+      "pollutant": "nox",
+      "period": "yesterday",
+      "target": "S1"
+    }
+  },
+  {
+    "card": "report",
+    "readiness": "ready",
+    "args": {
+      "kind": "daily",
+      "scope": "national"
+    }
+  },
+  {
+    "card": "gaps",
+    "readiness": "ready",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period": "yesterday",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "excluded",
+    "readiness": "ready",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period": "yesterday",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "reception",
+    "readiness": "ready",
+    "args": {
+      "scope": "national",
+      "period": "today",
+      "view": "missing"
+    }
+  },
+  {
+    "card": "device_suspect",
+    "readiness": "ready",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period": "h24",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "why_empty",
+    "readiness": "ready",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "period": "yesterday",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "last_ok",
+    "readiness": "ready",
+    "args": {
+      "scope": "stack_selected",
+      "pollutant": "nox",
+      "target": "S1:1"
+    }
+  },
+  {
+    "card": "status_help",
+    "readiness": "ready",
+    "args": {}
+  },
+  {
+    "card": "limits",
+    "readiness": "ready",
+    "args": {
+      "pollutant": "nox"
+    }
+  },
+  {
+    "card": "penalty",
+    "readiness": "ready",
+    "args": {
+      "query": "가나",
+      "times": "any"
+    }
+  },
+  {
+    "card": "devices",
+    "readiness": "ready",
+    "args": {
+      "subject": "precision"
+    }
+  },
+  {
+    "card": "center_rule",
+    "readiness": "ready",
+    "args": {
+      "subject": "exceed_time"
+    }
+  },
+  {
+    "card": "law_text",
+    "readiness": "ready",
+    "args": {
+      "law": "rule",
+      "ref": "별표 8",
+      "view": "text"
+    }
+  },
+  {
+    "card": "term",
+    "readiness": "ready",
+    "args": {
+      "query": "가나"
+    }
+  },
+  {
+    "card": "law_faq",
+    "readiness": "ready",
+    "args": {
+      "faq": "report"
+    }
+  }
+]
