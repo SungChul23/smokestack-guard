@@ -72,9 +72,10 @@ variable "model_slots" {
     nox_reg = string
     sox_reg = string
   })
-  # 2026-12-01 첫 엔드포인트 시험: sox_clf = S3-C (버전 3, partial-history-tw-v2 — SOx 부분 이력 지원). 운영 채택은 E와 정함
+  # 2026-12-01 첫 엔드포인트 시험: sox_clf = S3-C (버전 3, partial-history-tw-v2 — SOx 부분 이력 지원),
+  #                                nox_clf = N4.1-C (V4, K-TMS 실측만 학습, 6칸 완전 이력, 임계 0.389). 운영 채택은 E와 정함
   default = {
-    nox_clf = ""
+    nox_clf = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-4/ktms-only/N4.1-C/bc34ad82731c/e-ml-v4-n4-1-c-bc34ad82731c-2026-12-01-04-51-30-378/output/model.tar.gz"
     sox_clf = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-3/S3-C/s3-c/20261123-090439-770c0034/e-ml-s3-c-partial-v2-20261123-090439-77-2026-11-23-09-04-51-115/output/model.tar.gz"
     nox_reg = ""
     sox_reg = ""
