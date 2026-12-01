@@ -25,6 +25,21 @@
 
 피처 단계는 `services/dashboard-load/load.py`(012 Bronze 읽기)와 `services/tms-silver/ktms_pipeline.py`를 zip에 함께 넣고, C 규칙은 레이어로 받는다. 같은 규칙을 이 폴더에 다시 만들지 않는다.
 
+## 서빙 이미지
+
+서버리스 엔드포인트는 켜질 때 라이브러리를 설치할 수 없어서(research R16) AWS sklearn 1.9-0에 xgboost를 미리 넣은 이미지를 쓴다. 저장소 `tms-inference-serving`(ecr.tf)은 태그를 덮어쓸 수 없으므로 다시 만들면 새 태그(`-r3` …)로 올리고 `variables.tf`의 `sklearn_image_uri`를 바꾼다.
+
+```bash
+cd services/tms-inference/serving-image
+aws ecr get-login-password --region ap-northeast-2 | docker login --username AWS --password-stdin 366743142698.dkr.ecr.ap-northeast-2.amazonaws.com
+aws ecr get-login-password --region ap-northeast-2 | docker login --username AWS --password-stdin 952900391026.dkr.ecr.ap-northeast-2.amazonaws.com
+docker build --platform linux/amd64 --provenance=false --sbom=false \
+  -t 952900391026.dkr.ecr.ap-northeast-2.amazonaws.com/tms-inference-serving:<태그> .
+docker push 952900391026.dkr.ecr.ap-northeast-2.amazonaws.com/tms-inference-serving:<태그>
+```
+
+`--provenance=false --sbom=false`가 없으면 OCI index로 올라가 SageMaker가 거부한다.
+
 ## 시험
 
 ```bash

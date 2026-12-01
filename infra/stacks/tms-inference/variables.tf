@@ -72,9 +72,10 @@ variable "model_slots" {
     nox_reg = string
     sox_reg = string
   })
+  # 2026-12-01 첫 엔드포인트 시험: sox_clf = S3-C (버전 3, partial-history-tw-v2 — SOx 부분 이력 지원). 운영 채택은 E와 정함
   default = {
     nox_clf = ""
-    sox_clf = ""
+    sox_clf = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-3/S3-C/s3-c/20261123-090439-770c0034/e-ml-s3-c-partial-v2-20261123-090439-77-2026-11-23-09-04-51-115/output/model.tar.gz"
     nox_reg = ""
     sox_reg = ""
   }
@@ -83,7 +84,7 @@ variable "model_slots" {
 variable "inference_code_uri" {
   description = "추론 코드 묶음 S3 경로(s3://<결과 버킷>/code/<버전>/sourcedir.tar.gz). E가 작성한다. 비면 SageMaker 자원을 하나도 만들지 않는다(엔드포인트는 추론 코드 없이 시작하지 못함). 고칠 때는 새 버전 경로로 바꾼다"
   type        = string
-  default     = ""
+  default     = "s3://smokestack-tms-inference-952900391026/code/v1/sourcedir.tar.gz" # v1 = E PR #100(52622b6) inference.py + requirements xgboost만
 
   validation {
     condition     = var.inference_code_uri == "" || can(regex("^s3://[^/]+/code/[^/]+/sourcedir\\.tar\\.gz$", var.inference_code_uri))
@@ -92,9 +93,9 @@ variable "inference_code_uri" {
 }
 
 variable "sklearn_image_uri" {
-  description = "추론 컨테이너 이미지. E의 학습 잡과 같은 이미지 (research R4)"
+  description = "추론 컨테이너 이미지. AWS sklearn 1.9-0(학습과 같음)에 xgboost 3.4.1을 미리 넣은 우리 이미지(ecr.tf, serving-image/Dockerfile). 서버리스는 켜질 때 설치할 수 없다 (research R16)"
   type        = string
-  default     = "366743142698.dkr.ecr.ap-northeast-2.amazonaws.com/sagemaker-scikit-learn:1.9-0"
+  default     = "952900391026.dkr.ecr.ap-northeast-2.amazonaws.com/tms-inference-serving:sklearn-1.9-0-xgb-3.4.1-r2"
 }
 
 variable "serverless_memory_mb" {

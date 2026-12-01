@@ -22,3 +22,8 @@ output "lambda_names" {
   description = "Lambda 5개 이름"
   value       = { for k, f in aws_lambda_function.fn : k => f.function_name }
 }
+
+output "serving_repository_url" {
+  description = "추론 서빙 이미지 저장소 (docker push 대상)"
+  value       = aws_ecr_repository.serving.repository_url
+}
