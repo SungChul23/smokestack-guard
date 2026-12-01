@@ -91,6 +91,7 @@
 - [ ] T050 슬롯 4개를 채울 때 호출을 Step Functions Map(슬롯별 병렬)으로: invoke Lambda는 슬롯 하나만 처리, 슬롯별 재시도·시간 제한, 결과를 모아 decide에 넘김. 2026-12-01 측정 콜드 스타트 약 22초(6분 유휴 뒤) → 순차 4개면 약 90초, 병렬이면 가장 느린 것 하나
 - [ ] T051 화면용 굴뚝별 최신 예측 뷰(마이그레이션 011): 현재 비율·단계·진입 확률·임계·예상 비율·이력 6칸·SHAP 상위 3·직전 예측 채점. D의 UI 데이터 형태(StackForecast)에 맞춤. 예측이 없으면 null이라 슬롯을 채우면 화면 수정 없이 값이 나타난다
 - [ ] T052 #100 머지 뒤: 손으로 올린 `code/v1/` 대신 Terraform이 `services/ml-inference/`를 묶어 `code/<내용 해시>/`에 올리고 `inference_code_uri`를 자동으로 채움(requirements는 xgboost만)
+- [ ] T053 RDS가 꺼져 Save를 건너뛴 회차를 S3 gold(decisions·predictions)로 다시 채우는 사람 명령(지난 run_id의 경로로 save를 다시 부름, 알림은 보내지 않음)
 
 ## Phase 10: Polish
 
