@@ -1,9 +1,1 @@
-# 기존 A/B 성공 학습 런타임과 동일한 직렬화 모델 로딩 환경.
-# Python >=3.12. 최종 SageMaker 서빙 이미지/부트스트랩은 A파트 확정 필요.
-# SHAP은 xgboost Booster.predict(pred_contribs=True) 사용; shap 패키지 불필요.
-numpy==2.5.1
-pandas==2.2.3
-scipy==1.18.0
-scikit-learn==1.9.0
 xgboost==3.4.1
-joblib==1.5.3
