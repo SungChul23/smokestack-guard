@@ -1,0 +1,61 @@
+# 계약 — 대화 기록과 API 변경 (Spec 323)
+
+## 1. API 변경 (에이전트 서버)
+
+### POST /agent/ask
+요청(추가 칸만):
+```json
+{"message": "그럼 SOx는?", "context": {"selectedTarget": "S1:1", "selectionChanged": false},
+ "conversation_id": "<서버가 준 id 또는 생략>", "history": [ /* 대화 id가 없을 때만(첫 질문·로컬) */ ]}
+```
+응답(추가 칸): `"conversation_id": "<id>"` — 서버 저장이 켜졌을 때만 들어 있다. 화면은 받은 id를 보관하고 다음 질문에 보낸다. 서버가 새 대화를 시작했으면(남의 id·지워진 id 등) 다른 id가 온다.
+
+규칙:
+- 저장이 켜진 요청(운영 로그인 + `AGENT_CONVERSATION_STORE`가 `0`이 아님)에서는 `history`를 **쓰지 않는다**.
+- `conversation_id`가 이 사용자 것이 아니거나 없으면, 오류 없이 새 대화를 만들어 그 id를 돌려준다.
+
+### POST /agent/card
+요청에 `"conversation_id"`(선택)와 `"summary"`(사용자에게 보인 요청 요약, 예 "가나에너지(주) 굴뚝 1 지금 NOx")를 더한다. 응답에 `"conversation_id"`. 카드 실행·두 후보 중 고른 것도 같은 형식의 턴으로 남긴다.
+
+## 2. 답 요약 기록 (`app.message.evidence`, role=assistant)
+
+```json
+{
+  "route": "ask",
+  "plan": {"card": "value", "args": {"scope": "stack_selected", "period": "latest", "pollutant": "nox", "target": "S1:1"}},
+  "result": {"status": "ok", "title": "가나에너지(주) 굴뚝 1", "n_rows": 1},
+  "shown": [{"rank": 1, "id": "S1|1", "label": "가나에너지(주) 굴뚝 1", "value": 60.0}],
+  "form": null,
+  "pick": null,
+  "next": {"card": "trend", "title": "24시간 추이"},
+  "used_selection": "가나에너지(주) 굴뚝 1"
+}
+```
+- `shown`: 결과에서 보여 준 대상 순서대로 최대 10개. `id`는 결과 행의 `stack_key`(없으면 `site_id`), `label`은 `subject`(없으면 사업장 이름), `value`는 그 도구의 핵심 값 하나(없으면 null).
+- 폼 턴: `"form": {"card": "trend", "missing": ["scope"], "known": {"period": "h24"}}`.
+- 두 후보 턴: `"pick": {"options": [{"id": "S2:1", "label": "…(아까 본 곳)"}, {"id": "S1:1", "label": "…(방금 고른 곳)"}], "chosen": null}`. 사용자가 고르면 다음 카드 턴의 `pick.chosen`에 고른 id·이름이 들어간다.
+- 결과 표 전체 행·그래프 시계열은 넣지 않는다.
+
+## 3. 직전 대화 글 (모델 맥락, 서버가 기록에서 만든다)
+
+```
+[화면에서 선택한 대상] 다라화학㈜ 굴뚝 1 · 직전 질문 뒤에 새로 고름
+[직전 대상] 마바제철 주식회사 굴뚝 1
+[앞서 본 대상] 가나에너지(주) 굴뚝 1, 가나에너지(주) 굴뚝 2
+[직전 대화]
+  사용자: 어제 NOx 제일 높은 곳 5곳
+  모키: (도구 rank 호출 {…}) 결과: [ok] 전국 NOx 최댓값 높은 순서 · 보여 준 대상: 1. 가나에너지(주) 굴뚝 1 60.0 / 2. … 
+  사용자: 그 굴뚝 24시간 추이
+  모키: (폼으로 물음: trend, 빈 칸 scope, 말한 값 period=h24)
+```
+- 최근 3턴. 폼·후보 턴도 무엇을 물었는지 한 줄로 쓴다(빈 줄을 만들지 않는다).
+- 질문 200자·호출 칸 300자·결과 700자 상한은 지금과 같다.
+
+## 4. 저장 조건 요약
+
+| 조건 | 저장 | 직전 대화 출처 |
+|---|---|---|
+| 운영 로그인, 스위치 켜짐 | 함 | 서버 기록 |
+| `AUTH_DISABLED=1` 또는 sub=`local-dev` | 안 함 | 요청의 `history` |
+| `AGENT_CONVERSATION_STORE=0` | 안 함 | 요청의 `history` |
+| 저장·읽기 실패 | 그 턴 안 함 | 읽기 실패면 직전 대화 없음 |

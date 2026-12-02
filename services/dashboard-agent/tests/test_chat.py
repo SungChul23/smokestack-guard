@@ -491,3 +491,68 @@ def test_the_model_is_told_when_the_selection_changed_after_the_last_question(pg
     run(pgdb, bd2, "그럼 SOx는?", selected="S1:1", selection_changed=False, history=hist)
     prompt = bd2.calls[0]["messages"][0]["content"][0]["text"]
     assert "[화면에서 선택한 대상] 가나에너지(주) 굴뚝 1\n" in prompt and "새로 고름" not in prompt
+
+
+def test_request_form_carries_only_known_values_the_user_said(pgdb):
+    """정보가 부족할 때: 말한 값(known)은 폼에 고정으로 넘기고, 물을 칸·모르는 칸·복잡한 값은 버린다."""
+    known = {"pollutant": "sox", "period": "yesterday", "name": "짐작", "bogus": "x", "measure": {"a": 1}}
+    out = run(pgdb, FakeBedrock(use(("request_form", {"card": "value", "missing": ["name"], "known": known}))), "SOx 어제 값")
+    assert out["status"] == "form"
+    assert out["form"]["args"] == {"pollutant": "sox", "period": "yesterday"} and out["form"]["missing"] == ["name"]
+
+
+def test_request_form_opens_a_card_only_feature_with_its_own_fields(pgdb):
+    """카드로만 되는 기능(비교)도 폼으로 연다. 그 카드의 칸(compare_by 등)은 known으로 넘겨 고정한다(R1)."""
+    known = {"compare_by": "period", "name": "대왕페이퍼 1번", "period_a": "yesterday", "bogus": "x"}
+    out = run(pgdb, FakeBedrock(use(("request_form", {"card": "compare", "missing": [], "known": known}))), "대왕페이퍼 1번 어제랑 오늘 비교")
+    assert out["status"] == "form" and out["form"]["card"] == "compare"
+    assert out["form"]["args"] == {"compare_by": "period", "name": "대왕페이퍼 1번", "period_a": "yesterday"}
+
+
+
+# ── 모호한 '그 굴뚝': 새로 고른 대상과 직전 대화의 대상이 다르면 폼 대신 두 후보 중 고르게 한다 ──
+HIST_DARA = [{"q": "다라화학 1번 값", "tool": "value", "args": {"scope": "stack_named", "name": "다라화학 1번"}, "result": "…"}]
+
+
+@pytest.mark.parametrize("missing", [["name"], ["scope"], ["대상 굴뚝"]])
+def test_two_candidates_whatever_the_model_calls_the_missing_target(pgdb, missing):
+    """모델은 비운 대상 칸을 name·scope·'대상'처럼 다르게 적는다(10턴 데모에서 scope로 적어 일반 폼이 나왔다)."""
+    form = use(("request_form", {"card": "trend", "missing": missing, "known": {"period": "h24"}}))
+    out = run(pgdb, FakeBedrock(form), "그 굴뚝 24시간 추이", selected="S1:1", selection_changed=True, history=HIST_DARA)
+    assert out["status"] == "needs_input" and out["pick"]["plan"]["args"]["period"] == "h24"
+
+
+def test_ambiguous_that_stack_offers_two_candidates_instead_of_a_form(pgdb):
+    form = use(("request_form", {"card": "value", "missing": ["name"], "reason": "다라화학 1번과 가나에너지 1번 중 어느 쪽인지 모름", "known": {"pollutant": "sox"}}))
+    out = run(pgdb, FakeBedrock(form), "그 굴뚝 지금 값", selected="S1:1", selection_changed=True, history=HIST_DARA)
+    assert out["status"] == "needs_input" and out["form"] is None
+    ids = [o["id"] for o in out["pick"]["options"]]
+    assert ids == ["S2:1", "S1:1"]  # 직전 대화 대상, 방금 고른 대상
+    assert "아까 본 곳" in out["pick"]["options"][0]["label"] and "방금 고른 곳" in out["pick"]["options"][1]["label"]
+    assert out["pick"]["plan"]["card"] == "value" and out["pick"]["plan"]["args"]["pollutant"] == "sox"  # 말한 값은 그대로 가져간다
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"selected": "S1:1", "selection_changed": False, "history": HIST_DARA},  # 선택이 그대로면 직전 대화를 따르는 질문이라 폼이 맞다(모델이 폼을 불렀다면)
+        {"selected": "S1:1", "selection_changed": True, "history": []},  # 직전 대화가 없다
+        {"selected": None, "selection_changed": False, "history": HIST_DARA},  # 선택이 없다
+        {"selected": "S2:1", "selection_changed": True, "history": HIST_DARA},  # 둘이 같은 굴뚝이다
+    ],
+)
+def test_two_candidates_only_when_both_exist_and_differ(pgdb, kw):
+    form = use(("request_form", {"card": "value", "missing": ["name"]}))
+    out = run(pgdb, FakeBedrock(form), "그 굴뚝 지금 값", **kw)
+    assert out["status"] == "form" and out["pick"] is None
+
+
+def test_selection_answer_keeps_target_so_the_next_turn_knows_which_stack(pgdb):
+    """화면 선택으로 답한 계획에는 실제 대상이 남고, 다음 질문에서 새로 고른 굴뚝과 다르면 두 후보 중 고르게 한다(실제 화면 흐름)."""
+    out = run(pgdb, FakeBedrock(use(("value", {"scope": "stack_selected"}))), "지금 값", selected="S1:1")
+    assert out["plan"]["args"]["target"] == "S1:1"
+    hist = [{"q": "지금 값", "tool": out["plan"]["card"], "args": out["plan"]["args"], "result": out["text"][:100]}]
+    out2 = run(pgdb, FakeBedrock(use(("request_form", {"card": "trend", "missing": ["name"]}))), "그 굴뚝 추이", selected="S2:1", selection_changed=True, history=hist)
+    assert out2["status"] == "needs_input"
+    assert [o["id"] for o in out2["pick"]["options"]] == ["S1:1", "S2:1"]  # 아까 본 곳, 방금 고른 곳
+    assert "가나에너지(주) 굴뚝 1" in out2["pick"]["options"][0]["label"]

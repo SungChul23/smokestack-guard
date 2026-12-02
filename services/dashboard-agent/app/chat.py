@@ -3,6 +3,7 @@
 흐름의 모든 단계를 trace.steps에 적어 돌려준다(화면의 '통과한 단계'에 그대로 보인다: 입력 · 가드 · 모델 · 검사 · 도구 · 출력).
 정책(평가로 정함, scripts/eval_toolcall/README.md)
 - 모델은 도구와 칸만 고른다. 숫자와 표는 도구 결과를 코드(render.py)가 문장으로 만든다. 모델 글은 도구 없이 거절·안내할 때만 쓴다.
+  예외: 여러 결과가 모두 정상이면 맨 위의 연결 요약 1~3문장(compose.py, 결과만 재료로 쓰고 코드가 검사, 탈락하면 코드 틀 한 줄).
 - 코드 검사(guards.check_calls)에 걸리면 이유를 알려 주고 1회만 다시 시킨다. 그래도 걸리면 사과한다(부분 답변이 있으면 보여 준다).
 - 도구 호출은 5회에서 자른다. 같은 호출을 되풀이하지 않는다.
 - 되물을 일은 폼으로 한다(request_form → 화면이 카드 폼을 채워서 연다). 이름이 모호하면 후보 선택(needs_input).
@@ -20,6 +21,8 @@ from datetime import datetime
 from typing import Any
 
 from app.activity_log import emit
+from app.compose import compose
+from app.compose import eligible as compose_eligible
 from app.docs_search import DocSearch, compose_text
 from app.guard import check_input, mask_pii, normalize
 from app.guard_result import BLOCKED_OUTPUT
@@ -27,8 +30,16 @@ from app.guardrail import Guardrail, guard_log
 from app.prompt import SYSTEM
 from app.tools.core import ToolResult, col
 from app.tools.guards import ASK_IN_TEXT_PROBLEM, LEAK_REPLY, check_calls, leaks_prompt
-from app.tools.llm_schema import build_tools, effective_args
-from app.tools.plan_call import HANDLERS, Ctx, PlanError, _favorite_site_ids, _site_name, run_tool
+from app.tools.llm_schema import ARG_SPECS, build_tools, effective_args
+from app.tools.plan_call import (
+    HANDLERS,
+    Ctx,
+    PlanError,
+    _favorite_site_ids,
+    _site_name,
+    resolve_scope,
+    run_tool,
+)
 from app.tools.render import render
 
 MODEL_ID = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
@@ -54,6 +65,8 @@ class AskInput:
     username: str | None = None
     selected: str | None = None  # 화면에서 고른 대상 "사업장id:굴뚝번호" 또는 "사업장id"
     selection_changed: bool = False  # 직전 질문 뒤에 선택이 바뀌었나
+    memory: list[str] = field(default_factory=list)  # 서버 대화 기록의 맥락 줄([직전 대상]·[앞서 본 대상], spec 323). 로컬은 비어 있다
+    prev_target: tuple[str, str] | None = None  # 서버 기록의 직전 대상('사업장id:굴뚝번호', 이름). 있으면 두 후보 선택이 먼저 쓴다
 
 
 @dataclass
@@ -85,6 +98,7 @@ def _context_block(inp: AskInput, db: Any, favorites: list[str], now: datetime) 
     label = selected_label(db, inp.selected)
     changed = " · 직전 질문 뒤에 새로 고름" if label and turns and inp.selection_changed else ""
     lines.append(f"[화면에서 선택한 대상] {label}{changed}" if label else "[화면에서 선택한 대상] 없음")
+    lines += [m for m in inp.memory if isinstance(m, str) and m.strip()][:3]
     if turns:
         lines.append("[직전 대화]")
         for h in turns:
@@ -187,10 +201,13 @@ def ask(inp: AskInput, **kw: Any) -> dict[str, Any]:
         except Exception:  # noqa: BLE001
             pass
         raise
+    ms = int((time.perf_counter() - t0) * 1000)
     try:
-        _emit_ask_log(inp, out, led, int((time.perf_counter() - t0) * 1000), model_id, rid)
+        _emit_ask_log(inp, out, led, ms, model_id, rid)
     except Exception:  # noqa: BLE001
         pass
+    # 대화 기록(spec 323)이 쓸 요약: 서버 응답 직전에 main.py가 떼어 낸다(화면으로 보내지 않는다)
+    out["_ledger"] = {"request_id": rid, "ms": ms, "tokens": {"in": led.tokens_in, "cache_read": led.tokens_cache, "out": led.tokens_out}, "calls": led.calls}
     return out
 
 
@@ -342,6 +359,15 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     elif not done:
         out["status"] = "refused" if model_text else "apology"
         texts = [model_text or APOLOGY]
+    if out["status"] == "ok" and compose_eligible(list(done.values())):  # 여러 결과가 모두 정상이면 맨 위에 연결 요약(검사 탈락·실패면 코드 틀 한 줄)
+        c = compose(bedrock, model_id, g.text, list(done.values()), db=db, guardrail=guardrail)
+        if c.by == "model" or c.tokens_in:
+            led.calls.append({"n": model_calls + 1, "tools": [], "text": _cut(mask_pii(c.text), 300), "purpose": "compose"})
+            led.tokens_in += c.tokens_in
+            led.tokens_out += c.tokens_out
+        tr.add("bedrock" if c.by == "model" or c.tokens_in else "code", "연결 요약", ("모델 요약 · " if c.by == "model" else "") + c.detail)
+        out["lead"] = {"by": c.by, "text": c.text}
+        texts = [c.text, *texts]
     final = "\n\n".join(t for t in texts if t)
     if out.get("used_selection") and done and not out["form"]:  # 선택을 암묵적으로 썼으면 밝힌다(규칙 3)
         final = f"화면에서 선택하신 {out['used_selection']} 기준으로 봤습니다.\n\n{final}"
@@ -376,13 +402,71 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     return out
 
 
+def _known_args(known: Any, missing: list[str], card: str = "") -> dict[str, Any]:
+    """request_form의 known(질문에서 사용자가 말한 값)을 폼 미리 채우기로. 아는 칸 이름의 단순 값만 받고, 빈 칸으로 물을 칸은 뺀다.
+    화면은 이 값을 '고정'으로 보여 주고 빈 칸만 입력받는다."""
+    if not isinstance(known, dict):
+        return {}
+    allowed = set(ARG_SPECS) | _card_slots(card)
+    return {k: v for k, v in known.items() if k in allowed and k not in missing and isinstance(v, (str, int, float)) and not isinstance(v, bool) and v != ""}
+
+
+def _card_slots(card: str) -> set[str]:
+    """카드 전용 카드(비교·밤사이 등)의 칸 이름. 모델 도구 칸(ARG_SPECS)에 없는 칸(compare_by·since 등)도 폼에 고정으로 넘길 수 있게 한다."""
+    from app.tools.catalog import load
+
+    c = load().cards.get(card)
+    return {s["slot"] for s in c["slots"]} if c else set()
+
+
+def _prev_target(ctx: Ctx, history: list[dict[str, Any]]) -> tuple[str, str] | None:
+    """직전 대화에서 다룬 굴뚝: ('사업장id:굴뚝번호', 이름). 화면 선택으로 본 것(args.target)도, 이름으로 부른 것도 받는다. 못 찾으면 None."""
+    last = next((h for h in reversed(history) if isinstance(h, dict) and h.get("tool")), None)
+    a = (last or {}).get("args") or {}
+    target = str(a.get("target") or "")
+    if ":" in target:  # 화면에서 고른 굴뚝으로 실행한 답(또는 카드). 이름 대신 그 대상을 그대로 쓴다
+        label = selected_label(ctx.db, target)
+        return (target, label) if label else None
+    name = str(a.get("name") or "").strip()
+    if not name or a.get("scope") not in ("stack_named", "site_named"):
+        return None
+    r = resolve_scope(ctx, {"scope": "stack_named", "name": name}, str(last["tool"]), want="stack")
+    if isinstance(r, ToolResult) or not r.stack_key:
+        return None
+    rows = ctx.db.query("SELECT site_id, stack_code FROM ref.v_stack WHERE stack_key = %s", [r.stack_key])
+    return (f"{rows[0]['site_id']}:{rows[0]['stack_code']}", r.label) if rows else None
+
+
+def _two_way_pick(card: str, args: dict[str, Any], missing: list[str], inp: AskInput, ctx: Ctx, tr: Trace, out: dict[str, Any]) -> ToolResult | None:
+    """'그 굴뚝'이 어느 쪽인지 정할 수 없을 때(새로 고른 대상과 직전 대화의 대상이 다르다): 폼 대신 두 후보 중 고르게 한다(카드는 최후의 수단).
+    이름 사전이 아니라 구조로만 판단한다: 모델이 대상을 정하지 못해 폼을 불렀고, 새 선택과 직전 대상이 둘 다 있고 서로 다를 때만."""
+    h = HANDLERS.get(card)
+    label = selected_label(ctx.db, inp.selected)
+    target_missing = any(m in ("name", "scope", "target") or "대상" in m or "굴뚝" in m for m in missing)  # 모델이 대상을 비웠다고 한 말(칸 이름은 모델마다 다르게 적는다)
+    if h is None or h.want not in ("stack", "site") or not target_missing or not (label and inp.selection_changed and inp.history):
+        return None
+    prev = inp.prev_target or _prev_target(ctx, inp.history)
+    if prev is None or prev[0] == str(inp.selected):
+        return None
+    known = _known_args(args.get("known"), missing, card)
+    known.pop("name", None)
+    known.pop("scope", None)
+    out["plan"] = _to_plan(card, known)
+    options = [{"id": prev[0], "label": f"{prev[1]} (아까 본 곳)"}, {"id": str(inp.selected), "label": f"{label} (방금 고른 곳)"}]
+    tr.add("card", "후보 2개 선택", f"{card} · {options[0]['label']} / {options[1]['label']}")
+    return ToolResult(card, "needs_input", needs={"slot": "target", "message": "어느 쪽을 볼까요?", "options": options})
+
+
 def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trace, out: dict[str, Any], *, docs: DocSearch | None = None, guardrail: Guardrail | None = None, question: str = "") -> ToolResult | None:
     """도구 하나 실행. 대상 이름이 필요한데 없으면 out["form"]을 채우고 None."""
     if tool == "request_form":
         card = str(args.get("card") or "")
         missing = [str(m) for m in (args.get("missing") or [])]
+        two = _two_way_pick(card, args, missing, inp, ctx, tr, out)
+        if two is not None:
+            return two
         tr.add("card", "폼 요청", f"{card} · 비어 있는 칸: {', '.join(missing) or '-'}")
-        out["form"] = {"card": card, "args": {}, "missing": missing, "message": "아래 폼에서 대상을 골라 주십시오."}
+        out["form"] = {"card": card, "args": _known_args(args.get("known"), missing, card), "missing": missing, "message": "아래 폼에서 빈 칸을 채워 주십시오."}
         return None
     if tool == "search_law":
         return _search_law(args, tr, docs, guardrail, question)
@@ -403,6 +487,8 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
             plan["args"]["target"] = sel.split(":", 1)[0] if scope == "site_selected" else sel
             plan["args"]["scope"] = "site_selected" if scope == "site_selected" else "stack_selected"
             plan["args"].pop("name", None)
+            if out["plan"] is None:  # 화면에 돌려주는 계획에 실제로 본 대상을 남긴다: 다음 질문의 직전 대화가 '어느 굴뚝이었나'를 안다
+                out["plan"] = {"card": tool, "args": dict(plan["args"])}
             out["used_selection"] = label
             tr.add("code", "대상", f"화면에서 선택한 대상 사용: {label}")
             no_name = False

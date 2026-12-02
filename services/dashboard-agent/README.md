@@ -71,6 +71,8 @@ uvicorn app.main:app --reload --port 8000
 | `DOCS_SEARCH_ENABLED` | 기본 자동: SSM `/tms/app/config/rag-knowledge-base-id`를 읽고 `Retrieve`가 되면 법령 검색을 켠다(운영 서버는 자동, 권한 없는 PC는 꺼진 채 계속). `0` 끔, `1` 강제. 요약 모델은 `RAG_MODEL`(기본 Haiku 4.5) |
 | `AUTH_DISABLED=1` | 로컬 개발 전용(로그인 검사 건너뜀). 운영 서버에는 넣지 않는다 |
 | `AGENT_FIXED_NOW` | 로컬 시험 전용: 보관 자료로 확인할 때 '지금'을 고정(`YYYY-MM-DDTHH:MM`, KST) |
+| `AGENT_CONVERSATION_STORE` | 대화 기록 저장(spec 323). 기본 켜짐(운영 로그인에서만 저장). `0`이면 끄고 예전처럼 화면이 보낸 직전 3턴으로 동작한다(문제 시 즉시 되돌리기). `AUTH_DISABLED=1`(로컬)은 항상 저장하지 않는다 |
+| `AGENT_COMPOSE` | 연결 요약(spec 321 FR-11). 기본 켜짐: 여러 도구 결과가 모두 정상이면 모델이 맨 위 1~3문장을 쓰고 코드가 검사한다(탈락하면 코드 틀 한 줄). `0`이면 모델을 부르지 않고 코드 틀 한 줄만 붙인다 |
 
 ### 로컬에서 사람이 시험하기
 
@@ -88,8 +90,26 @@ DB_SSLMODE=disable AGENT_FIXED_NOW=2026-11-12T23:30 uvicorn app.main:app --port 
 - [x] 로컬(D PC)에서도 가드레일을 시험할 수 있다(`ApplyGuardrail`·SSM `guardrail-*` 읽기 권한 부여됨). 권한이 없는 PC는 1차 가드만으로 계속한다.
 - [ ] 가드레일은 처음 `guardrail-enforce=none`(모두 감지만)이다. 운영 기록(Dashboards "에이전트 가드")을 본 뒤 정책별로 차단을 켠다. `tamper_request`는 흔한 질문(`초과한 굴뚝`)도 감지하므로 차단에 쓰지 않는다.
 - [x] 로컬에서도 법령 검색이 된다(개발자 IAM에 `bedrock:Retrieve` 부여됨). 실제 검색 질문 2개로 확인했다(현행 문서만 인용, 출처 줄 정확). 법령 답은 약 6초(검색 3초 + 요약·근거 확인).
-- [ ] 대화 내역 저장(`app.conversation`·`app.message`, 가린 본문만)은 아직 없다. 지금은 브라우저 탭 메모리와 직전 3턴 요약뿐이다.
+- [ ] 대화 내역 저장(spec 323): 아래 "대화 기록" 절의 운영 적용 순서(마이그레이션 009 → 서버 → 화면)를 사람이 실행한다.
 - `app/guard_result.py`는 A의 `services/agent-guard/guard_result.py`를 고치지 않고 복사한 것이다(규칙이 바뀌면 A가 알리고 다시 복사).
+
+## 대화 기록 (spec 323, 운영 로그인에서만)
+
+운영(로그인)에서는 질문·답을 RDS `app.conversation`·`app.message`·`app.query_log`에 **요약 기록**으로 남기고, 모델 맥락의 직전 대화를 **서버 기록으로만** 만든다(화면이 보낸 글은 쓰지 않는다). 형식: `specs/d-analytics/323-agent-conversation-state/contracts/conversation-record.md`.
+
+- 한 턴 = 질문 행(가린 원문, 화면 선택) + 답 행(코드가 만든 답 문장 + 근거: 실행 계획·실제 대상 id·결과 상태·보여 준 대상 상위 10·폼·후보·꼬리물기). 결과 표 전체는 남기지 않는다. 카드·후보 선택(`/agent/card`, `source=pick`)도 같은 형식으로 남긴다.
+- 대화 상태: 직전 대상·기간·물질, 앞서 본 대상(최대 5). 모델 맥락에 `[직전 대상]`·`[앞서 본 대상]` 줄로 준다. 대화 제목(첫 질문 60자)은 후속 '내 최근 대화' 목록용.
+- 대화는 언제나 "대화 id + Cognito sub"로 찾는다. 남의 것·없는 것이면 조용히 새 대화. 대화 id는 서버가 만든다.
+- 저장·읽기가 실패해도 답은 그대로 나가고, 흐름 단계에 "대화 기록" 줄이 남는다.
+- 로컬(`AUTH_DISABLED=1`)·스위치 꺼짐(`AGENT_CONVERSATION_STORE=0`)은 저장하지 않고 예전처럼 동작한다(로컬 브릿지 시험·평가 도구 그대로).
+- 화면은 탭 보관소(sessionStorage `moki.chat.v1`)에 대화 id와 말풍선(최근 40개, 큰 시계열 제외)을 둬서 같은 탭 새로고침에 이어진다. 사용자가 바뀌거나 로그아웃·"새 대화"면 비운다.
+- 보존 1달. 정리 SQL은 data-model.md에 있고 실행 방식은 2026-12-17 발표 뒤 정한다.
+
+**운영 적용 순서(사람이 실행)**
+1. `services/dashboard-load`에서 `python run_dashboard_load.py migrate --dry-run` → 009만 새로 적용되는지 확인 → `migrate`(베스천 터널, `tms_admin`)
+2. 에이전트 서버 배포(환경 변수 추가 불필요, 기본 켜짐). 문제가 있으면 `AGENT_CONVERSATION_STORE=0`으로 되돌린다
+3. 화면 배포 → 로그인 후 두 턴 → 새로고침 → 이어지는지, `SELECT count(*) FROM app.message`가 늘어나는지 확인
+4. 운영에서 질문으로 확인하면 Bedrock 요금이 생긴다(질문 수 × 단가를 먼저 알리고 동의를 받는다)
 
 ## 지금 연결부만 있는 것과 보류한 것 (2026-11-27 결정)
 

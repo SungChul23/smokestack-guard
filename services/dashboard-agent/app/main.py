@@ -11,6 +11,8 @@
 """
 
 import os
+import time
+import uuid
 from datetime import datetime
 from typing import Annotated
 from zoneinfo import ZoneInfo
@@ -57,6 +59,10 @@ def me(user: CurrentUser) -> dict:
 # 사용자 말은 SQL에 바인딩 인자로만 들어간다(app/tools/queries.py).
 class CardRequest(BaseModel):
     plan: dict
+    seen: list[str] = []  # 이번 대화에서 이미 실행한 계획 키(응답의 plan_key). 꼬리물기가 같은 카드를 다시 권하지 않게 한다
+    source: str | None = None  # 어디서 눌렀나: starter | next | drawer | help | model | preset | pick (활동 기록용)
+    conversation_id: str | None = None  # 서버 대화 기록(spec 323). 없으면 새로 만든다(운영 로그인에서만)
+    summary: str | None = None  # 사용자에게 보인 요청 요약(대화 기록의 질문 칸). 두 후보 중 고른 것이면 고른 후보 이름
 
 
 def _now_kst() -> datetime:
@@ -88,25 +94,81 @@ def catalog_version(user: CurrentUser) -> dict:
 @app.post("/agent/card")
 def run_card(req: CardRequest, user: CurrentUser, conn: Annotated[object, Depends(get_conn)], docs: Annotated[object, Depends(get_docs)]) -> dict:
     """카드 계획 실행. 검사·엔진 선택은 app/tools/card_runner.py, 카드 정의는 app/catalog/cards.json."""
+    from app.activity_log import emit
     from app.guardrail import get_guardrail
+    from app.tools.card_runner import follow_up
     from app.tools.card_runner import run_card as run
     from app.tools.catalog import load
     from app.tools.core import PsycopgDb
     from app.tools.plan_call import Ctx
     from app.tools.render import render, render_details
 
-    def ctx() -> Ctx:  # DB 카드일 때만 만든다
-        db = PsycopgDb(conn)
-        return Ctx(db, _now_kst(), _favorites(db, user))
+    made: list[Ctx] = []
 
+    def ctx() -> Ctx:  # DB 카드일 때만 만든다(꼬리물기도 같은 연결을 쓴다)
+        if not made:
+            db = PsycopgDb(conn)
+            made.append(Ctx(db, _now_kst(), _favorites(db, user)))
+        return made[0]
+
+    t0 = time.perf_counter()
     result, prep = run(req.plan, ctx=ctx, docs=docs, guardrail=get_guardrail)
-    return {
+    nxt = follow_up(result, prep, frozenset(str(s) for s in req.seen[-50:]), made[0].db if made else None)
+    emit(
+        "agent_card",
+        sub=user.get("sub"),
+        card=prep.card,
+        tool=prep.tool,
+        engine=prep.engine,
+        status=result.status,
+        source=(req.source or "")[:20] or None,
+        n_rows=len(result.rows or []),
+        next_card=nxt["plan"]["card"] if nxt else None,
+        ms=int((time.perf_counter() - t0) * 1000),
+    )
+    out = {
         "result": result.to_dict(),
         "text": render(result),
         "details": render_details(result) if prep.engine == "db" else [],
         "engine": prep.engine,  # 화면의 'AI 요약' 표시(law_search만 모델을 부른다)
         "catalog_version": load().version,
+        "plan_key": prep.key or None,  # 화면이 seen에 모은다
+        "next": nxt,  # 꼬리물기 카드 1장: {title, reason, plan, key} 또는 null
     }
+    _record_card_turn(conn, user, req, prep, out, int((time.perf_counter() - t0) * 1000))
+    return out
+
+
+def _want_of(card: str | None) -> str | None:
+    from app.tools.plan_call import HANDLERS
+
+    h = HANDLERS.get(card or "")
+    return h.want if h else None
+
+
+def _record_card_turn(conn, user: dict, req: CardRequest, prep, out: dict, ms: int) -> None:  # noqa: ANN001
+    """카드로 실행한 턴도 대화 기록에 남긴다(spec 323 FR-003). 저장이 꺼졌거나 실패해도 답은 그대로."""
+    from app.conversation_store import (
+        open_conversation,
+        store_enabled,
+        summarize_answer,
+        write_turn,
+    )
+
+    sub = user.get("sub")
+    if not store_enabled(sub):
+        return
+    opened = open_conversation(conn, sub, req.conversation_id)
+    if not opened:
+        return
+    cid, state, _ = opened
+    args = (req.plan or {}).get("args") or {}
+    chosen = {"id": args.get("target"), "label": req.summary} if req.source == "pick" else None
+    ev = summarize_answer({"result": out["result"], "plan": {"card": prep.tool or prep.card, "args": args}, "next": out.get("next")}, route="card", chosen=chosen)
+    write_turn(conn, cid, sub, state, question=(req.summary or prep.card or "")[:500], selected=args.get("target"), source=req.source or "card",
+               answer_text=out.get("text") or "", evidence=ev, status=out["result"].get("status") or "ok", want=_want_of(prep.tool or prep.card),
+               request_id=uuid.uuid4().hex[:12], route="card", latency_ms={"total": ms}, tokens={}, interpretation=[])
+    out["conversation_id"] = cid
 
 
 @app.get("/agent/report/daily")
@@ -149,7 +211,8 @@ class AskContext(BaseModel):
 class AskRequest(BaseModel):
     message: str
     context: AskContext = AskContext()
-    history: list[dict] = []
+    history: list[dict] = []  # 직전 3턴 글. 서버 대화 기록이 켜진 운영에서는 쓰지 않는다(spec 323)
+    conversation_id: str | None = None
 
 
 _bedrock_client = None
@@ -173,15 +236,48 @@ def get_bedrock():
 @app.post("/agent/ask")
 def ask_agent(req: AskRequest, user: CurrentUser, conn: Annotated[object, Depends(get_conn)], bedrock: Annotated[object, Depends(get_bedrock)]) -> dict:
     from app.chat import AskInput, ask
+    from app.conversation_store import (
+        load_context,
+        open_conversation,
+        store_enabled,
+        summarize_answer,
+        write_turn,
+    )
     from app.docs_search import get_docsearch
     from app.guardrail import get_guardrail
     from app.tools.core import PsycopgDb
 
     db = PsycopgDb(conn)
     favorites = _favorites(db, user)
-    inp = AskInput(message=req.message, history=req.history[-6:], sub=user.get("sub"), username=user.get("username"),
-                   selected=(req.context.selectedTarget or "").strip() or None, selection_changed=req.context.selectionChanged)
-    return ask(inp, db=db, bedrock=bedrock, now=_now_kst(), favorites=favorites, guardrail=get_guardrail(), docs=get_docsearch(), model_id="local-bridge" if os.environ.get("AGENT_LOCAL_BRIDGE_DIR") else (os.environ.get("AGENT_MODEL_ID") or "global.anthropic.claude-haiku-4-5-20251001-v1:0"))
+    sub = user.get("sub")
+    selected = (req.context.selectedTarget or "").strip() or None
+    history, memory, prev, opened, note = req.history[-6:], [], None, None, ""
+    if store_enabled(sub):
+        # 운영: 직전 대화는 서버 기록으로만 만든다(화면이 보낸 글은 버린다). 읽기가 실패하면 직전 대화 없이 답한다.
+        history = []
+        opened = open_conversation(conn, sub, req.conversation_id)
+        got = load_context(conn, opened[0], opened[1]) if opened else None
+        if got is None:
+            note = "대화 기록 읽기 실패 → 직전 대화 없이 답함"
+        else:
+            history, memory, prev = got
+            note = f"서버 기록 {len(history)}턴" + (" · 새 대화" if opened[2] else "")
+    inp = AskInput(message=req.message, history=history, sub=sub, username=user.get("username"), selected=selected,
+                   selection_changed=req.context.selectionChanged, memory=memory, prev_target=prev)
+    out = ask(inp, db=db, bedrock=bedrock, now=_now_kst(), favorites=favorites, guardrail=get_guardrail(), docs=get_docsearch(), model_id="local-bridge" if os.environ.get("AGENT_LOCAL_BRIDGE_DIR") else (os.environ.get("AGENT_MODEL_ID") or "global.anthropic.claude-haiku-4-5-20251001-v1:0"))
+    ledger = out.pop("_ledger", {}) or {}
+    if opened:
+        cid, state, _ = opened
+        status = str(out.get("status") or "")
+        ok = write_turn(conn, cid, sub, state, question=req.message, selected=selected, source="ask", answer_text=out.get("text") or "",
+                        evidence=summarize_answer(out, "ask"), status=status, want=_want_of((out.get("plan") or {}).get("card")),
+                        request_id=ledger.get("request_id") or uuid.uuid4().hex[:12], route="blocked" if status in ("blocked", "smalltalk") else "ask",
+                        latency_ms={"total": ledger.get("ms")}, tokens=ledger.get("tokens") or {}, interpretation=ledger.get("calls") or [])
+        out["conversation_id"] = cid
+        note += " · 저장 " + ("완료" if ok else "실패(답은 그대로)")
+    if note:
+        out.setdefault("trace", {"steps": []})["steps"].append({"kind": "code", "stage": "대화 기록", "detail": note})
+    return out
 
 
 @app.exception_handler(DbUnavailable)

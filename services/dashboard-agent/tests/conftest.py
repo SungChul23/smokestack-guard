@@ -3,7 +3,7 @@
 PostgreSQL 16 + pgvector가 필요하다. TEST_PG_PASSWORD가 없으면 DB 시험은 건너뛴다.
     TEST_PG_HOST(기본 localhost) TEST_PG_PORT(기본 55432) TEST_PG_USER(postgres) TEST_PG_PASSWORD
     로컬: docker run -d --name tms-pg-test -e POSTGRES_PASSWORD=test -p 55432:5432 pgvector/pgvector:pg16
-시험마다 임시 데이터베이스를 만들고 끝나면 지운다. 스키마는 dashboard-load/migrations/001~006을 그대로 적용한다.
+시험마다 임시 데이터베이스를 만들고 끝나면 지운다. 스키마는 dashboard-load/migrations/의 모든 번호 파일을 그대로 적용한다.
 """
 
 from __future__ import annotations
@@ -96,7 +96,7 @@ def pgdb():
     admin.execute(f'CREATE DATABASE "{name}"')
     conn = psycopg.connect(dbname=name, autocommit=True, row_factory=dict_row, **params)
     try:
-        for f in sorted(MIGRATIONS.glob("00[1-6]_*.sql")):
+        for f in sorted(MIGRATIONS.glob("0[0-9][0-9]_*.sql")):  # 001~ 전부(009 대화 상태 포함, spec 323)
             conn.execute(f.read_text(encoding="utf-8"))
         for sid, display, sido, sigungu in SITES:
             conn.execute(
