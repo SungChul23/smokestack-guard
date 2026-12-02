@@ -21,7 +21,7 @@ resource "aws_quicksight_data_set" "athena" {
   import_mode = "SPICE"
 
   physical_table_map {
-    physical_table_map_id = replace(each.key, "-", "_")
+    physical_table_map_id = each.key # Quick은 영문·숫자·하이픈만 받는다(밑줄 불가)
     relational_table {
       data_source_arn = aws_quicksight_data_source.athena[0].arn
       catalog         = "AwsDataCatalog"

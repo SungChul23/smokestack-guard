@@ -3,50 +3,54 @@
 # 칸 형식은 계약 §3과 같다. 뷰 칸을 바꾸면 이 표와 계약을 같이 고친다.
 
 locals {
+  # 칸은 뷰의 칸 순서 그대로 적는다(Quick이 그 순서로 저장한다). 맵으로 적으면 이름순으로 바뀌어 plan마다 변경이 나온다.
   rds_data_sets = {
     "ops-model-score" = {
       view     = "v_ops_model_score"
       time_col = "measured_at"
-      columns = {
-        measured_at = "DATETIME", measured_date = "DATETIME", item = "STRING", slot = "STRING", model_id = "STRING",
-        threshold   = "DECIMAL", n_pred = "INTEGER", tp = "INTEGER", tn = "INTEGER", fp = "INTEGER", fn = "INTEGER",
-        unscored    = "INTEGER", reg_n = "INTEGER", reg_abs_err_sum = "DECIMAL"
-      }
+      columns = [
+        ["measured_at", "DATETIME"], ["measured_date", "DATETIME"], ["item", "STRING"], ["slot", "STRING"],
+        ["model_id", "STRING"], ["threshold", "DECIMAL"], ["n_pred", "INTEGER"], ["tp", "INTEGER"],
+        ["tn", "INTEGER"], ["fp", "INTEGER"], ["fn", "INTEGER"], ["unscored", "INTEGER"], ["reg_n", "INTEGER"],
+        ["reg_abs_err_sum", "DECIMAL"],
+      ]
     }
     "ops-coverage" = {
       view     = "v_ops_coverage"
       time_col = "measured_at"
-      columns = {
-        measured_at = "DATETIME", measured_date = "DATETIME", item = "STRING", reason = "STRING",
-        n_entered   = "INTEGER", n_caught = "INTEGER"
-      }
+      columns = [
+        ["measured_at", "DATETIME"], ["measured_date", "DATETIME"], ["item", "STRING"], ["reason", "STRING"],
+        ["n_entered", "INTEGER"], ["n_caught", "INTEGER"],
+      ]
     }
     "ops-cases" = {
       view     = "v_ops_cases"
       time_col = "measured_at"
-      columns = {
-        measured_at      = "DATETIME", measured_date = "DATETIME", item = "STRING", case_type = "STRING",
-        stack_key        = "STRING", region = "STRING", facility = "STRING", stack_no = "STRING", model_id = "STRING",
-        slot             = "STRING", stage = "STRING", rule = "STRING", ratio_pct = "DECIMAL", entry_prob_60m = "DECIMAL",
-        actual_ratio_30m = "DECIMAL", actual_ratio_60m = "DECIMAL"
-      }
+      columns = [
+        ["measured_at", "DATETIME"], ["measured_date", "DATETIME"], ["item", "STRING"], ["case_type", "STRING"],
+        ["stack_key", "STRING"], ["region", "STRING"], ["facility", "STRING"], ["stack_no", "STRING"],
+        ["model_id", "STRING"], ["slot", "STRING"], ["stage", "STRING"], ["rule", "STRING"],
+        ["ratio_pct", "DECIMAL"], ["entry_prob_60m", "DECIMAL"], ["actual_ratio_30m", "DECIMAL"],
+        ["actual_ratio_60m", "DECIMAL"],
+      ]
     }
     "ops-stage" = {
       view     = "v_ops_stage"
       time_col = "measured_at"
-      columns = {
-        measured_at = "DATETIME", measured_date = "DATETIME", item = "STRING", stage = "STRING", n = "INTEGER"
-      }
+      columns = [
+        ["measured_at", "DATETIME"], ["measured_date", "DATETIME"], ["item", "STRING"], ["stage", "STRING"],
+        ["n", "INTEGER"],
+      ]
     }
     "ops-run" = {
       view     = "v_ops_run"
       time_col = "as_of"
-      columns = {
-        run_id        = "STRING", as_of = "DATETIME", run_date = "DATETIME", started_at = "DATETIME",
-        finished_at   = "DATETIME", duration_s = "DECIMAL", invoke_ms = "INTEGER", n_slots_ok = "INTEGER",
-        n_targets     = "INTEGER", n_eligible = "INTEGER", n_hold = "INTEGER", result = "STRING",
-        rules_version = "STRING"
-      }
+      columns = [
+        ["run_id", "STRING"], ["as_of", "DATETIME"], ["run_date", "DATETIME"], ["started_at", "DATETIME"],
+        ["finished_at", "DATETIME"], ["duration_s", "DECIMAL"], ["invoke_ms", "INTEGER"], ["n_slots_ok", "INTEGER"],
+        ["n_targets", "INTEGER"], ["n_eligible", "INTEGER"], ["n_hold", "INTEGER"], ["result", "STRING"],
+        ["rules_version", "STRING"],
+      ]
     }
   }
 }
@@ -59,7 +63,7 @@ resource "aws_quicksight_data_set" "rds" {
   import_mode = "SPICE"
 
   physical_table_map {
-    physical_table_map_id = replace(each.key, "-", "_")
+    physical_table_map_id = each.key # Quick은 영문·숫자·하이픈만 받는다(밑줄 불가)
     relational_table {
       data_source_arn = aws_quicksight_data_source.rds[0].arn
       schema          = "ml"
@@ -67,8 +71,8 @@ resource "aws_quicksight_data_set" "rds" {
       dynamic "input_columns" {
         for_each = each.value.columns
         content {
-          name = input_columns.key
-          type = input_columns.value
+          name = input_columns.value[0]
+          type = input_columns.value[1]
         }
       }
     }

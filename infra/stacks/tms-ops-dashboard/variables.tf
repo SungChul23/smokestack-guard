@@ -5,9 +5,9 @@ variable "quick_admin_user_name" {
 }
 
 variable "data_source_enabled" {
-  description = "Quick 데이터 소스·데이터셋·갱신 예약을 만들지. 비밀번호를 DB와 비밀에 넣고 Quick 콘솔에서 Secrets Manager 접근을 허용한 뒤 true로 바꾼다 (020 research R10, quickstart §1)"
+  description = "Quick 데이터 소스·데이터셋·갱신 예약을 만들지. 비밀번호를 DB와 비밀에 넣고 Quick 콘솔에서 Secrets Manager 접근을 허용한 뒤 true로 바꾼다 (020 research R10, quickstart §1). 2026-12-02 켬 — false로 돌리면 데이터셋 9개가 지워진다"
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "db_instance_identifier" {
