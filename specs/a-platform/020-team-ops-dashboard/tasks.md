@@ -177,6 +177,7 @@ description: "팀 운영 현황판 (020) 작업 목록"
 - [X] T024 [P] [US1] `services/ops-dashboard/baseline.sql`에 quickstart §2의 ①②④ 쿼리와 기대값 주석을 넣는다(사업장명 없이 숫자만)
 - [ ] T025 [US1] 사람: migrate 011 → `data_source_enabled=true` apply로 데이터셋 3개를 만든다 → 첫 전체 가져오기 성공 확인 → `baseline.sql` ①②④를 실행해 기대값과 같은지 본다(④는 0행). 다르면 research에 적는다
 - [ ] T026 [US1] 사람(작성자): Quick 콘솔에서 분석 "팀 운영 현황판" 시트 "모델"을 만든다.
+  - **R13(12-02)로 바뀜**: 시트 5개(T026·T034·T041·T047의 화면)를 `services/ops-dashboard/definition/build.py`로 만들고 사람이 `deploy.py`로 배포한다. 아래 탭 내용은 build.py에 옮겼다
   - 계산 필드(data-model §2 표 그대로, 기간 합계식)
     - 재현율: `ifelse(sum(tp)+sum(fn)=0, NULL, sum(tp)/(sum(tp)+sum(fn)))`
     - 정밀도
@@ -316,7 +317,7 @@ description: "팀 운영 현황판 (020) 작업 목록"
 ## Phase 8: Polish & Cross-Cutting
 
 - [X] T051 [P] `services/ops-dashboard/README.md`를 채운다: 적용 순서(quickstart §1 요약), 비밀번호 넣기(셸 기록 끄기·`put-secret-value`·`ALTER ROLE`, 값은 어디에도 적지 않음), 콘솔 단계(Secrets Manager 허용·분석·게시), 백업, 운영(RDS 꺼짐, 비밀번호 교체, 체험 종료)
-- [ ] T052 사람: 대시보드 자산 묶음을 내보낸다(`start-asset-bundle-export-job`, `QUICKSIGHT_JSON`, `--include-all-dependencies`). 5분 안에 받아 `services/ops-dashboard/bundle/`에 푼다 → AI가 비밀번호·이메일·비밀 값이 없는지 검사(`grep -iE "password|@|secret"`) → 커밋
+- [ ] T052 (R13으로 대체: 정의 코드가 저장소 원본이라 묶음 백업은 하지 않아도 된다) 사람: 대시보드 자산 묶음을 내보낸다(`start-asset-bundle-export-job`, `QUICKSIGHT_JSON`, `--include-all-dependencies`). 5분 안에 받아 `services/ops-dashboard/bundle/`에 푼다 → AI가 비밀번호·이메일·비밀 값이 없는지 검사(`grep -iE "password|@|secret"`) → 커밋
 - [ ] T053 [P] `specs/a-platform/020-team-ops-dashboard/research.md` 끝에 "검증 기록"(T027·T035 숫자, 갱신 지연 실측, SC-004)을 정리하고 spec Status를 갱신한다
 - [X] T054 [P] `infra/stacks/tms-ops-dashboard`, `infra/stacks/tms-network`에서 `terraform fmt -recursive`·`validate`. `services/dashboard-load` 시험 전체 통과(`TEST_PG_*`)
 - [ ] T055 PR 준비: spec·plan·tasks·코드 함께. 리뷰 순서 링크(spec부터). 본문에 `Closes #106`. 예외 세 가지(Complexity Tracking)를 리뷰어가 볼 수 있게 요약

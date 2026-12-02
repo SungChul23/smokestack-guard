@@ -27,7 +27,7 @@ RDS ml.* ──(뷰 5개, 011)──▶ tms_ops_reader(읽기 전용) ──VPC 
 | 파일 | 역할 |
 |---|---|
 | `baseline.sql` | 현황판 숫자와 대조할 기준선 SQL (숫자만, 사업장명 없음) |
-| `bundle/` | 대시보드 자산 묶음 백업(QUICKSIGHT_JSON) |
+| `definition/` | 분석·대시보드 정의 코드(build.py)와 배포 명령(deploy.py), 정의 검사 시험 |
 | `../ops-collect/` | 요약 수집 Lambda (B·C·D·비용 → JSONL) |
 | `../dashboard-load/migrations/011_ops_views.sql` | 뷰 5개 + 읽기 전용 계정 |
 | `../../infra/stacks/tms-ops-dashboard/` | VPC 연결, 비밀 껍데기, 데이터 소스 2개, 데이터셋 9개, 갱신, 수집 Lambda, 현황판 버킷, Glue·Athena |
@@ -42,7 +42,7 @@ RDS ml.* ──(뷰 5개, 011)──▶ tms_ops_reader(읽기 전용) ──VPC 
 4. 비밀번호 넣기 (아래, `ops-reader-password` 명령)
 5. Quick 콘솔에서 Secrets Manager 접근 허용 (아래 "콘솔 단계" 1)
 6. `tms-ops-dashboard` apply (`-var data_source_enabled=true` 또는 tfvars) → 데이터 소스 2개, 데이터셋 9개, 갱신 예약. 첫 가져오기가 돈다
-7. 지난 기록 채우기: `aws lambda invoke --function-name tms-ops-collect --cli-binary-format raw-in-base64-out --payload '{"from":"2026-11-19","to":"<어제>"}' out.json` (에이전트는 14일 안만 다시 만들 수 있다) → Quick에서 Athena 데이터셋 4개를 "지금 새로 고침"
+7. 지난 기록 채우기: `aws lambda invoke --cli-read-timeout 900 --function-name tms-ops-collect --cli-binary-format raw-in-base64-out --payload '{"from":"2026-11-19","to":"<어제>"}' out.json` (에이전트는 14일 안만 다시 만들 수 있다) → Quick에서 Athena 데이터셋 4개를 "지금 새로 고침"
 8. `baseline.sql`로 대조 → 콘솔에서 분석·대시보드 (아래 "콘솔 단계" 2)
 
 ## 비밀번호 넣기
@@ -62,7 +62,13 @@ python run_dashboard_load.py ops-reader-password
 ## 콘솔 단계
 
 1. **Secrets Manager 허용** (데이터 소스보다 먼저): Quick 오른쪽 위 사용자 아이콘 → Manage Quick → Security & permissions → "AWS Quick access to AWS resources" Manage → AWS Secrets Manager → `tms/ops-dashboard/db-reader` 선택 → 저장. `aws-quicksight-secretsmanager-role-v0` 역할이 생긴다
-2. **분석 "팀 운영 현황판"**: 데이터셋 9개를 추가하고 시트 5개를 만든다
+2. **분석·대시보드 "팀 운영 현황판"은 콘솔에서 만들지 않는다.** `definition/`에서 배포한다(research R13):
+   ```bash
+   cd services/ops-dashboard/definition
+   ../../dashboard-load/.venv/bin/python deploy.py --dry-run   # out/definition.json, 시트 5 · 시각화 28
+   ../../dashboard-load/.venv/bin/python deploy.py             # 분석 → 대시보드 새 버전 → 게시
+   ```
+   콘솔에서 고친 내용은 다음 배포에서 덮어써진다. 아래는 탭별 내용(build.py에 있음)
    - 모델: 계산 필드 재현율 `ifelse(sum(tp)+sum(fn)=0, NULL, sum(tp)/(sum(tp)+sum(fn)))`, 정밀도 `ifelse(sum(tp)+sum(fp)=0, NULL, sum(tp)/(sum(tp)+sum(fp)))`, 회차당 헛경보 `sum(fp)/distinct_count(measured_at)`. NULL이면 "계산 불가" 문구. KPI 카드 → 날짜·모델별 추이 → 커버리지(이유별) → 사례 표(`case_type`)
    - 플랫폼·비용: 실행 수·소요 시간·판단 보류 비율, 매개변수 "예약 켜짐 시작일"(기대 회차 = 날짜 수 × 48), 서비스별 일 비용, 월 누계 vs $200
    - 수집: 누락률 KPI(목표 ≤ 1%, 넘으면 "목표 미달" 글자+색), 날짜별 누락률

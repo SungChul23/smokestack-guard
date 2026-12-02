@@ -10,7 +10,7 @@
 
 - **계산은 DB 뷰 5개**(`011_ops_views.sql`)에 둔다. Quick은 그 뷰를 SPICE로 가져와(증분 30분) 그린다. 그래서 숫자가 SQL 기준선과 한 건도 다르지 않다(SC-001).
 - **연결**: Quick → 비공개 RDS는 VPC 연결(서브넷 db-a·db-c, 보안 그룹 `tms-quick`)로 한다. 인증은 IAM이 안 되므로 **비밀번호 계정 `tms_ops_reader` + Secrets Manager 비밀**(값은 사람이 넣음)로 한다.
-- **코드 범위**: 데이터 연결·데이터셋·갱신은 새 Terraform 스택 `tms-ops-dashboard`, 보안 그룹은 `tms-network`. 대시보드 화면은 콘솔에서 만들고 자산 묶음으로 저장소에 백업한다.
+- **코드 범위**: 데이터 연결·데이터셋·갱신은 새 Terraform 스택 `tms-ops-dashboard`, 보안 그룹은 `tms-network`. 대시보드 화면은 `services/ops-dashboard/definition/`의 정의 코드(Quick Definition JSON)로 만들고 사람이 배포한다(research R13, 처음에는 콘솔로 정했다가 바꿈).
 - **수집·계약·에이전트·비용**: 원본이 S3 여러 줄 JSON·서버 로그(14일)·비용 탐색기로 흩어져 있다. 그래서 VPC 밖 수집 Lambda `tms-ops-collect`(기존 모듈 `scheduled-collector`)가 매일 10:00 KST에 요약을 한 줄 JSON으로 현황판 버킷에 쓰고, Quick은 **Athena**(Glue `tms_ops`)로 읽는다(research R7·R8·R12). 원본 버킷은 읽기만 한다.
 
 ## Technical Context

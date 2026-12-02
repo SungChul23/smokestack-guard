@@ -50,7 +50,7 @@
 | 항목 | 값 |
 |---|---|
 | 데이터 소스 | Quick `ATHENA` 유형, 작업 그룹 `tms-ops`, 전용 역할 `tms-quick-athena` |
-| 테이블 | `tms_ops.collect_daily` · `tms_ops.pipeline_run` · `tms_ops.agent_daily` · `tms_ops.cost_daily` (칸은 [data-model.md §8](../data-model.md)) |
+| 테이블 | `tms_ops.collect_daily` · `tms_ops.pipeline_run` · `tms_ops.agent_daily` · `tms_ops.cost_daily` · `tms_ops.sfn_run` (칸은 [data-model.md §8](../data-model.md)) |
 | 쓰는 쪽 | 수집 Lambda `tms-ops-collect`만 (현황판 버킷 `ops/*`) |
 | 가져오기 | SPICE, 매일 전체 갱신(수집 Lambda 10:00 KST 뒤, 11:00 KST) |
 
@@ -59,18 +59,25 @@
 | `ops-collect` | `tms_ops.collect_daily` | 수집 |
 | `ops-pipeline` | `tms_ops.pipeline_run` | 데이터 계약 |
 | `ops-agent` | `tms_ops.agent_daily` | 에이전트 |
-| `ops-cost` | `tms_ops.cost_daily` | 플랫폼 |
+| `ops-cost` | `tms_ops.cost_daily` | A 플랫폼 |
+| `ops-sfn` | `tms_ops.sfn_run` | A 플랫폼 (R14) |
 
 - JSONL 칸 이름·형을 바꾸면 Glue 테이블(Terraform)·데이터셋·이 문서를 같이 고친다.
 
-## 5. KPI 목표 (현황판 카드)
+## 5. KPI 목표 (현황판 카드, R14로 고침)
 
-| KPI | 목표 | 정한 곳 |
-|---|---|---|
-| 수집 누락률 | ≤ 1% | AGENTS.md B 미션 |
-| 계약 검사 위반 | 0 | C |
-| 월 비용 | 예산 `tms-monthly`(월 $200) 안 | A |
-| 실행 성공 | 예약 켜진 칸 100% | A |
-| 재현율·정밀도·회차당 헛경보 | 정해지기 전에는 추이만 | E와 정함 |
+탭 순서는 A → B → C → D → E. 탭 맨 위 머리말에 하는 일·미션·KPI(정의·목표)를 적는다. 정의 코드: `services/ops-dashboard/definition/build.py`.
 
-목표가 없는 KPI 카드는 색 없이 값과 전주 대비만 보인다.
+| 탭 | KPI | 정의 | 목표 | 정한 곳 |
+|---|---|---|---|---|
+| A | 파이프라인 실행 성공률 | 상태 머신 3개(tms-inference·tms-silver2-ktms·tms-dashboard-load)의 끝난 실행 중 SUCCEEDED | ≥ 99% | A |
+| A | 실패 실행 | FAILED·TIMED_OUT·ABORTED 수 | 0 | A |
+| A | 이번 달 비용 | 비용 탐색기, 크레딧 빼기 전 | ≤ $200 (예산 `tms-monthly`) | A |
+| B | 누락률 (수집 책임) | (누락 − 공단 장애 칸) / (기대 − 공단 장애 칸) | ≤ 1% | AGENTS.md B 미션 |
+| C | 계약 검사 통과율 · Silver·ML-ready 성공률 | passed / 검사, succeeded / 만들기 | 100% | C |
+| C | 중복 키 · 계약 위반 | 최대 중복 키, 위반 수 | 0 | C |
+| D | 답변 오류율 · 응답 p95 | 질문 중 오류, 날짜별 p95 중 최대 | (안) ≤ 2% · ≤ 10초 | **D 확정 필요** |
+| E | NOx 재현율 · 정밀도 · 회차당 헛경보 | 기간 합계 | (안) ≥ 70% · ≥ 20% · ≤ 20 | **E 확정 필요** |
+
+목표는 KPI 카드 부제와 추이 그래프의 목표 기준선으로 보인다(카드 조건부 색은 Quick 제약으로 쓰지 않음, R14). (안)은 담당이 확정하면 build.py의 숫자만 바꾼다.
+

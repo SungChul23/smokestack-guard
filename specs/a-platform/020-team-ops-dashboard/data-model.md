@@ -165,8 +165,10 @@ S3 실행 기록·서버 로그·비용 탐색기 → tms-ops-collect(매일) �
 | `inspect_fail`, `meta_missing`, `raw_missing` | int | 같은 이름 |
 | `generated_at` | string(ISO) | `generated_at` |
 | `source_key` | string | 리포트 S3 키 |
+| `source_outage_slots` | int | `slots.missing` 중 공단 쪽 장애 등록부(`services/ops-collect/source_outages.json`) 구간에 든 칸 (R14) |
+| `ours_expected`, `ours_missing` | int | `expected`·`missing_count`에서 장애 칸을 뺀 값 |
 
-- KPI: 누락률 ≤ 1%(AGENTS.md B 미션). 기간 누락률 = Σ`missing_count` ÷ Σ`expected`.
+- KPI: 수집 책임 누락률 ≤ 1%(AGENTS.md B 미션) = Σ`ours_missing` ÷ Σ`ours_expected`. 전체 누락률(Σ`missing_count` ÷ Σ`expected`)은 참고로 함께 보인다.
 
 ### `tms_ops.pipeline_run` — Silver·ML-ready·계약 검사 실행 (C)
 
@@ -212,3 +214,17 @@ S3 실행 기록·서버 로그·비용 탐색기 → tms-ops-collect(매일) �
 | `cost_usd` | double | `UnblendedCost`, 크레딧·환불 제외 |
 
 - KPI: 월 누계 vs 예산 `tms-monthly`(월 $200), Quick 요금(체험 중 0).
+
+### `tms_ops.sfn_run` — 상태 머신 실행 (A, R14)
+
+| 칸 | 형 | 정의 (`states:ListExecutions`, 그날 KST에 시작한 실행) |
+|---|---|---|
+| `run_date` | date | 시작 날짜(KST) |
+| `state_machine` | string | `tms-inference` · `tms-silver2-ktms` · `tms-dashboard-load` |
+| `execution_name` | string | 실행 이름 |
+| `status` | string | `SUCCEEDED` · `FAILED` · `TIMED_OUT` · `ABORTED` · `RUNNING` |
+| `started_at`, `stopped_at` | string | KST `YYYY-MM-DD HH:MM:SS` (진행 중이면 `stopped_at` 없음) |
+| `duration_s` | double | 끝난 실행의 소요 |
+| `error` | string | 실패면 오류 이름만(`DescribeExecution.error`). 원인 문장은 남기지 않는다 |
+
+- KPI: 실행 성공률 = SUCCEEDED ÷ 끝난 실행(RUNNING 제외) ≥ 99%, 실패 실행 0. AWS 실행 기록 보관 90일 안이면 다시 만들 수 있다.

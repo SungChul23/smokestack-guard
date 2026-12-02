@@ -134,7 +134,7 @@
 | DB 계정·뷰·권한 | 마이그레이션 `011_ops_views.sql` | 기존 방식(012 `migrate`) |
 | 비밀번호 값 | 사람(SQL + `put-secret-value`) | 원칙 II |
 | Quick의 Secrets Manager 접근 허용 | 사람(콘솔 Security & permissions) | 콘솔 기능. 데이터 소스보다 먼저 |
-| 분석·대시보드(차트 배치) | 콘솔 | 정의 JSON이 매우 길고 시각 작업이라 |
+| 분석·대시보드(차트 배치) | ~~콘솔~~ → 정의 코드 + 사람이 배포 (R13) | 처음에는 정의 JSON이 길어 콘솔로 정했으나 R13에서 바꿈 |
 | 대시보드 백업 | 사람이 자산 묶음 내보내기(`start-asset-bundle-export-job`, `QUICKSIGHT_JSON`, 다시 가져오기 가능)로 저장소 `services/ops-dashboard/bundle/`에 둔다 | 콘솔 작업물을 코드로 남김. 비밀값은 들어 있지 않은지 저장 전 확인 |
 
 - (R12 추가) 수집 Lambda·현황판 버킷·Glue 테이블·Athena 작업 그룹·Quick Athena 데이터 소스와 그 역할도 같은 스택 `tms-ops-dashboard`에서 Terraform으로 만든다. 수집 코드는 `services/ops-collect/`.
@@ -171,3 +171,22 @@
   - `logs:StartQuery`·`logs:GetQueryResults`는 `/tms/app/agent`
   - `ce:GetCostAndUsage`는 `*`(리소스 지정 불가)
 - **비용**: Lambda 하루 1번, 비용 탐색기 하루 $0.01, Logs Insights 스캔(하루 로그 MB 단위, GB당 $0.0076)·Athena 스캔(KB 단위)·S3는 사실상 0이다.
+
+## R13. 현황판 화면을 정의 코드로 만든다 (2026-12-02, 콘솔 결정을 바꿈)
+
+- **결정**: 분석·대시보드를 Quick Definition JSON으로 만든다. JSON은 `services/ops-dashboard/definition/build.py`가 만들고(같은 모양의 차트는 함수 하나), `deploy.py`가 분석 `tms-ops-dashboard`와 대시보드 `tms-ops-dashboard`를 만들거나 고친 뒤 새 버전을 게시한다. 실행은 사람(WSL)이 한다.
+- **이유**: 탭 5개·시각화 28개를 콘솔에서 하나씩 만들면 재현이 안 되고(원칙 III) 고칠 때마다 손이 많이 간다. 정의 API(`create-analysis`/`create-dashboard --definition`)로 저장소에 남고 다시 만들 수 있다. 처음 우려한 "JSON이 길다"는 Python 함수로 줄였다.
+- **검사**: `tests/test_definition.py`가 칸 이름·계산 필드·FieldId 중복·정렬·격자 범위를 Quick에 올리기 전에 본다(CI `ops-dashboard-definition`). 식 문법과 시각화 규칙은 Quick이 배포 때 검사한다(실패하면 deploy.py가 오류를 출력).
+- **주의**: 콘솔에서 고친 내용은 다음 배포에서 덮어써진다. 화면을 바꿀 때는 build.py를 고친다. 자산 묶음 백업(T052)은 정의 코드가 대신한다.
+- **필터**: 첫판은 필터 없이 항목(NOx·SOx)을 표의 묶음으로 나눈다. 기간 필터는 화면을 본 뒤 더한다.
+- **대안**: 콘솔에서 만들고 자산 묶음으로 백업 — 재현은 되지만 고치기가 콘솔 작업이라 기각. Terraform `aws_quicksight_dashboard`의 definition 블록 — HCL로 쓰면 더 길고 plan 차이가 읽기 어려워 기각.
+
+## R14. 탭 순서·역할 머리말, 상태 머신 3개, 공단 쪽 장애 분리 (2026-12-02, 첫 화면 검토 뒤)
+
+- **탭 순서**: A → B → C → D → E. 탭마다 머리말에 하는 일·미션(AGENTS.md)·KPI(정의·목표)를 적는다. 목표는 KPI 카드 부제와 추이 그래프의 목표 기준선(빨간 점선)으로 보인다. KPI 카드 조건부 색은 쓰지 않는다: 값만 있는 KPI에는 비교 조건 색을 둘 수 없고(`Comparison method based conditional formatting expression cannot be defined when the field well has only value field defined`), `NOT`도 받지 않으며, 대부분 이유 없는 INTERNAL_FAILURE로 실패했다. 변형별 임시 분석으로 원인을 찾는 `definition/probe.py`로 확인(2026-12-02). 테마 `tms-ops`(색약에서도 구분되는 차트 색 순서)를 deploy.py가 만든다.
+- **A = 상태 머신 3개**: 추론만 보던 것을 `tms-inference`·`tms-silver2-ktms`·`tms-dashboard-load` 실행 전체로 넓혔다. 수집 Lambda가 매일 `states:ListExecutions`로 그날(KST) 시작한 실행을 실행마다 한 줄(`tms_ops.sfn_run`)로 쓴다. 실패면 `DescribeExecution`의 오류 이름만 남긴다(원인 문장은 입력 값이 들어 있을 수 있어 남기지 않음). AWS가 실행 기록을 90일 보관하므로 지난 기록을 다시 만들 수 있다. C 탭은 실행 성공 대신 데이터가 계약을 지켰는지(검사 통과·중복 키·위반)를 본다.
+- **B = 공단 쪽 장애 분리**: 2026-11-27 17:30 ~ 11-30 09:00 KST 128칸 공백은 공개 API가 같은 응답만 돌려준 것이다. 근거: tms-collector 로그에서 그 사이 10분마다 390회 모두 정상 실행, 11-27 20:10 이후 응답 해시 변경 없음, 수집 오류 0건. 이런 구간은 사람이 근거와 함께 `services/ops-collect/source_outages.json`에 적고, 수집 Lambda가 누락 칸 중 그 구간에 든 칸을 `source_outage_slots`로 따로 센다. **원본 리포트와 전체 누락률은 지우거나 고치지 않는다**(전체 누락률은 참고 카드로 남김). KPI는 수집 책임 누락률 = (누락 − 장애) / (기대 − 장애).
+  - 대안: 원본 리포트에서 해당 날짜를 지움 — 원칙 I·정직성에 어긋나 기각. 수집기 로그로 자동 판정 — 로그가 14일 뒤 지워져 나중에 다시 계산할 수 없고, "API가 멈춘 것"과 "그 시간에 측정값이 원래 없는 것"을 사람이 확인해야 해서 등록부로 정함.
+- **KPI 목표**: A·B·C는 정했고, D·E는 제안값 (안)으로 표시하고 담당이 확정한다(contracts §5).
+- **챗봇**: 현황판 D 탭은 에이전트의 사용량·오류·응답 시간을 본다. Quick 안의 대화형 기능은 서울 리전에서 제공되지 않고, spec에서 만들지 않기로 했다(사용자용 챗봇은 D의 관제 화면).
+- **검사**: `tests/test_api_model.py`가 정의·테마를 botocore Quick API 모델로 검사(필수·형식·선택지 값). 식 문법은 배포 때 Quick이 검사한다.
