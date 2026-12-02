@@ -1,0 +1,108 @@
+# Quick 데이터셋: RDS 뷰 5개 (모델·플랫폼 탭, contracts/ops-datasets.md §2·§3)
+# SPICE로 가져오고 30분마다 증분 갱신한다(되돌아보기 2일, research R6). 처음 만들 때 전체 가져오기가 한 번 돈다.
+# 칸 형식은 계약 §3과 같다. 뷰 칸을 바꾸면 이 표와 계약을 같이 고친다.
+
+locals {
+  rds_data_sets = {
+    "ops-model-score" = {
+      view     = "v_ops_model_score"
+      time_col = "measured_at"
+      columns = {
+        measured_at = "DATETIME", measured_date = "DATETIME", item = "STRING", slot = "STRING", model_id = "STRING",
+        threshold   = "DECIMAL", n_pred = "INTEGER", tp = "INTEGER", tn = "INTEGER", fp = "INTEGER", fn = "INTEGER",
+        unscored    = "INTEGER", reg_n = "INTEGER", reg_abs_err_sum = "DECIMAL"
+      }
+    }
+    "ops-coverage" = {
+      view     = "v_ops_coverage"
+      time_col = "measured_at"
+      columns = {
+        measured_at = "DATETIME", measured_date = "DATETIME", item = "STRING", reason = "STRING",
+        n_entered   = "INTEGER", n_caught = "INTEGER"
+      }
+    }
+    "ops-cases" = {
+      view     = "v_ops_cases"
+      time_col = "measured_at"
+      columns = {
+        measured_at      = "DATETIME", measured_date = "DATETIME", item = "STRING", case_type = "STRING",
+        stack_key        = "STRING", region = "STRING", facility = "STRING", stack_no = "STRING", model_id = "STRING",
+        slot             = "STRING", stage = "STRING", rule = "STRING", ratio_pct = "DECIMAL", entry_prob_60m = "DECIMAL",
+        actual_ratio_30m = "DECIMAL", actual_ratio_60m = "DECIMAL"
+      }
+    }
+    "ops-stage" = {
+      view     = "v_ops_stage"
+      time_col = "measured_at"
+      columns = {
+        measured_at = "DATETIME", measured_date = "DATETIME", item = "STRING", stage = "STRING", n = "INTEGER"
+      }
+    }
+    "ops-run" = {
+      view     = "v_ops_run"
+      time_col = "as_of"
+      columns = {
+        run_id        = "STRING", as_of = "DATETIME", run_date = "DATETIME", started_at = "DATETIME",
+        finished_at   = "DATETIME", duration_s = "DECIMAL", invoke_ms = "INTEGER", n_slots_ok = "INTEGER",
+        n_targets     = "INTEGER", n_eligible = "INTEGER", n_hold = "INTEGER", result = "STRING",
+        rules_version = "STRING"
+      }
+    }
+  }
+}
+
+resource "aws_quicksight_data_set" "rds" {
+  for_each = var.data_source_enabled ? local.rds_data_sets : {}
+
+  data_set_id = each.key
+  name        = each.key
+  import_mode = "SPICE"
+
+  physical_table_map {
+    physical_table_map_id = replace(each.key, "-", "_")
+    relational_table {
+      data_source_arn = aws_quicksight_data_source.rds[0].arn
+      schema          = "ml"
+      name            = each.value.view
+      dynamic "input_columns" {
+        for_each = each.value.columns
+        content {
+          name = input_columns.key
+          type = input_columns.value
+        }
+      }
+    }
+  }
+
+  refresh_properties {
+    refresh_configuration {
+      incremental_refresh {
+        lookback_window {
+          column_name = each.value.time_col
+          size        = var.lookback_days
+          size_unit   = "DAY"
+        }
+      }
+    }
+  }
+
+  permissions {
+    principal = local.quick_principal
+    actions   = local.data_set_actions
+  }
+}
+
+resource "aws_quicksight_refresh_schedule" "rds" {
+  for_each = aws_quicksight_data_set.rds
+
+  data_set_id = each.value.data_set_id
+  schedule_id = "${each.key}-incremental"
+
+  schedule {
+    refresh_type = "INCREMENTAL_REFRESH"
+    schedule_frequency {
+      interval = var.refresh_interval
+      timezone = "Asia/Seoul"
+    }
+  }
+}
