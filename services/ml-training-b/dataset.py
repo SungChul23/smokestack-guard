@@ -92,6 +92,17 @@ def iter_cems_batches(path=CEMS_INPUT_URI, *, boto3_session=None,
         yield frame
 
 
+def _read_athena_batches(sql, *, batch_size, boto3_session=None):
+    _batch_size(batch_size)
+    import awswrangler as wr
+
+    return wr.athena.read_sql_query(
+        sql=sql, database=ATHENA_DATABASE, workgroup=ATHENA_WORKGROUP,
+        ctas_approach=False, unload_approach=False, chunksize=batch_size,
+        boto3_session=boto3_session, keep_files=True,
+    )
+
+
 def iter_domestic_batches(source, *, boto3_session=None,
                           batch_size=BATCH_SIZE, purpose="inspection"):
     """지정 Iceberg 스냅샷을 Athena로 조회한다. 원본 Parquet 직접 읽기 금지.
@@ -103,17 +114,10 @@ def iter_domestic_batches(source, *, boto3_session=None,
     config = check_source(source, purpose)
     if source not in ("ktms", "ktms_synth"):
         raise ValueError("국내 로더는 ktms 또는 ktms_synth만 지원합니다")
-    _batch_size(batch_size)
-    import awswrangler as wr
-
     columns = ", ".join(f'"{column}"' for column in LOAD_COLUMNS)
     sql = (f'SELECT {columns} FROM "{ATHENA_DATABASE}"."{config.table}" '
            f'FOR VERSION AS OF {config.snapshot_id}')
-    batches = wr.athena.read_sql_query(
-        sql=sql, database=ATHENA_DATABASE, workgroup=ATHENA_WORKGROUP,
-        ctas_approach=False, unload_approach=False, chunksize=batch_size,
-        boto3_session=boto3_session, keep_files=True,
-    )
+    batches = _read_athena_batches(sql, batch_size=batch_size, boto3_session=boto3_session)
     for batch in batches:
         query_metadata = getattr(batch, "query_metadata", {})
         frame = _prepare_batch(batch, source, purpose)
