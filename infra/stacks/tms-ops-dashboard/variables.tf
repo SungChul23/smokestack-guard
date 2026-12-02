@@ -69,3 +69,9 @@ variable "collect_schedule" {
   type        = string
   default     = "cron(0 10 * * ? *)"
 }
+
+variable "state_machine_names" {
+  description = "현황판 A 탭이 실행 기록을 요약할 상태 머신 (추론 019, Silver 008, RDS 적재 012)"
+  type        = list(string)
+  default     = ["tms-inference", "tms-silver2-ktms", "tms-dashboard-load"]
+}

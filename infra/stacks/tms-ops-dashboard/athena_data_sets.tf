@@ -10,6 +10,7 @@ locals {
     "ops-pipeline" = "pipeline_run"
     "ops-agent"    = "agent_daily"
     "ops-cost"     = "cost_daily"
+    "ops-sfn"      = "sfn_run"
   }
 }
 

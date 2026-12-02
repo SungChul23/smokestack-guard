@@ -34,18 +34,19 @@ def test_one_kind_failing_does_not_stop_others(fake_s3, monkeypatch):
     monkeypatch.setattr(handler.summarize, "pipeline_runs", lambda *a: [])
     monkeypatch.setattr(handler.summarize, "agent_daily", lambda *a: (_ for _ in ()).throw(RuntimeError("logs")))
     monkeypatch.setattr(handler.summarize, "cost_daily", lambda *a: [{"y": 2}])
-    out = handler.run({"date": "2026-12-01"}, {"s3": fake_s3, "logs": None, "ce": None}, ENV)
+    monkeypatch.setattr(handler.summarize, "sfn_runs", lambda *a: [])
+    out = handler.run({"date": "2026-12-01"}, {"s3": fake_s3, "logs": None, "ce": None, "sfn": None}, ENV)
     keys = sorted(p["Key"] for p in fake_s3.puts)
     assert keys == ["ops/collect_daily/dt=2026-12-01/part.jsonl", "ops/cost_daily/dt=2026-12-01/part.jsonl",
-                    "ops/pipeline_run/dt=2026-12-01/part.jsonl"]
+                    "ops/pipeline_run/dt=2026-12-01/part.jsonl", "ops/sfn_run/dt=2026-12-01/part.jsonl"]
     assert out["failures"] == [{"day": "2026-12-01", "kind": "agent_daily", "error": "RuntimeError: logs"}]
     assert out["days"][0]["collect_daily"]["rows"] == 1 and out["days"][0]["pipeline_run"]["rows"] == 0
 
 
 def test_rerun_same_day_overwrites_same_key(fake_s3, monkeypatch):
-    for k in ("collect_daily", "pipeline_runs", "agent_daily", "cost_daily"):
+    for k in ("collect_daily", "pipeline_runs", "agent_daily", "cost_daily", "sfn_runs"):
         monkeypatch.setattr(handler.summarize, k, lambda *a: [{"v": 1}])
-    clients = {"s3": fake_s3, "logs": None, "ce": None}
+    clients = {"s3": fake_s3, "logs": None, "ce": None, "sfn": None}
     handler.run({"date": "2026-12-01"}, clients, ENV)
     handler.run({"date": "2026-12-01"}, clients, ENV)
-    assert len(fake_s3.objects["ops"]) == 4  # 같은 키를 덮어써 4개뿐
+    assert len(fake_s3.objects["ops"]) == 5  # 같은 키를 덮어써 종류당 1개뿐

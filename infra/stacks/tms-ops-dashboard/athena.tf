@@ -113,9 +113,10 @@ locals {
     collect_daily = {
       description = "B 수집 누락률 (reports/missing_rate/ 리포트를 매일 한 줄로)"
       columns = {
-        target_date    = "date", expected = "int", missing_count = "int", missing_rate = "double",
-        folders_in_day = "int", inspect_fail = "int", meta_missing = "int", raw_missing = "int",
-        generated_at   = "string", source_key = "string"
+        target_date         = "date", expected = "int", missing_count = "int", missing_rate = "double",
+        source_outage_slots = "int", ours_expected = "int", ours_missing = "int",
+        folders_in_day      = "int", inspect_fail = "int", meta_missing = "int", raw_missing = "int",
+        generated_at        = "string", source_key = "string"
       }
     }
     pipeline_run = {
@@ -137,6 +138,13 @@ locals {
     cost_daily = {
       description = "A 서비스별 일 비용, 크레딧·환불 빼기 전 (비용 탐색기)"
       columns     = { cost_date = "date", service = "string", cost_usd = "double" }
+    }
+    sfn_run = {
+      description = "A 상태 머신 실행 (추론·Silver·RDS 적재, 실행마다 한 줄, 실패면 오류 이름)"
+      columns = {
+        run_date   = "date", state_machine = "string", execution_name = "string", status = "string",
+        started_at = "string", stopped_at = "string", duration_s = "double", error = "string"
+      }
     }
   }
 }

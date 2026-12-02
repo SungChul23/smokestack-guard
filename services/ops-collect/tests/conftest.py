@@ -37,4 +37,5 @@ def fake_s3():
     return FakeS3()
 
 
-ENV = {"RAW_BUCKET": "raw", "OPS_BUCKET": "ops", "AGENT_LOG_GROUP": "/tms/app/agent"}
+ENV = {"RAW_BUCKET": "raw", "OPS_BUCKET": "ops", "AGENT_LOG_GROUP": "/tms/app/agent",
+       "STATE_MACHINE_ARNS": "arn:aws:states:r:1:stateMachine:a"}

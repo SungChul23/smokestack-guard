@@ -4,6 +4,7 @@
 - pipeline_runs  Silver·ML-ready 실행과 계약 검사 기록 → 그날 시작한 실행마다 한 행 — C
 - agent_daily    서버 로그 /tms/app/agent의 활동 줄 → 이벤트마다 한 행         — D
 - cost_daily     비용 탐색기 → 서비스마다 한 행 (크레딧·환불 빼기 전 금액)       — A
+- sfn_run        상태 머신 3개(추론·Silver·RDS 적재) 실행 → 실행마다 한 행          — A
 원본 버킷은 읽기만 한다. 질문·답 문장은 다루지 않는다(건수·시간만).
 """
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import json
 import time
 from datetime import UTC, date, datetime, timedelta, timezone
+from pathlib import Path
 
 KST = timezone(timedelta(hours=9))
 MISSING_RATE_PREFIX = "reports/missing_rate"
@@ -22,6 +24,7 @@ RUN_FOLDERS = {  # 폴더 → 종류
     "ktms_ml_ready_check": "check",
 }
 QUERY_WAIT_SECONDS = 60
+SOURCE_OUTAGES = Path(__file__).with_name("source_outages.json")  # 공단 쪽 장애 등록부(사람이 근거와 함께 적는다)
 AGENT_LOG_RETENTION_DAYS = 14  # tms-app이 정한 서버 로그 보관 기간. 이보다 오래된 날은 원본이 없다
 
 
@@ -42,8 +45,18 @@ def _seconds(start: str | None, end: str | None) -> float | None:
 # ── B: 수집 누락률 ───────────────────────────────────────────────────────────────────────
 
 
-def collect_daily(s3, raw_bucket: str, day: date) -> list[dict]:
-    """reports/missing_rate/date=D/report.json → tms_ops.collect_daily 한 행. 리포트가 없으면 빈 목록."""
+def load_outages(path: Path = SOURCE_OUTAGES) -> list[tuple[str, str]]:
+    """등록부 → (시작, 끝) 칸 목록. 칸은 'YYYY-MM-DD HH:MM'(KST), 끝 포함."""
+    return [(o["start"], o["end"]) for o in json.loads(path.read_text(encoding="utf-8"))]
+
+
+def collect_daily(s3, raw_bucket: str, day: date, outages: list[tuple[str, str]] | None = None) -> list[dict]:
+    """reports/missing_rate/date=D/report.json → tms_ops.collect_daily 한 행. 리포트가 없으면 빈 목록.
+
+    누락 칸 중 등록된 공단 쪽 장애 구간에 든 칸은 source_outage_slots로 따로 센다(원본은 그대로, 지우지 않음).
+    우리 책임 누락률 = (누락 − 장애 칸) / (기대 − 장애 칸).
+    """
+    outages = load_outages() if outages is None else outages
     key = f"{MISSING_RATE_PREFIX}/date={day.isoformat()}/report.json"
     try:
         body = s3.get_object(Bucket=raw_bucket, Key=key)["Body"].read()
@@ -52,11 +65,17 @@ def collect_daily(s3, raw_bucket: str, day: date) -> list[dict]:
     r = json.loads(body)
     slots = r.get("slots") or {}
     expected, missing = slots.get("expected"), slots.get("missing_count")
+    outage = sum(1 for m in slots.get("missing") or [] if any(a <= m <= b for a, b in outages))
+    ours_expected = (expected - outage) if expected is not None else None
+    ours_missing = (missing - outage) if missing is not None else None
     return [{
         "target_date": r.get("target_date_kst", day.isoformat()),
         "expected": expected,
         "missing_count": missing,
         "missing_rate": (missing / expected) if expected else None,
+        "source_outage_slots": outage,
+        "ours_expected": ours_expected,
+        "ours_missing": ours_missing,
         "folders_in_day": r.get("folders_in_day"),
         "inspect_fail": r.get("inspect_fail"),
         "meta_missing": r.get("meta_missing"),
@@ -221,3 +240,49 @@ def cost_daily(ce, day: date) -> list[dict]:
             if amount > 0:
                 rows.append({"cost_date": day.isoformat(), "service": g["Keys"][0], "cost_usd": round(amount, 6)})
     return sorted(rows, key=lambda r: -r["cost_usd"])
+
+
+# ── A: 상태 머신 실행 ──────────────────────────────────────────────────────────────────────
+
+FAILED_STATUSES = ("FAILED", "TIMED_OUT", "ABORTED")
+
+
+def sfn_runs(sfn, state_machine_arns: list[str], day: date) -> list[dict]:
+    """상태 머신마다 그날(KST) 시작한 실행 → tms_ops.sfn_run 행. 실패면 오류 이름만 남긴다(원인 문장은 남기지 않음).
+
+    ListExecutions는 최근 것부터 준다. 그날 시작보다 앞선 실행이 나오면 멈춘다(실행 기록은 90일 보관).
+    """
+    start = datetime(day.year, day.month, day.day, tzinfo=KST)
+    end = start + timedelta(days=1)
+    rows = []
+    for arn in state_machine_arns:
+        name = arn.rsplit(":", 1)[1]
+        kw: dict = {"stateMachineArn": arn, "maxResults": 1000}
+        done = False
+        while not done:
+            resp = sfn.list_executions(**kw)
+            for ex in resp.get("executions", []):
+                started = ex["startDate"]
+                if started < start:
+                    done = True
+                    break
+                if started >= end:
+                    continue
+                stopped = ex.get("stopDate")
+                error = None
+                if ex["status"] in FAILED_STATUSES:
+                    error = sfn.describe_execution(executionArn=ex["executionArn"]).get("error")
+                rows.append({
+                    "run_date": day.isoformat(),
+                    "state_machine": name,
+                    "execution_name": ex["name"],
+                    "status": ex["status"],
+                    "started_at": started.astimezone(KST).strftime("%Y-%m-%d %H:%M:%S"),
+                    "stopped_at": stopped.astimezone(KST).strftime("%Y-%m-%d %H:%M:%S") if stopped else None,
+                    "duration_s": (stopped - started).total_seconds() if stopped else None,
+                    "error": error,
+                })
+            if not done:
+                kw["nextToken"] = resp.get("nextToken")
+                done = not kw["nextToken"]
+    return sorted(rows, key=lambda r: (r["state_machine"], r["started_at"]))

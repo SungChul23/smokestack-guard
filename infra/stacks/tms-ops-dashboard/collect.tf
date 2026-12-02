@@ -48,6 +48,10 @@ data "aws_sns_topic" "alerts" {
   name = var.alert_topic_name
 }
 
+locals {
+  state_machine_arns = [for n in var.state_machine_names : "arn:aws:states:${local.region}:${local.account_id}:stateMachine:${n}"]
+}
+
 module "ops_collect" {
   source = "../../modules/scheduled-collector"
 
@@ -61,9 +65,10 @@ module "ops_collect" {
   memory_mb       = 256
 
   environment_variables = {
-    RAW_BUCKET      = var.raw_bucket_name
-    OPS_BUCKET      = aws_s3_bucket.ops.bucket
-    AGENT_LOG_GROUP = var.agent_log_group
+    RAW_BUCKET         = var.raw_bucket_name
+    OPS_BUCKET         = aws_s3_bucket.ops.bucket
+    AGENT_LOG_GROUP    = var.agent_log_group
+    STATE_MACHINE_ARNS = join(",", local.state_machine_arns)
   }
 
   bucket_arn = null # 기본 버킷 권한 대신 아래 문장으로 경로를 좁힌다
@@ -102,6 +107,17 @@ module "ops_collect" {
       sid       = "ReadQueryResults"
       actions   = ["logs:GetQueryResults", "logs:StopQuery"]
       resources = ["*"]
+    },
+    {
+      sid       = "ListPipelineRuns"
+      actions   = ["states:ListExecutions"]
+      resources = local.state_machine_arns
+    },
+    {
+      # 실패한 실행의 오류 이름만 읽는다
+      sid       = "ReadFailedRun"
+      actions   = ["states:DescribeExecution"]
+      resources = [for n in var.state_machine_names : "arn:aws:states:${local.region}:${local.account_id}:execution:${n}:*"]
     },
     {
       # 비용 탐색기 API는 리소스를 지정할 수 없다. 하루 1번, 요청당 $0.01

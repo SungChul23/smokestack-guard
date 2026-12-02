@@ -5,6 +5,7 @@
   pipeline_run   Silver·ML-ready 실행과 계약 검사 기록 (원본 버킷 silver2/_runs/)    — C
   agent_daily    에이전트 활동 (CloudWatch /tms/app/agent, 14일 보관)                 — D
   cost_daily     서비스별 비용, 크레딧 빼기 전 (비용 탐색기)                         — A
+  sfn_run        상태 머신 실행 (추론·Silver·RDS 적재, 실행 기록 90일 보관)           — A
 쓰는 곳: s3://<OPS_BUCKET>/ops/<종류>/dt=YYYY-MM-DD/part.jsonl (같은 날짜를 다시 돌리면 덮어씀, 멱등).
 원본 버킷은 읽기만 한다(원칙 I). 한 종류가 실패해도 나머지는 진행하고, 끝에 실패가 있으면 예외를 던져 알람을 울린다.
 
@@ -21,7 +22,7 @@ from datetime import UTC, date, datetime, timedelta, timezone
 import summarize
 
 KST = timezone(timedelta(hours=9))
-KINDS = ("collect_daily", "pipeline_run", "agent_daily", "cost_daily")
+KINDS = ("collect_daily", "pipeline_run", "agent_daily", "cost_daily", "sfn_run")
 MAX_DAYS = 62  # 한 번에 다시 만들 수 있는 최대 일수 (실수로 큰 범위를 넣지 않게)
 
 
@@ -60,6 +61,8 @@ def collect_one(kind: str, day: date, clients: dict, env: dict) -> list[dict]:
         return summarize.agent_daily(clients["logs"], env["AGENT_LOG_GROUP"], day)
     if kind == "cost_daily":
         return summarize.cost_daily(clients["ce"], day)
+    if kind == "sfn_run":
+        return summarize.sfn_runs(clients["sfn"], env["STATE_MACHINE_ARNS"].split(","), day)
     raise ValueError(f"모르는 종류: {kind}")
 
 
@@ -86,8 +89,9 @@ def handler(event, context=None):
     import boto3
 
     clients = {"s3": boto3.client("s3"), "logs": boto3.client("logs"),
-               "ce": boto3.client("ce", region_name="us-east-1")}  # 비용 탐색기 API는 us-east-1
-    env = {k: os.environ[k] for k in ("RAW_BUCKET", "OPS_BUCKET", "AGENT_LOG_GROUP")}
+               "ce": boto3.client("ce", region_name="us-east-1"),  # 비용 탐색기 API는 us-east-1
+               "sfn": boto3.client("stepfunctions")}
+    env = {k: os.environ[k] for k in ("RAW_BUCKET", "OPS_BUCKET", "AGENT_LOG_GROUP", "STATE_MACHINE_ARNS")}
     t0 = time.monotonic()
     out = run(event, clients, env)
     print(json.dumps({"event": "ops_collect", **out, "ms": round((time.monotonic() - t0) * 1000)}, ensure_ascii=False))
