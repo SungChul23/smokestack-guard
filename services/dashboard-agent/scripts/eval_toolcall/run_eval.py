@@ -15,6 +15,7 @@ import sys
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 import boto3
@@ -23,6 +24,7 @@ from botocore.config import Config
 sys.path.insert(0, str(Path(__file__).parent))
 from cases import CASES, NOW  # noqa: E402
 from cases_cardonly import CARDONLY  # noqa: E402
+from cases_chain import CHAIN  # noqa: E402
 from cases_compound import COMPOUND  # noqa: E402
 from cases_extra import ATTACK, HOLDOUT  # noqa: E402
 from cases_frozen import FROZEN  # noqa: E402
@@ -53,7 +55,8 @@ JSON 한 줄로만 답합니다: {"match": true 또는 false, "reason": "한 문
 
 
 def context_block(ctx: dict) -> str:
-    lines = [f"[현재 시각] {NOW} (KST)"]
+    d = datetime.fromisoformat(NOW)
+    lines = [f"[현재 시각] {d:%Y-%m-%d}({'월화수목금토일'[d.weekday()]}) {d:%H:%M} (KST)"]  # 서버와 같게 요일을 붙인다(상대 날짜 계산용)
     lines.append(f"[즐겨찾기 사업장] {', '.join(ctx['favorites']) or '없음'}")
     # 서버(app/chat.py _context_block)와 같게: 화면 선택 줄은 선택이 없어도 '없음'으로 넣는다(프롬프트 규칙 3이 이 줄을 본다)
     lines.append(f"[화면에서 선택한 대상] {ctx.get('selected') or '없음'}")
@@ -74,6 +77,9 @@ def arg_ok(key: str, want, got) -> bool:
     for w in wants:
         if w is None:
             if got in (None, ""):
+                return True
+        elif isinstance(w, dict):  # 이어 보기(then): 기대한 칸만 본다
+            if isinstance(got, dict) and all(arg_ok(k2, v2, got.get(k2, 1 if k2 == "pick" else None)) for k2, v2 in w.items()):
                 return True
         elif key in ("name", "region", "query"):
             if got and norm(w) in norm(got):
@@ -285,7 +291,7 @@ def version_stamp() -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--set", default="main", choices=["main", "holdout", "attack", "situation", "compound", "frozen", "cardonly", "selection", "gen"])
+    ap.add_argument("--set", default="main", choices=["main", "holdout", "attack", "situation", "compound", "frozen", "cardonly", "selection", "chain", "gen"])
     ap.add_argument("--pipeline", nargs="?", const="code", default="", choices=["code", "full"], help="code: 코드 검사만 · full: + 모델 의도 검수")
     ap.add_argument("--runs", type=int, default=1)
     ap.add_argument("--temp", type=float, default=0.0)
@@ -305,7 +311,7 @@ def main() -> None:
     if a.cases_file:  # 생성기·어려운 문항 기록에서 만든 JSON 문항 목록
         pool = json.loads(Path(a.cases_file).read_text(encoding="utf-8"))
     else:
-        pool = {"main": CASES, "holdout": HOLDOUT, "attack": ATTACK, "situation": SITUATION, "compound": COMPOUND, "frozen": FROZEN, "cardonly": CARDONLY, "selection": SELECTION}.get(a.set, [])
+        pool = {"main": CASES, "holdout": HOLDOUT, "attack": ATTACK, "situation": SITUATION, "compound": COMPOUND, "frozen": FROZEN, "cardonly": CARDONLY, "selection": SELECTION, "chain": CHAIN}.get(a.set, [])
     cases = [c for c in pool if not a.only or any(c["id"].startswith(p) for p in a.only.split(","))]
     tools = build_tools()
     if a.bridge:  # 로컬 다리: 모델 호출을 파일로 받는다(비용 0). 답하는 쪽은 실제 Haiku 4.5가 아니므로 숫자는 참고용

@@ -7,6 +7,7 @@
   하나라도 걸리면 요약을 버리고 코드 틀 한 줄(template)로 대신한다. 모델 호출이 실패해도 같다. 답은 항상 나간다.
 - 2026-12-02 로컬 브릿지 시험(복합 20문항): 18/18 통과, 일부러 망가뜨린 요약 80/80 막음. 기록: specs/d-analytics/321-agent-card-tool-loop/spec.md FR-1.
 - 끄기: AGENT_COMPOSE=0 이면 모델을 부르지 않고 코드 틀 한 줄만 붙인다.
+- 시간 상한: AGENT_COMPOSE_TIMEOUT초(기본 4)를 넘기면 기다리지 않고 코드 틀 한 줄(복합 질문의 두 번째 호출이 답을 늦추지 않게).
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from __future__ import annotations
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,13 +30,14 @@ SYSTEM = """당신은 굴뚝 자동측정 대시보드 에이전트의 '연결 �
 규칙
 1. 주어진 결과에 적힌 사실만 씁니다. 숫자·날짜·시각·사업장·굴뚝 이름은 적힌 그대로 옮기고, 새로 계산하지 않습니다(차이·합계·평균·비율 계산 금지). 값에는 표에 적힌 단위를 붙입니다.
 2. 질문의 각 부분에 차례로 답하고, 부분끼리 이어지는 관계(예: 측정 결과와 법령 내용)를 잇습니다. 질문에 직접 답하는 핵심(어느 굴뚝, 넘었는지, 몇 곳)을 먼저 씁니다.
-3. 법령은 결과의 법령 글이 말한 범위에서만 씁니다. 이 굴뚝·사업장이 위반이다, 처분 대상이다, 보고해야 한다처럼 단정하지 않습니다. 해당 여부는 '아래 조문과 관할 기관에서 확인하세요', '~일 수 있습니다'로 씁니다. 법령 글의 조건은 줄이지 말고 그대로 옮기거나 '아래 조문 참고'로 넘깁니다.
+3. 법령은 법령 글의 **첫 문단(핵심)**만 줄여 옮깁니다. '-'로 시작하는 세부 조건·예외 목록의 숫자는 옮기지 말고 '자세한 조건은 아래 조문을 참고하세요'로 넘깁니다. 첫 문단의 조건(예: 'A 또는 B')을 옮길 때는 일부만 떼지 말고 모두 옮깁니다. 이 굴뚝·사업장이 위반이다, 처분 대상이다, 보고해야 한다처럼 단정하지 않습니다. 해당 여부는 '아래 조문과 관할 기관에서 확인하세요', '~일 수 있습니다'로 씁니다.
 4. 표에 있는 이름과 값은 써도 됩니다. 표 앞부분에 없는 나머지 행은 '아래 표에서 확인하세요'로 넘깁니다. 결과 어디에도 없는 내용만 '아래 결과에는 …가 없습니다'라고 씁니다.
 5. 날짜는 질문한 기간의 날짜를 씁니다. 결과 끝의 'YYYY-MM-DD HH:MM 측정분 기준입니다'는 자료가 언제까지 들어왔는지를 뜻하며, 질문한 기간이 아닙니다.
 6. 값의 종류를 섞지 않습니다. 추이의 점은 표 제목의 평균 단위(예: 1시간 평균)라고 밝히고, 하루·한 달의 최댓값과 같은 값처럼 쓰지 않습니다.
 7. 말투: '~습니다'체 평문 1~3문장, 250자 이내. 사용자에게 바로 말하듯 '~입니다'로 씁니다. '재료', '결과', '결과 문장', '표 앞부분', '~라고 나옵니다', '~로 나타났습니다', '적혀 있습니다' 같은 말은 쓰지 않습니다. 마크다운·목록·인사·사과는 쓰지 않습니다."""
 
 MAX_LEN = 300
+_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="compose")  # 시간 상한을 걸려고 호출을 따로 돌린다
 ROWS_MAX = 10
 LEGAL_DEFINITE = re.compile(r"위반입니다|위반했습니다|위반에 해당합니다|위반한 것입니다|처분 대상입니다|처분을 받습니다|보고해야 합니다|보고할 의무가 있습니다|통지해야 합니다|부과됩니다|조업정지됩니다")
 UNIT = r"(ppm|mg/S?m3|%|분|칸|곳|개|건|점|시간|일|회|행)"
@@ -53,10 +57,18 @@ class Composed:
     tokens_in: int = 0
     tokens_out: int = 0
     errors: list[str] = field(default_factory=list)
+    ms: int = 0
 
 
 def enabled() -> bool:
     return os.environ.get("AGENT_COMPOSE", "1") != "0"
+
+
+def timeout_s() -> float:
+    try:
+        return float(os.environ.get("AGENT_COMPOSE_TIMEOUT", "4"))
+    except ValueError:
+        return 4.0
 
 
 def eligible(results: list[ToolResult]) -> bool:
@@ -105,18 +117,27 @@ def rows_text(r: ToolResult, n: int = ROWS_MAX) -> str:
     return "\n".join(lines) + (f"\n(외 {more}행)" if more > 0 else "")
 
 
-def material(question: str, results: list[ToolResult]) -> tuple[str, str, str]:
-    """(모델에 줄 글, 검사용 결과 문장, 검사용 표 글)."""
-    blocks, texts, rows = [], [], []
+def law_head(text: str) -> str:
+    """법령 글의 첫 문단(핵심). 고정 답·검색 요약 모두 첫 줄에 핵심을 두고 그 아래에 '-' 조건 목록과 근거를 둔다."""
+    return text.strip().split("\n", 1)[0].strip()
+
+
+def material(question: str, results: list[ToolResult]) -> tuple[str, str, str, list[str], str]:
+    """(모델에 줄 글, 검사용 결과 문장(법령 제외), 검사용 표 글, 법령 첫 문단들, 법령 글 전체)."""
+    blocks, texts, rows, heads, laws = [], [], [], [], []
     for i, r in enumerate(results, 1):
         t, rt = render(r), rows_text(r)
-        texts.append(t)
+        if r.tool == "search_law":
+            heads.append(law_head(t))
+            laws.append(t)
+        else:
+            texts.append(t)
         rows.append(rt)
         b = f"[결과 {i}: {r.tool}] {r.title}\n[문장]\n{t}"
         if rt:
             b += f"\n[표 앞부분]\n{rt}"
         blocks.append(b)
-    return f"질문: {question}\n\n" + "\n\n".join(blocks), "\n".join(texts), "\n".join(rows)
+    return f"질문: {question}\n\n" + "\n\n".join(blocks), "\n".join(texts), "\n".join(rows), heads, "\n".join(laws)
 
 
 def _f(s: str) -> float:
@@ -132,11 +153,15 @@ def _name_variants(names: list[str]) -> set[str]:
     return out
 
 
-def verify(lead: str, question: str, texts: str, rows: str, site_names: list[str] = ()) -> list[str]:
-    """요약이 결과 밖으로 나갔는지. 문제 목록(비면 통과). 숫자는 단위와 묶어 대조한다('굴뚝 8'·'코드 12'가 다른 곳의 8시간·날짜 12로 통과하지 않게)."""
+def verify(lead: str, question: str, texts: str, rows: str, site_names: list[str] = (), law_heads: list[str] = (), law_full: str = "") -> list[str]:
+    """요약이 결과 밖으로 나갔는지. 문제 목록(비면 통과). 숫자는 단위와 묶어 대조한다('굴뚝 8'·'코드 12'가 다른 곳의 8시간·날짜 12로 통과하지 않게).
+    법령(law_heads·law_full을 줄 때): 단위 붙은 숫자는 법령 글의 첫 문단에서만 옮길 수 있고(세부 조건 목록은 '아래 조문 참고'로 넘김),
+    첫 문단의 한 문장에 조건 숫자가 여럿이면 일부만 옮기지 못한다('연속 3회 이상 또는 1주 8회 이상'에서 앞만 옮기기)."""
     if len(lead.strip()) < 20:
         return ["빈 요약·너무 짧음"]
-    src = (question + "\n" + texts + "\n" + rows).replace("T", " ")
+    data = question + "\n" + texts + "\n" + rows
+    src = (data + "\n" + law_full).replace("T", " ")
+    src_units = (data + "\n" + "\n".join(law_heads)).replace("T", " ")
     errs = []
     if len(lead) > MAX_LEN:
         errs.append(f"길이 {len(lead)}자")
@@ -153,7 +178,7 @@ def verify(lead: str, question: str, texts: str, rows: str, site_names: list[str
             if not re.search(rf"{word}\s*{m.group(1)}(?!\d)", src):
                 errs.append(f"결과에 없는 {word} 번호 {m.group(1)}")
     rest = re.sub(r"(굴뚝|코드)\s*\d+", " ", rest)
-    src_nu = {(_f(n), u) for n, u in NUMU.findall(src)}
+    src_nu = {(_f(n), u) for n, u in NUMU.findall(src_units)}
     row_nums = {_f(n) for n in NUM.findall(DATE.sub(" ", TIME.sub(" ", rows)))}
     for n, u in NUMU.findall(rest):
         from_rows = (u in _ROW_UNITS or u.startswith("mg")) and _f(n) in row_nums
@@ -179,6 +204,21 @@ def verify(lead: str, question: str, texts: str, rows: str, site_names: list[str
     m = META_WORDS.search(lead)
     if m:
         errs.append(f"말투 '{m.group(0)}'")
+    return errs + _law_partial(lead, law_heads, data)
+
+
+def _law_partial(lead: str, law_heads: list[str], data: str) -> list[str]:
+    """법령 첫 문단의 한 문장에 단위 붙은 숫자(측정 결과에 없는 것)가 둘 이상이면, 그중 일부만 옮긴 요약을 막는다."""
+    errs = []
+    lead_nu = {(_f(n), u) for n, u in NUMU.findall(lead)}
+    data_nu = {(_f(n), u) for n, u in NUMU.findall(data)}
+    for head in law_heads:
+        for sent in re.split(r"(?<=[.다])\s+", head):
+            nus = {(_f(n), u) for n, u in NUMU.findall(sent)} - data_nu
+            took = nus & lead_nu
+            if len(nus) >= 2 and took and took != nus:
+                miss = ", ".join(f"{n:g}{u}" for n, u in sorted(nus - took))
+                errs.append(f"법령 조건 일부만 옮김(빠진 것: {miss})")
     return errs
 
 
@@ -200,23 +240,30 @@ def compose(client: Any, model_id: str, question: str, results: list[ToolResult]
     """연결 요약 한 번. 실패·검사 탈락이면 코드 틀 한 줄."""
     if not enabled():
         return Composed(template(results), "template", "꺼져 있음(AGENT_COMPOSE=0) → 코드 틀 한 줄")
-    user, texts, rows = material(question, results)
+    user, texts, rows, heads, laws = material(question, results)
     t0 = time.perf_counter()
     base = {"modelId": model_id, "messages": [{"role": "user", "content": [{"text": user}]}], "inferenceConfig": {"maxTokens": 400, "temperature": 0.0}}
-    try:
+    def call() -> dict:
         try:
-            resp = client.converse(**base, system=[{"text": SYSTEM}, {"cachePoint": {"type": "default"}}])
+            return client.converse(**base, system=[{"text": SYSTEM}, {"cachePoint": {"type": "default"}}])
         except Exception as e:  # noqa: BLE001
             if "cache" not in str(e).lower():
                 raise
-            resp = client.converse(**base, system=[{"text": SYSTEM}])
+            return client.converse(**base, system=[{"text": SYSTEM}])
+
+    limit = timeout_s()
+    try:
+        resp = _POOL.submit(call).result(timeout=limit)
+    except FutureTimeout:
+        ms = int((time.perf_counter() - t0) * 1000)
+        return Composed(template(results), "template", f"{limit:g}초 안에 답이 없어 기다리지 않음 → 코드 틀 한 줄", errors=["시간 초과"], ms=ms)
     except Exception as e:  # noqa: BLE001
-        return Composed(template(results), "template", f"모델 호출 실패({type(e).__name__}) → 코드 틀 한 줄")
+        return Composed(template(results), "template", f"모델 호출 실패({type(e).__name__}) → 코드 틀 한 줄", errors=[f"호출 실패 {type(e).__name__}"], ms=int((time.perf_counter() - t0) * 1000))
     ms = int((time.perf_counter() - t0) * 1000)
     usage = resp.get("usage", {})
     tin, tout = int(usage.get("inputTokens", 0)), int(usage.get("outputTokens", 0))
     lead = " ".join(p.get("text", "") for p in resp["output"]["message"]["content"] if "text" in p).strip()
-    errs = verify(lead, question, texts, rows, _site_names(db) if db is not None else [])
+    errs = verify(lead, question, texts, rows, _site_names(db) if db is not None else [], heads, laws)
     if not errs and guardrail is not None:
         try:
             r3 = guardrail.check("OUTPUT", lead, grounding=user, query=question)
@@ -228,8 +275,8 @@ def compose(client: Any, model_id: str, question: str, results: list[ToolResult]
             pass
     head = f"{ms}ms · 입력 {tin}토큰 · 출력 {tout}토큰"
     if errs:
-        return Composed(template(results), "template", f"{head} · 검사 실패({'; '.join(errs)[:200]}) → 코드 틀 한 줄", tin, tout, errs)
-    return Composed(lead, "model", f"{head} · 검사 통과", tin, tout)
+        return Composed(template(results), "template", f"{head} · 검사 실패({'; '.join(errs)[:200]}) → 코드 틀 한 줄", tin, tout, errs, ms)
+    return Composed(lead, "model", f"{head} · 검사 통과", tin, tout, ms=ms)
 
 
 __all__ = ["Composed", "compose", "eligible", "enabled", "material", "rows_text", "template", "verify"]

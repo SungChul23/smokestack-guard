@@ -73,6 +73,7 @@ uvicorn app.main:app --reload --port 8000
 | `AGENT_FIXED_NOW` | 로컬 시험 전용: 보관 자료로 확인할 때 '지금'을 고정(`YYYY-MM-DDTHH:MM`, KST) |
 | `AGENT_CONVERSATION_STORE` | 대화 기록 저장(spec 323). 기본 켜짐(운영 로그인에서만 저장). `0`이면 끄고 예전처럼 화면이 보낸 직전 3턴으로 동작한다(문제 시 즉시 되돌리기). `AUTH_DISABLED=1`(로컬)은 항상 저장하지 않는다 |
 | `AGENT_COMPOSE` | 연결 요약(spec 321 FR-11). 기본 켜짐: 여러 도구 결과가 모두 정상이면 모델이 맨 위 1~3문장을 쓰고 코드가 검사한다(탈락하면 코드 틀 한 줄). `0`이면 모델을 부르지 않고 코드 틀 한 줄만 붙인다 |
+| `AGENT_COMPOSE_TIMEOUT` | 연결 요약 시간 상한(초, 기본 4). 넘기면 기다리지 않고 코드 틀 한 줄로 답한다 |
 
 ### 로컬에서 사람이 시험하기
 

@@ -93,7 +93,7 @@ def selected_label(db: Any, target: str | None) -> str | None:
 def _context_block(inp: AskInput, db: Any, favorites: list[str], now: datetime) -> str:
     fav_ids = _favorite_site_ids(db, favorites) if favorites else []
     fav_names = [n for n in (_site_name(db, i) for i in fav_ids[:8]) if n]
-    lines = [f"[현재 시각] {now:%Y-%m-%d %H:%M} (KST)", f"[즐겨찾기 사업장] {', '.join(fav_names) or '없음'}"]
+    lines = [f"[현재 시각] {now:%Y-%m-%d}({'월화수목금토일'[now.weekday()]}) {now:%H:%M} (KST)", f"[즐겨찾기 사업장] {', '.join(fav_names) or '없음'}"]
     turns = [h for h in inp.history if isinstance(h, dict)][-MAX_HISTORY_TURNS:]
     label = selected_label(db, inp.selected)
     changed = " · 직전 질문 뒤에 새로 고름" if label and turns and inp.selection_changed else ""
@@ -118,7 +118,7 @@ def _result_for_model(r: ToolResult) -> str:
 
 def _to_plan(tool: str, args: dict[str, Any]) -> dict[str, Any]:
     """모델의 호출을 실행 계획으로. 비운 칸은 스키마가 약속한 기본값으로 채운다(범위 전국, 기간·물질 등)."""
-    return {"card": tool, "args": effective_args(tool, args)}
+    return {"card": tool, "args": effective_args(tool, {k: v for k, v in args.items() if k != "then"})}  # 이어 보기(then)는 실행 계획(카드)의 칸이 아니다
 
 
 DECISION_NOT_READY = (
@@ -182,6 +182,7 @@ def _emit_ask_log(inp: AskInput, out: dict[str, Any] | None, led: _Ledger, ms: i
         bedrock={"model": model_id, "calls": len(led.calls), "tokens_in": tokens_in, "tokens_cache_read": led.tokens_cache, "tokens_out": tokens_out,
                  "out": [{"n": c["n"], "tools": c["tools"], "text": c["text"]} for c in led.calls]},
         plan=out.get("plan"),
+        compose={k: v for k, v in (out.get("lead") or {}).items() if k != "text"} or None,  # 연결 요약: by(model|template)·ms·errors
         tools=[{"tool": r.get("tool"), "status": r.get("status"), "rows": len(r.get("rows") or []), "preview": _row_preview(r.get("rows") or [])} for r in results],
         answer=_cut(mask_pii(out.get("text") or ""), 1500), answer_by=answer_by,
         steps=[f"{s['stage']}: {_cut(s['detail'], 90)}" for s in (out.get("trace") or {}).get("steps", [])][:16],
@@ -334,7 +335,20 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             out["results"].append(res.to_dict())
             if out["plan"] is None:
                 out["plan"] = _to_plan(c["tool"], c["args"])
-            tool_msgs.append({"toolResult": {"toolUseId": c["id"], "content": [{"text": _result_for_model(res)}]}})
+            note = ""
+            then = c["args"].get("then")
+            if isinstance(then, dict) and res.status == "ok":  # 이어 보기: 목록의 N번째 굴뚝으로 다음 도구(모델을 다시 부르지 않는다)
+                if tool_calls >= MAX_TOOL_CALLS:
+                    tr.add("code", "이어 보기", f"도구 호출 한도({MAX_TOOL_CALLS}회)라 건너뜀")
+                else:
+                    nxt = _run_then(c["tool"], c["args"], then, res, ctx, tr)
+                    if nxt is not None:
+                        tool_calls += 1
+                        done[key + "|then"] = nxt
+                        batch.append(nxt)
+                        out["results"].append(nxt.to_dict())
+                        note = f"\n[이어 보기 {nxt.tool}: {nxt.status}] " + _result_for_model(nxt)[:1500]
+            tool_msgs.append({"toolResult": {"toolUseId": c["id"], "content": [{"text": _result_for_model(res) + note}]}})
         if stop:
             break
         if any(r.status == "needs_input" for r in batch):
@@ -366,7 +380,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             led.tokens_in += c.tokens_in
             led.tokens_out += c.tokens_out
         tr.add("bedrock" if c.by == "model" or c.tokens_in else "code", "연결 요약", ("모델 요약 · " if c.by == "model" else "") + c.detail)
-        out["lead"] = {"by": c.by, "text": c.text}
+        out["lead"] = {"by": c.by, "text": c.text, "ms": c.ms, "errors": c.errors}  # 기록용(모델 요약 비율·탈락 이유·지연). 화면은 text만 쓴다
         texts = [c.text, *texts]
     final = "\n\n".join(t for t in texts if t)
     if out.get("used_selection") and done and not out["form"]:  # 선택을 암묵적으로 썼으면 밝힌다(규칙 3)
@@ -396,7 +410,10 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             guard_log("guardrail", "OUTPUT", "ERROR", type(e).__name__, None, inp.sub, final)
             tr.add("guardrail", "가드레일 출력", f"호출 실패({type(e).__name__}) → 그대로 보냄")
 
-    tr.add("code", "요약", f"모델 {model_calls}회 · 도구 {tool_calls}회 · {int((time.perf_counter() - t0) * 1000)}ms · 상태 {out['status']}")
+    law_in = sum(int((r.get("summary") or {}).get("tokens_in") or 0) for r in out["results"] if r.get("tool") == "search_law")
+    law_out = sum(int((r.get("summary") or {}).get("tokens_out") or 0) for r in out["results"] if r.get("tool") == "search_law")
+    n_bedrock = sum(1 for s in tr.steps if s["kind"] == "bedrock")
+    tr.add("code", "요약", f"Bedrock {n_bedrock}회 · 입력 {led.tokens_in + law_in}토큰(캐시 읽기 {led.tokens_cache}) · 출력 {led.tokens_out + law_out}토큰 · 도구 {tool_calls}회 · {int((time.perf_counter() - t0) * 1000)}ms · 상태 {out['status']}")
     out["text"] = final
     out["result"] = out["results"][0] if out["results"] else None
     return out
@@ -459,6 +476,7 @@ def _two_way_pick(card: str, args: dict[str, Any], missing: list[str], inp: AskI
 
 def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trace, out: dict[str, Any], *, docs: DocSearch | None = None, guardrail: Guardrail | None = None, question: str = "") -> ToolResult | None:
     """도구 하나 실행. 대상 이름이 필요한데 없으면 out["form"]을 채우고 None."""
+    args = {k: v for k, v in args.items() if k != "then"}  # 이어 보기는 루프가 따로 실행한다
     if tool == "request_form":
         card = str(args.get("card") or "")
         missing = [str(m) for m in (args.get("missing") or [])]
@@ -507,6 +525,41 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
     n = len(res.rows or [])
     tr.add("db", f"도구 실행: {tool}", f"{res.status} · {n}행 · {int((time.perf_counter() - t) * 1000)}ms · 칸 {json.dumps(plan['args'], ensure_ascii=False)}")
     return res
+
+
+def _run_then(src_tool: str, src_args: dict[str, Any], then: dict[str, Any], res: ToolResult, ctx: Ctx, tr: Trace) -> ToolResult | None:
+    """이어 보기: 목록 결과(res)의 pick번째 굴뚝을 대상으로 then.tool을 실행한다. 행이 없거나 굴뚝 행이 아니면 None(건너뜀).
+    대상은 모델이 아니라 코드가 결과 행에서 고른다(이름을 다시 해석하지 않는다)."""
+    tool = str(then.get("tool") or "")
+    pick = int(then.get("pick") or 1)
+    rows = res.rows or []
+    if tool not in HANDLERS:
+        return None
+    if len(rows) < pick:
+        tr.add("code", "이어 보기", f"{src_tool} 결과가 {len(rows)}행이라 {pick}번째 굴뚝이 없어 건너뜀")
+        return None
+    row = rows[pick - 1]
+    found = ctx.db.query("SELECT site_id, stack_code FROM ref.v_stack WHERE stack_key = %s", [row.get("stack_key")]) if row.get("stack_key") else []
+    if not found:
+        tr.add("code", "이어 보기", f"{src_tool}의 {pick}번째 행이 굴뚝이 아니어서 건너뜀")
+        return None
+    args: dict[str, Any] = {"scope": "stack_selected", "target": f"{found[0]['site_id']}:{found[0]['stack_code']}"}
+    allowed = HANDLERS[tool].args
+    pol = effective_args(src_tool, {k: v for k, v in src_args.items() if k != "then"}).get("pollutant")
+    if pol and "pollutant" in allowed:
+        args["pollutant"] = pol
+    for k in ("period", "measure"):
+        if then.get(k) and k in allowed:
+            args[k] = then[k]
+    plan = _to_plan(tool, args)
+    t = time.perf_counter()
+    try:
+        out = run_tool(tool, plan["args"], ctx)
+    except PlanError as e:
+        out = ToolResult(tool, "error", notices=[str(e)])
+    label = row.get("subject") or row.get("display_name") or plan["args"]["target"]
+    tr.add("db", f"이어 보기: {tool}", f"{src_tool}의 {pick}번째 {label} → {out.status} · {len(out.rows or [])}행 · {int((time.perf_counter() - t) * 1000)}ms")
+    return out
 
 
 def run_law_card(card: str, args: dict[str, Any], docs: DocSearch | None, guardrail: Guardrail | None) -> ToolResult:

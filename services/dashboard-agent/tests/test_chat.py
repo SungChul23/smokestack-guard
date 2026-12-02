@@ -84,7 +84,7 @@ def test_tool_call_runs_and_the_code_renders_the_numbers(pgdb):
     assert out["result"]["rows"][0]["max_ratio_pct"] == 120.0 and out["plan"]["card"] == "attention"
     assert stages(out)[:3] == ["입력", "정규식 가드", "가드레일 입력"]
     assert "모델 호출 1" in stages(out) and "도구 실행: attention" in stages(out) and stages(out)[-1] == "요약"
-    assert out["trace"]["steps"][-1]["detail"].startswith("모델 1회 · 도구 1회")  # 결과가 정상이면 모델을 다시 부르지 않는다
+    assert out["trace"]["steps"][-1]["detail"].startswith("Bedrock 1회") and "도구 1회" in out["trace"]["steps"][-1]["detail"]  # 결과가 정상이면 모델을 다시 부르지 않는다
 
 
 def test_context_has_history_and_favorites_but_not_the_screen_selection(pgdb):

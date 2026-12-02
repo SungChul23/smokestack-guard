@@ -49,7 +49,7 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
     "region": {"type": "string", "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북"},
     "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다."},
     "period": {"type": "string", "enum": list(PERIOD_IDS), "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요)."},
-    "date": {"type": "string", "description": "period=date일 때의 날짜 YYYY-MM-DD(올해 기준으로 보충하지 말고 사용자가 말한 날짜만)."},
+    "date": {"type": "string", "description": "period=date일 때의 날짜 YYYY-MM-DD. 사용자가 말한 날짜만 넣는다(연도를 말하지 않았으면 [현재 시각]의 연도). '그저께'·'지난주 화요일'·'3일 전'처럼 상대 날짜는 [현재 시각]의 날짜와 요일로 계산한다. 오늘·어제는 date가 아니라 period=today·yesterday."},
     "measure": {"type": "string", "enum": ["last", "mean", "max", "min"], "description": "집계: last 최신 값, mean 평균, max 최댓값, min 최솟값."},
     "direction": {"type": "string", "enum": ["high", "low"], "description": "high 높은 순, low 낮은 순."},
     "top_n": {"type": "integer", "minimum": 1, "maximum": 40, "description": "몇 곳. '하나만'·'가장 높은 곳 하나'는 1."},
@@ -97,6 +97,26 @@ _REQUIRED["find"] = ["query"]
 
 LLM_ONLY_ARGS = {"target"}  # 시스템이 넣는 칸. LLM에게 보이지 않는다
 
+# 이어 보기(then): 목록 도구의 결과에서 N번째 굴뚝을 골라 굴뚝 하나 도구로 이어서 본다('제일 높은 곳의 추이').
+# 모델 호출을 늘리지 않으려고 모델은 첫 응답에 then 칸만 채우고, 행을 고르고 대상을 넘기는 일은 코드가 한다(chat._run_then).
+CHAIN_FROM = ("rank", "attention", "reception")
+CHAIN_TO = ("value", "trend", "margin", "last_ok", "stack_summary")
+THEN_SPEC: dict[str, Any] = {
+    "type": "object",
+    "description": (
+        "목록 결과의 pick번째 굴뚝으로 이어서 볼 것. '제일 높은 곳의 추이', '1위 굴뚝 기준까지 여유', '초과한 곳 지금 값'처럼 "
+        "목록을 봐야 대상이 정해지는 질문에만 넣는다(이름을 말한 굴뚝이면 넣지 않고 그 도구를 바로 부른다). 물질은 목록과 같다."
+    ),
+    "properties": {
+        "tool": {"type": "string", "enum": list(CHAIN_TO), "description": "이어서 부를 굴뚝 하나 도구."},
+        "pick": {"type": "integer", "minimum": 1, "maximum": 10, "description": "목록의 몇 번째 굴뚝(1위면 1). [비우면 기본값 1]"},
+        "period": {"type": "string", "enum": list(PERIOD_IDS), "description": "이어서 볼 기간(비우면 그 도구의 기본값)."},
+        "measure": {"type": "string", "enum": ["last", "mean", "max", "min", "ratio", "peak_time"], "description": "value일 때의 집계(비우면 기본값)."},
+    },
+    "required": ["tool"],
+    "additionalProperties": False,
+}
+
 
 def _arg_spec(tool: str, arg: str) -> dict[str, Any]:
     return _ARG_OVERRIDES.get(tool, {}).get(arg) or ARG_SPECS[arg]
@@ -112,6 +132,8 @@ def build_tools() -> list[dict[str, Any]]:
         for arg, dflt in DEFAULTS.get(name, {}).items():  # 기본값을 알려 줘야 묻지 않고 비워 둔다
             if arg in props:
                 props[arg] = {**props[arg], "description": f"{props[arg]['description']} [비우면 기본값 {dflt}]"}
+        if name in CHAIN_FROM:
+            props["then"] = THEN_SPEC
         schema: dict[str, Any] = {"type": "object", "properties": props, "additionalProperties": False}
         if _REQUIRED.get(name):
             schema["required"] = _REQUIRED[name]
@@ -182,6 +204,22 @@ def effective_args(tool: str, args: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _then_problems(v: Any) -> list[str]:
+    """이어 보기(then) 칸의 문제."""
+    if not isinstance(v, dict):
+        return ["객체가 아님"]
+    props = THEN_SPEC["properties"]
+    out = [f"받지 않는 칸: {k}" for k in v if k not in props]
+    if v.get("tool") not in CHAIN_TO:
+        out.append(f"tool={v.get('tool')!r}은 허용 값이 아님(허용: {', '.join(CHAIN_TO)})")
+    for k in ("period", "measure"):
+        if k in v and v[k] not in props[k]["enum"]:
+            out.append(f"{k}={v[k]!r}은 허용 값이 아님")
+    if "pick" in v and (isinstance(v["pick"], bool) or not isinstance(v["pick"], int) or not 1 <= v["pick"] <= 10):
+        out.append(f"pick={v['pick']!r}은 1~10의 정수가 아님")
+    return out
+
+
 def validate_call(tool: str, args: dict[str, Any]) -> list[str]:
     """스키마를 어긴 호출의 문제 목록(빈 목록이면 통과). 실행 전 검증에 쓴다."""
     spec = next((t["toolSpec"] for t in build_tools() if t["toolSpec"]["name"] == tool), None)
@@ -193,6 +231,9 @@ def validate_call(tool: str, args: dict[str, Any]) -> list[str]:
     problems += [f"필수 칸 없음: {k}" for k in schema.get("required", []) if args.get(k) in (None, "")]
     for k, v in args.items():
         p = props.get(k)
+        if k == "then" and p:
+            problems += [f"then.{x}" for x in _then_problems(v)]
+            continue
         if p and "enum" in p and v not in p["enum"]:
             problems.append(f"{k}={v!r}은 허용 값이 아님(허용: {', '.join(map(str, p['enum']))})")
         elif p and p.get("type") in ("integer", "number"):

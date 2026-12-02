@@ -88,7 +88,12 @@ def resolve_period(period_id: str, now: datetime, as_of: datetime | None, day: d
     else:  # date
         if day is None:
             raise PeriodError("날짜를 정해 주십시오.")
-        d = day if isinstance(day, date) else date.fromisoformat(str(day))
+        try:
+            d = day if isinstance(day, date) else date.fromisoformat(str(day))
+        except ValueError as e:
+            raise PeriodError(f"날짜는 YYYY-MM-DD로 적어 주십시오: {day}") from e
+        if d > now.date():  # 모델이 상대 날짜('지난주 화요일')를 계산해 넣을 때 앞날로 넘어가는 실수를 막는다
+            raise PeriodError(f"아직 오지 않은 날짜는 조회할 수 없습니다: {d}")
         start = datetime.combine(d, datetime.min.time())
         end, label = start + timedelta(days=1), f"{d} 하루"
     if as_of is not None:

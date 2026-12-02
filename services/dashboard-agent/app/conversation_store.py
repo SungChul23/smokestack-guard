@@ -99,6 +99,7 @@ def summarize_answer(out: dict, route: str = "ask", chosen: dict | None = None) 
         "shown": shown,
         "parts": parts,  # 여러 도구를 함께 부른 턴: 결과마다(첫 결과만 남기면 뒤의 법령 등이 다음 턴 맥락에서 빠진다)
         "lead": (out.get("lead") or {}).get("text"),
+        "lead_by": (out.get("lead") or {}).get("by"),  # model | template — 연결 요약이 코드 틀로 떨어진 비율을 SQL로 본다
         "form": {"card": form.get("card"), "missing": form.get("missing"), "known": form.get("args")} if form else None,
         "pick": {"options": pick.get("options"), "chosen": None} if pick else ({"options": None, "chosen": chosen} if chosen else None),
         "next": {"card": (nxt.get("plan") or {}).get("card"), "title": nxt.get("title")} if isinstance(nxt, dict) else None,

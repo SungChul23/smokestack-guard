@@ -142,6 +142,7 @@ def test_llm_tool_list_unchanged():
     # 2026-12-01 갱신: request_form에 known(질문에서 말한 값 → 폼에 고정)을 더했다.
     # 2026-12-02 갱신: request_form 카드 선택지에 카드 전용 카드(비교·밤사이·초과 이력·성적표·보고 등)를 더했다(R1 기능 맞추기).
     # 2026-12-02 갱신: value·stack_summary·trend·site_view·reception 설명에 '언제 쓰는지'와 이웃 도구와의 경계를 적었다(어려운 문항 57개: 38 → 57, 로컬 브릿지).
+    # 2026-12-03 갱신: rank·attention·reception에 이어 보기(then) 칸, date 설명에 상대 날짜 계산을 더했다(cases_chain.py, 로컬 브릿지).
     # 도구 선택 정확도는 아직 다시 재지 않았다 — 실제 Haiku 평가(scripts/eval_toolcall) 때 이 변경도 함께 잰다.
     now = json.loads(json.dumps(build_tools(), ensure_ascii=False, sort_keys=True))
     before = json.loads((FIX / "llm_tools_snapshot.json").read_text(encoding="utf-8"))

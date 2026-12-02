@@ -15,7 +15,7 @@
        "type": "string"
       },
       "date": {
-       "description": "period=date일 때의 날짜 YYYY-MM-DD(올해 기준으로 보충하지 말고 사용자가 말한 날짜만).",
+       "description": "period=date일 때의 날짜 YYYY-MM-DD. 사용자가 말한 날짜만 넣는다(연도를 말하지 않았으면 [현재 시각]의 연도). '그저께'·'지난주 화요일'·'3일 전'처럼 상대 날짜는 [현재 시각]의 날짜와 요일로 계산한다. 오늘·어제는 date가 아니라 period=today·yesterday.",
        "type": "string"
       },
       "name": {
@@ -65,6 +65,59 @@
        ],
        "type": "string"
       },
+      "then": {
+       "additionalProperties": false,
+       "description": "목록 결과의 pick번째 굴뚝으로 이어서 볼 것. '제일 높은 곳의 추이', '1위 굴뚝 기준까지 여유', '초과한 곳 지금 값'처럼 목록을 봐야 대상이 정해지는 질문에만 넣는다(이름을 말한 굴뚝이면 넣지 않고 그 도구를 바로 부른다). 물질은 목록과 같다.",
+       "properties": {
+        "measure": {
+         "description": "value일 때의 집계(비우면 기본값).",
+         "enum": [
+          "last",
+          "mean",
+          "max",
+          "min",
+          "ratio",
+          "peak_time"
+         ],
+         "type": "string"
+        },
+        "period": {
+         "description": "이어서 볼 기간(비우면 그 도구의 기본값).",
+         "enum": [
+          "latest",
+          "yesterday",
+          "today",
+          "h24",
+          "h72",
+          "month",
+          "last_month",
+          "date"
+         ],
+         "type": "string"
+        },
+        "pick": {
+         "description": "목록의 몇 번째 굴뚝(1위면 1). [비우면 기본값 1]",
+         "maximum": 10,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "tool": {
+         "description": "이어서 부를 굴뚝 하나 도구.",
+         "enum": [
+          "value",
+          "trend",
+          "margin",
+          "last_ok",
+          "stack_summary"
+         ],
+         "type": "string"
+        }
+       },
+       "required": [
+        "tool"
+       ],
+       "type": "object"
+      },
       "threshold": {
        "description": "condition=near일 때 기준 대비 몇 % 이상(기본 90). [비우면 기본값 90]",
        "maximum": 100,
@@ -86,7 +139,7 @@
      "additionalProperties": false,
      "properties": {
       "date": {
-       "description": "period=date일 때의 날짜 YYYY-MM-DD(올해 기준으로 보충하지 말고 사용자가 말한 날짜만).",
+       "description": "period=date일 때의 날짜 YYYY-MM-DD. 사용자가 말한 날짜만 넣는다(연도를 말하지 않았으면 [현재 시각]의 연도). '그저께'·'지난주 화요일'·'3일 전'처럼 상대 날짜는 [현재 시각]의 날짜와 요일로 계산한다. 오늘·어제는 date가 아니라 period=today·yesterday.",
        "type": "string"
       },
       "measure": {
@@ -163,7 +216,7 @@
      "additionalProperties": false,
      "properties": {
       "date": {
-       "description": "period=date일 때의 날짜 YYYY-MM-DD(올해 기준으로 보충하지 말고 사용자가 말한 날짜만).",
+       "description": "period=date일 때의 날짜 YYYY-MM-DD. 사용자가 말한 날짜만 넣는다(연도를 말하지 않았으면 [현재 시각]의 연도). '그저께'·'지난주 화요일'·'3일 전'처럼 상대 날짜는 [현재 시각]의 날짜와 요일로 계산한다. 오늘·어제는 date가 아니라 period=today·yesterday.",
        "type": "string"
       },
       "direction": {
@@ -229,6 +282,59 @@
         "site_selected"
        ],
        "type": "string"
+      },
+      "then": {
+       "additionalProperties": false,
+       "description": "목록 결과의 pick번째 굴뚝으로 이어서 볼 것. '제일 높은 곳의 추이', '1위 굴뚝 기준까지 여유', '초과한 곳 지금 값'처럼 목록을 봐야 대상이 정해지는 질문에만 넣는다(이름을 말한 굴뚝이면 넣지 않고 그 도구를 바로 부른다). 물질은 목록과 같다.",
+       "properties": {
+        "measure": {
+         "description": "value일 때의 집계(비우면 기본값).",
+         "enum": [
+          "last",
+          "mean",
+          "max",
+          "min",
+          "ratio",
+          "peak_time"
+         ],
+         "type": "string"
+        },
+        "period": {
+         "description": "이어서 볼 기간(비우면 그 도구의 기본값).",
+         "enum": [
+          "latest",
+          "yesterday",
+          "today",
+          "h24",
+          "h72",
+          "month",
+          "last_month",
+          "date"
+         ],
+         "type": "string"
+        },
+        "pick": {
+         "description": "목록의 몇 번째 굴뚝(1위면 1). [비우면 기본값 1]",
+         "maximum": 10,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "tool": {
+         "description": "이어서 부를 굴뚝 하나 도구.",
+         "enum": [
+          "value",
+          "trend",
+          "margin",
+          "last_ok",
+          "stack_summary"
+         ],
+         "type": "string"
+        }
+       },
+       "required": [
+        "tool"
+       ],
+       "type": "object"
       },
       "top_n": {
        "description": "몇 곳. '하나만'·'가장 높은 곳 하나'는 1. [비우면 기본값 5]",
@@ -320,7 +426,7 @@
      "additionalProperties": false,
      "properties": {
       "date": {
-       "description": "period=date일 때의 날짜 YYYY-MM-DD(올해 기준으로 보충하지 말고 사용자가 말한 날짜만).",
+       "description": "period=date일 때의 날짜 YYYY-MM-DD. 사용자가 말한 날짜만 넣는다(연도를 말하지 않았으면 [현재 시각]의 연도). '그저께'·'지난주 화요일'·'3일 전'처럼 상대 날짜는 [현재 시각]의 날짜와 요일로 계산한다. 오늘·어제는 date가 아니라 period=today·yesterday.",
        "type": "string"
       },
       "name": {
@@ -492,6 +598,59 @@
        ],
        "type": "string"
       },
+      "then": {
+       "additionalProperties": false,
+       "description": "목록 결과의 pick번째 굴뚝으로 이어서 볼 것. '제일 높은 곳의 추이', '1위 굴뚝 기준까지 여유', '초과한 곳 지금 값'처럼 목록을 봐야 대상이 정해지는 질문에만 넣는다(이름을 말한 굴뚝이면 넣지 않고 그 도구를 바로 부른다). 물질은 목록과 같다.",
+       "properties": {
+        "measure": {
+         "description": "value일 때의 집계(비우면 기본값).",
+         "enum": [
+          "last",
+          "mean",
+          "max",
+          "min",
+          "ratio",
+          "peak_time"
+         ],
+         "type": "string"
+        },
+        "period": {
+         "description": "이어서 볼 기간(비우면 그 도구의 기본값).",
+         "enum": [
+          "latest",
+          "yesterday",
+          "today",
+          "h24",
+          "h72",
+          "month",
+          "last_month",
+          "date"
+         ],
+         "type": "string"
+        },
+        "pick": {
+         "description": "목록의 몇 번째 굴뚝(1위면 1). [비우면 기본값 1]",
+         "maximum": 10,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "tool": {
+         "description": "이어서 부를 굴뚝 하나 도구.",
+         "enum": [
+          "value",
+          "trend",
+          "margin",
+          "last_ok",
+          "stack_summary"
+         ],
+         "type": "string"
+        }
+       },
+       "required": [
+        "tool"
+       ],
+       "type": "object"
+      },
       "view": {
        "description": "missing 값이 한 번도 안 들어온 굴뚝, rate 굴뚝별 수신률. [비우면 기본값 missing]",
        "enum": [
@@ -515,7 +674,7 @@
      "additionalProperties": false,
      "properties": {
       "date": {
-       "description": "period=date일 때의 날짜 YYYY-MM-DD(올해 기준으로 보충하지 말고 사용자가 말한 날짜만).",
+       "description": "period=date일 때의 날짜 YYYY-MM-DD. 사용자가 말한 날짜만 넣는다(연도를 말하지 않았으면 [현재 시각]의 연도). '그저께'·'지난주 화요일'·'3일 전'처럼 상대 날짜는 [현재 시각]의 날짜와 요일로 계산한다. 오늘·어제는 date가 아니라 period=today·yesterday.",
        "type": "string"
       },
       "grain": {
