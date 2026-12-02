@@ -36,7 +36,8 @@ def _count(conn, sql, **kw):
 def test_migrations_apply_once_and_seed_status(pg):
     assert db.migrate(pg, MIGRATIONS) == []  # 두 번째는 건너뜀
     assert _count(pg, "SELECT count(*) FROM ref.status_code") == 9
-    assert _count(pg, "SELECT count(*) FROM ops.schema_migrations") == 6
+    # 개수를 숫자로 박지 않는다: 마이그레이션이 늘 때마다 시험이 깨졌다(11-27부터 main에서 실패, 6 → 8 → 10)
+    assert _count(pg, "SELECT count(*) FROM ops.schema_migrations") == len(list(MIGRATIONS.glob("*.sql")))
 
 
 def test_split_sql_keeps_dollar_blocks():
