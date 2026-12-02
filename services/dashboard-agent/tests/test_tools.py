@@ -123,6 +123,30 @@ class TestStackValue:
 
 # ── 초과·근접 목록 ────────────────────────────────────────────
 class TestListByCondition:
+    def test_latest_uses_each_stacks_most_recent_value_not_the_24h_max(self, pgdb):
+        """'지금'(latest): 기간 중 한 번 넘은 굴뚝이 아니라 가장 최근 정상 값이 넘은 굴뚝(signal·화면 첫 카드 숫자와 같은 정의, 2026-12-01)."""
+        p = period(pgdb, "latest")
+        latest = q.list_by_condition(pgdb, NATIONAL, "nox", p, "exceed", 90, AS_OF)
+        assert latest.summary["basis"] == "latest"
+        assert stack_key("S1", "1") not in [x["stack_key"] for x in latest.rows]  # 11-11 12:30에 120%였지만 가장 최근 값은 40%
+        # 같은 기간을 최대로 보면(예전 동작) S1-1이 들어간다: 두 정의가 실제로 다르다는 것을 고정한다
+        h24 = q.list_by_condition(pgdb, NATIONAL, "nox", period(pgdb, "h24"), "exceed", 90, AS_OF)
+        assert h24.summary["basis"] == "max"
+
+    def test_latest_counts_equal_signal_counts(self, pgdb):
+        """첫 화면 카드의 숫자(signal과 같은 정의) = 그 카드를 눌렀을 때의 결과 수."""
+        p = period(pgdb, "latest")
+        sig = q.signal(pgdb, NATIONAL, "nox", p, AS_OF)
+        ex = q.list_by_condition(pgdb, NATIONAL, "nox", p, "exceed", 90, AS_OF)
+        near = q.list_by_condition(pgdb, NATIONAL, "nox", p, "near", 90, AS_OF)
+        assert ex.summary["n_matched"] == sig.summary["counts"]["초과"]
+        assert near.summary["n_matched"] == sig.summary["counts"]["근접"]
+
+    def test_total_count_is_reported_even_when_rows_are_cut(self, pgdb):
+        r = q.list_by_condition(pgdb, NATIONAL, "nox", period(pgdb, "yesterday"), "near", 10, AS_OF, limit=1)
+        assert r.summary["limited"] and len(r.rows) == 1 and r.summary["n_matched"] > 1
+        assert any(f"{r.summary['n_matched']}곳 중" in n for n in r.notices)
+
     def test_exceed_lists_only_stacks_at_or_above_100_percent(self, pgdb):
         r = q.list_by_condition(pgdb, NATIONAL, "nox", period(pgdb, "yesterday"), "exceed", 90, AS_OF)
         assert [x["stack_key"] for x in r.rows] == [stack_key("S1", "1")]
@@ -274,3 +298,11 @@ class TestExtreme:
     def test_no_note_when_there_is_no_extreme_value(self, pgdb):
         r = q.rank_stacks(pgdb, NATIONAL, "nox", period(pgdb, "yesterday"), "max", "value", "high", 3, AS_OF)
         assert not any("극단값" in n for n in r.notices) and not any(x["extreme"] for x in r.rows)
+
+
+def test_latest_as_of_respects_a_fixed_now(pgdb):
+    """AGENT_FIXED_NOW로 과거 시점을 시험하면 '지금'(가장 최근 칸)도 그 시점까지의 칸이다. 안 주면 전체 최댓값."""
+    assert latest_as_of(pgdb) == AS_OF
+    earlier = datetime(2026, 11, 11, 12, 10)
+    got = latest_as_of(pgdb, earlier)
+    assert got is not None and got <= earlier and got < AS_OF

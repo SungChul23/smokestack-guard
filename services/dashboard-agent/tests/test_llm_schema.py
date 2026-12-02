@@ -179,7 +179,7 @@ def test_prompt_and_tool_docs_route_situation_questions_to_search_law():
     from app.tools.llm_schema import build_tools
 
     assert "어떻게 해야 해" in SYSTEM and "search_law" in SYSTEM
-    assert "경고가 왜 났는지 원인 분석" in SYSTEM  # '경고 원인'을 준비 중이라 하되 무시해도 되는지는 search_law
+    assert "경고 원인" in SYSTEM.split("을 물으면")[0]  # '경고 원인'은 준비 중(카탈로그 대기 카드). 무시해도 되는지는 search_law
     doc = next(t["toolSpec"]["description"] for t in build_tools() if t["toolSpec"]["name"] == "search_law")
     assert "어떻게 해야 해" in doc
 
@@ -192,3 +192,4 @@ def test_decision_status_tool_is_listed_and_accepts_only_name_and_pollutant():
     assert validate_call("decision_status", {}) == []
     assert validate_call("decision_status", {"name": "대왕페이퍼 1번 굴뚝", "pollutant": "nox"}) == []
     assert validate_call("decision_status", {"period": "today"})  # 받지 않는 칸
+

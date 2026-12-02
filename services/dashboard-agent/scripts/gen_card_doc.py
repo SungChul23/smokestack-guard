@@ -84,12 +84,16 @@ def doc(cat: C.Catalog) -> str:
             route = f"<br>갈래: {C.slot_def(cat, {'slot': c['route']['by']})['label']}" if c.get("route") else ""
             note = f"<br>※ {c['note']}" if c.get("note") else ""
             L.append(f"| **{c['title']}** `{c['id']}` | {c['job']}{note} | {state} | {ENGINE[c['engine']]} | {tools}{route} | {slot_text(cat, c)} |")
-    L += ["", "## 바로 보기(프리셋)", "", "| 제목 | 카드 | 칸 |", "|---|---|---|"]
-    for p in cat.presets:
-        L.append(f"| {p['title']} | `{p['card']}` | {json.dumps(p['args'], ensure_ascii=False)} |")
-    L += ["", "## 상세 서랍 버튼(카드로 실행, AI 호출 없음)", "", "| 제목 | 카드 | 칸 |", "|---|---|---|"]
-    for p in cat.drawer_actions:
-        L.append(f"| {p['title']} | `{p['card']}` | {json.dumps(p['args'], ensure_ascii=False)} |")
+    L += ["", "## 채팅 첫 화면 카드 후보(상황에 맞는 3장)", "", "| 제목 | 카드 | 상황 | 숫자 | 칸 |", "|---|---|---|---|---|"]
+    for p in cat.starters:
+        L.append(f"| {p['title']} | `{p['card']}` | {json.dumps(p.get('when', {}), ensure_ascii=False)}{' · 즐겨찾기 필요' if p.get('needs') else ''} | {p.get('count') or '-'} | {json.dumps(p['args'], ensure_ascii=False)} |")
+    L += ["", "## 상세 서랍 카드(굴뚝 상태별 1장)", "", "| 상태 | 제목 | 카드 | 칸 |", "|---|---|---|---|"]
+    for state, p in cat.drawer.items():
+        L.append(f"| {state} | {p['title']} | `{p['card']}` | {json.dumps(p['args'], ensure_ascii=False)} |")
+    L += ["", "## 꼬리물기(답 아래 다음 카드 1장)", "", "| 방금 카드 | 조건 | 다음 카드 | 대상 | 이유 |", "|---|---|---|---|---|"]
+    for card_id, rules in cat.next_rules.items():
+        for r in rules:
+            L.append(f"| `{card_id}` | {json.dumps(r.get('if', {}), ensure_ascii=False) or '-'} | `{r['card']}` {json.dumps(r.get('args', {}), ensure_ascii=False)} | {r.get('target') or '-'} | {r.get('reason', '')} |")
     L += ["", "## 예전 카드 id → 새 카드(별칭)", "", "저장된 계획과 모델의 `request_form`(도구 이름으로 카드를 고른다)이 그대로 열린다.", "", "| 예전 id | 새 카드 | 고정 칸 |", "|---|---|---|"]
     for old, a in cat.aliases.items():
         fixed = {**a.get("args", {}), **({"이름 바꿈": a["rename"]} if a.get("rename") else {})}

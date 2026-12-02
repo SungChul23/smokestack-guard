@@ -50,7 +50,8 @@ class PlanError(ValueError):
 
 
 # ── 범위 해석 ─────────────────────────────────────────────────
-_CODE = re.compile(r"(\d{1,3})\s*번\s*굴뚝|굴뚝\s*(\d{1,3})|(\d{1,3})\s*호기|(\d{1,3})\s*번")
+# '3호'·'3호 굴뚝'도 번호다. 법령 표기 '제3호'는 번호가 아니므로 '제' 뒤는 뺀다(이름 905개에 숫자+호는 없다: 대호·금호·삼호처럼 호 앞이 글자다).
+_CODE = re.compile(r"(\d{1,3})\s*번\s*굴뚝|굴뚝\s*(\d{1,3})|(\d{1,3})\s*호기|(\d{1,3})\s*번|(?<!제)(?<!\d)(\d{1,3})\s*호(?:\s*굴뚝)?(?![가-힣])")
 
 
 def split_name_code(text: str) -> tuple[str, str | None]:
@@ -169,11 +170,11 @@ def _item(args: dict) -> str:
 
 
 def _period(ctx: Ctx, args: dict, default: str, key: str = "period", date_key: str = "date"):
-    return resolve_period(str(args.get(key) or default), ctx.now, latest_as_of(ctx.db), args.get(date_key))
+    return resolve_period(str(args.get(key) or default), ctx.now, latest_as_of(ctx.db, ctx.now), args.get(date_key))
 
 
 def _asof(ctx: Ctx) -> datetime | None:
-    return latest_as_of(ctx.db)
+    return latest_as_of(ctx.db, ctx.now)
 
 
 def _card_attention(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:

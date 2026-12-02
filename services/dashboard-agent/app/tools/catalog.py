@@ -9,9 +9,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -36,9 +38,21 @@ class Catalog:
     slots: dict[str, dict]
     categories: list[dict]
     cards: dict[str, dict]
-    presets: list[dict]
-    drawer_actions: list[dict]
+    starters: list[dict]  # 채팅 첫 화면 카드 후보(화면이 상황에 맞는 3장을 고른다)
+    drawer: dict[str, dict]  # 상세 서랍 카드: 굴뚝 상태(high·missing)별 1장
+    next_rules: dict[str, list[dict]]  # 꼬리물기: 카드 id → 규칙 목록(pick_next)
     aliases: dict[str, dict]
+
+
+def waiting_titles(cat: Catalog) -> list[str]:
+    """아직 준비 중인 카드의 제목(다른 팀 결과를 기다림). 프롬프트의 '준비 중' 목록이 이것이다."""
+    return [c["title"] for c in cat.cards.values() if c.get("readiness") == "waiting"]
+
+
+def form_only_cards(cat: Catalog, tool_names: set[str]) -> list[dict]:
+    """준비된 DB 카드 가운데 모델 도구로는 부를 수 없는 것(카드 전용). 입력창에서는 request_form으로 그 카드의 폼을 연다."""
+    return [c for c in cat.cards.values()
+            if c.get("readiness") == "ready" and c.get("engine", "db") == "db" and c["id"] not in tool_names and c.get("tool") not in tool_names]
 
 
 @lru_cache(maxsize=1)
@@ -49,8 +63,9 @@ def load(path: str | None = None) -> Catalog:
         slots=raw["slots"],
         categories=raw["categories"],
         cards={c["id"]: c for c in raw["cards"]},
-        presets=raw.get("presets", []),
-        drawer_actions=raw.get("drawerActions", []),
+        starters=raw.get("starters", {}).get("list", []),
+        drawer={k: v for k, v in raw.get("drawer", {}).items() if not k.startswith("$")},
+        next_rules={k: v for k, v in raw.get("next", {}).items() if not k.startswith("$")},
         aliases={k: v for k, v in raw.get("aliases", {}).items() if not k.startswith("$")},
     )
 
@@ -163,6 +178,8 @@ class Prepared:
     args: dict = field(default_factory=dict)
     status: str = "ok"  # ok | error | unsupported
     notices: list[str] = field(default_factory=list)
+    card_args: dict = field(default_factory=dict)  # 기본값을 채우고 보이는 칸만 남긴 카드 칸(경로로 가르기 전). 계획 키·꼬리물기가 쓴다
+    key: str = ""  # 같은 계획이면 같은 값(plan_key)
 
 
 def route(card: dict, args: dict) -> tuple[str | None, dict]:
@@ -193,12 +210,13 @@ def prepare(plan: dict, cat: Catalog | None = None) -> Prepared:
     problems = check(cat, card, args)
     if problems:
         return Prepared(card_id, card["engine"], None, args, "error", [*problems, *_stale(cat, plan)])
-    tool, call_args = route(card, {k: v for k, v in args.items() if k in SYSTEM_ARGS or is_visible(_slot(card, k), args)})
+    kept = {k: v for k, v in args.items() if k in SYSTEM_ARGS or is_visible(_slot(card, k), args)}
     for cs in card["slots"]:  # 숫자 칸은 숫자로
-        if cat.slots[cs["slot"]]["type"] == "number" and cs["slot"] in call_args:
-            n = float(call_args[cs["slot"]])
-            call_args[cs["slot"]] = int(n) if n.is_integer() else n
-    return Prepared(card_id, card["engine"], tool, call_args)
+        if cat.slots[cs["slot"]]["type"] == "number" and cs["slot"] in kept:
+            n = float(kept[cs["slot"]])
+            kept[cs["slot"]] = int(n) if n.is_integer() else n
+    tool, call_args = route(card, kept)
+    return Prepared(card_id, card["engine"], tool, call_args, card_args=kept, key=plan_key(card_id, kept))
 
 
 def _slot(card: dict, name: str) -> dict:
@@ -225,4 +243,103 @@ def cards_for_tool(tool: str, cat: Catalog | None = None) -> list[tuple[str, dic
     return out
 
 
-__all__ = ["CATALOG_PATH", "Catalog", "Prepared", "apply_alias", "cards_for_tool", "check", "choices_of", "load", "prepare", "route", "slot_def", "time30_choices", "visible_slots", "with_defaults"]
+
+# ── 계획 키 ──────────────────────────────────────────────────
+def plan_key(card_id: str, card_args: dict) -> str:
+    """같은 카드·같은 칸(기본값을 채운 뒤)이면 같은 키. 화면은 서버가 돌려준 키만 모아 보낸다(seen): 화면이 따로 계산하지 않는다."""
+    body = json.dumps({"card": card_id, "args": {k: card_args[k] for k in sorted(card_args) if not _empty(card_args[k])}}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha1(body.encode("utf-8")).hexdigest()[:16]
+
+
+# ── 꼬리물기 ─────────────────────────────────────────────────
+def _path(obj: Any, path: list[str]) -> Any:
+    for k in path:
+        if isinstance(obj, list):
+            obj = obj[int(k)] if k.isdigit() and int(k) < len(obj) else None
+        elif isinstance(obj, dict):
+            obj = obj.get(k)
+        else:
+            return None
+    return obj
+
+
+def _holds(op: str, v: Any) -> bool:
+    """조건 한 개: gte:N · gt:N · eq:값 · in:a|b · null · notnull."""
+    if op == "null":
+        return v is None
+    if op == "notnull":
+        return v is not None
+    kind, _, want = op.partition(":")
+    if kind in ("gte", "gt"):
+        try:
+            n = float(v)
+        except (TypeError, ValueError):
+            return False
+        return n >= float(want) if kind == "gte" else n > float(want)
+    if kind == "eq":
+        return str(v) == want
+    if kind == "in":
+        return str(v) in want.split("|")
+    raise ValueError(f"모르는 조건: {op}")
+
+
+def _matches(cond: dict, prep: Prepared, rows: list[dict], summary: dict) -> bool:
+    for where, op in cond.items():
+        if where == "rows":
+            v: Any = len(rows)
+        elif where.startswith("arg."):
+            v = prep.card_args.get(where[4:])
+        elif where.startswith("summary."):
+            v = _path(summary, where.split(".")[1:])
+        elif where.startswith("rows."):
+            v = _path(rows, where.split(".")[1:])
+        else:
+            raise ValueError(f"모르는 조건 위치: {where}")
+        if not _holds(op, v):
+            return False
+    return True
+
+
+def pick_next(
+    prep: Prepared,
+    rows: list[dict],
+    summary: dict,
+    seen: set[str] | frozenset[str] = frozenset(),
+    *,
+    row_target: Callable[[dict], str | None] = lambda _r: None,
+    same_subject: Callable[[dict], str] = lambda _a: "",
+    cat: Catalog | None = None,
+) -> dict | None:
+    """방금 실행한 카드의 결과로 다음에 볼 카드 1장을 고른다(모델 호출 없음).
+    위에서부터 처음 맞는 규칙 하나. 만든 계획이 검사를 못 통과하거나, 이미 본 계획(seen)·방금 계획과 같으면 다음 규칙으로 간다.
+    row_target(행) → '사업장id:굴뚝번호'(행에서 대상을 못 찾으면 None), same_subject(카드 칸) → 이번 대상의 이름."""
+    cat = cat or load()
+    if prep.status != "ok":
+        return None
+    skip = set(seen) | {prep.key}
+    for rule in cat.next_rules.get(prep.card, []):
+        if not _matches(rule.get("if", {}), prep, rows, summary):
+            continue
+        args = {k: prep.card_args[k] for k in rule.get("keep", []) if k in prep.card_args}
+        subject = ""
+        how = rule.get("target")
+        if how in ("row0", "rowWhere"):
+            row = rows[0] if how == "row0" and rows else next((r for r in rows if all(str(r.get(k)) == str(v) for k, v in rule.get("rowWhere", {}).items())), None)
+            target = row_target(row) if row else None
+            if not target:
+                continue
+            args.update({"scope": "stack_selected", "target": target})
+            args.pop("name", None)
+            subject = str(row.get("subject") or "")
+        elif how == "same":
+            subject = same_subject(prep.card_args)
+        args.update(rule.get("args", {}))
+        nxt = prepare({"card": rule["card"], "args": args}, cat)
+        if nxt.status != "ok" or nxt.key in skip:
+            continue
+        title = rule["title"].replace("{subject}", subject).strip() if subject else rule["title"].replace("{subject}", "").strip()
+        return {"title": title, "reason": rule.get("reason", ""), "plan": {"card": nxt.card, "args": nxt.card_args, "version": cat.version}, "key": nxt.key}
+    return None
+
+
+__all__ = ["CATALOG_PATH", "Catalog", "Prepared", "apply_alias", "cards_for_tool", "check", "choices_of", "load", "pick_next", "plan_key", "prepare", "route", "slot_def", "time30_choices", "visible_slots", "with_defaults"]

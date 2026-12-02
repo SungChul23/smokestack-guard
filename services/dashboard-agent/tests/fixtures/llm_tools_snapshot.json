@@ -80,7 +80,7 @@
  },
  {
   "toolSpec": {
-   "description": "굴뚝 하나의 값을 본다(최신 값, 기간의 평균·최댓값·최솟값, 기준 대비 %, 가장 높았던 시각).",
+   "description": "굴뚝 하나의 **숫자 하나**를 본다: 최신 값, 정한 기간(어제·오늘·이번 달·최근 24시간 등)의 평균·최댓값·최솟값, 기준 대비 %, 가장 높았던 시각. 질문에 기간 말이 있으면('이번 달 값', '오늘 값', '최근 3일 값') stack_summary가 아니라 이 도구에 그 기간을 넣는다.",
    "inputSchema": {
     "json": {
      "additionalProperties": false,
@@ -245,7 +245,7 @@
  },
  {
   "toolSpec": {
-   "description": "사업장 하나의 굴뚝 전부('이 사업장 굴뚝 전부·목록·전체 굴뚝의 값')를 한 표로 본다. 사업장 이름이 있으면 find가 아니라 이것을 쓴다.",
+   "description": "사업장 하나의 굴뚝 전부를 한 표로 나란히 본다('이 사업장 굴뚝 전부·목록·전체 굴뚝의 값', **'○○ 굴뚝들 비교'**). 사업장 이름만 있고 굴뚝을 둘로 정하지 않은 비교는 비교 카드(compare)가 아니라 이 도구다. 사업장 이름이 있으면 find가 아니라 이것을 쓴다.",
    "inputSchema": {
     "json": {
      "additionalProperties": false,
@@ -440,7 +440,7 @@
  },
  {
   "toolSpec": {
-   "description": "수신 현황: **여러 굴뚝**(전국·지역·즐겨찾기·사업장) 중 값이 안 들어온 굴뚝 목록 또는 굴뚝별 수신률. '오늘 값이 안 들어온 굴뚝은?'처럼 굴뚝을 하나로 정하지 않은 질문은 이 도구다.",
+   "description": "수신 현황: **여러 굴뚝**(전국·지역·즐겨찾기·사업장) 중 값이 안 들어온 굴뚝 목록 또는 굴뚝별 수신률. '오늘 값이 안 들어온 굴뚝은?'처럼 굴뚝을 하나로 정하지 않은 질문은 이 도구다. '지금'이면 period=latest를 넣는다.",
    "inputSchema": {
     "json": {
      "additionalProperties": false,
@@ -509,7 +509,7 @@
  },
  {
   "toolSpec": {
-   "description": "굴뚝 하나의 시간별 추이(시계열).",
+   "description": "굴뚝 하나의 시간에 따른 흐름(추이·그래프·변화·시계열). '추이', '그래프', '흐름', '어떻게 변했어'일 때. 숫자 하나를 물으면 value.",
    "inputSchema": {
     "json": {
      "additionalProperties": false,
@@ -691,7 +691,7 @@
  },
  {
   "toolSpec": {
-   "description": "굴뚝 하나의 현재값·오늘 최고·어제 평균·자료 상태를 한 장으로.",
+   "description": "굴뚝 하나의 상태를 한 장으로(현재값·오늘 최고·어제 평균·자료 상태). 기간 칸이 없다. 기간 말 없이 '상태 어때', '요약해줘', '괜찮아?'처럼 전반을 물을 때만 쓴다. 기간을 말했으면 value(숫자)나 trend(흐름)를 쓴다.",
    "inputSchema": {
     "json": {
      "additionalProperties": false,
@@ -870,21 +870,31 @@
  },
  {
   "toolSpec": {
-   "description": "사용자에게 폼으로 직접 고르게 한다. 대상·기간 등 꼭 필요한 값을 알 수 없거나, 화면 선택과 직전 대화의 대상이 달라 '그 굴뚝'이 어느 쪽인지 정할 수 없을 때. 값을 짐작해 채우지 않는다.",
+   "description": "사용자에게 폼으로 직접 고르게 한다. 대상·기간 등 꼭 필요한 값을 알 수 없거나, 화면 선택과 직전 대화의 대상이 달라 '그 굴뚝'이 어느 쪽인지 정할 수 없을 때. 값을 짐작해 채우지 않는다. 또 위 도구로는 없지만 카드로 되는 기능을 물으면 '준비 중'이라고 하지 말고 그 카드의 폼을 연다(card=카드 id, known=말한 값). compare는 굴뚝 하나의 두 기간 또는 굴뚝 두 개를 맞대는 비교이고, 한 사업장의 굴뚝 전체를 나란히 보는 '굴뚝들 비교'는 site_view다. 카드 전용: signal(신호등: 정상·주의·초과·자료 없음이 몇 곳인지, 정상이 아닌 곳 목록) · overnight(밤사이 바뀐 곳: 새로 초과·초과 해제·미수신이 된 굴뚝) · compare(비교: 어제 vs 오늘, 굴뚝 A vs 굴뚝 B) · region_compare(같은 지역 안 위치: 지역 안에서 이 사업장이 어디쯤인지(우열 단정 없음)) · excluded(제외된 값: 점검·교정·보수로 계산에서 빠진 값) · device_suspect(측정기 이상 의심: 값이 한 값에 고정되거나, 0이 이어지거나, 상태 코드가 늘었는지) · report(운영 요약 보고: 일일·주간·월간 운영 요약(표·CSV·PDF)) · exceed(초과 이력: 기간 안에 몇 번 넘었나, 한 번 넘으면 얼마나 이어졌나) · month_card(월 성적표: 초과 횟수·최고값·수신률, 지난달과 비교) · complaint(민원 대응 한 장: 그날의 값·기준·자료 상태·자료 기준 시각을 한 장으로)",
    "inputSchema": {
     "json": {
      "additionalProperties": false,
      "properties": {
       "card": {
-       "description": "열 카드(도구 이름).",
+       "description": "열 카드(도구 이름 또는 카드 전용 카드 id).",
        "enum": [
         "attention",
+        "compare",
+        "complaint",
+        "device_suspect",
+        "exceed",
+        "excluded",
         "find",
         "gaps",
         "last_ok",
         "margin",
+        "month_card",
+        "overnight",
         "rank",
         "reception",
+        "region_compare",
+        "report",
+        "signal",
         "site_info",
         "site_view",
         "stack_summary",
@@ -894,6 +904,10 @@
         "why_empty"
        ],
        "type": "string"
+      },
+      "known": {
+       "description": "질문에서 사용자가 분명히 말한 칸 값(예: {\"pollutant\": \"sox\", \"period\": \"yesterday\"}). 폼에 고정으로 보인다. 말하지 않은 칸·짐작한 값은 넣지 않는다.",
+       "type": "object"
       },
       "missing": {
        "description": "비어 있거나 정할 수 없는 칸 이름.",

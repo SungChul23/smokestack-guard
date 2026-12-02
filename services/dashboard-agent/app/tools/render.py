@@ -242,9 +242,11 @@ def render(r: ToolResult) -> str:
         elif s["n_listed"] == 0:
             lines.append(f"{what} 굴뚝은 없습니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중)")
         elif s["limited"]:
-            lines.append(f"{what} 굴뚝이 많아 비율이 높은 {s['n_listed']}곳만 보여 드립니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중)")
+            lines.append(f"{what} 굴뚝은 {s.get('n_matched', s['n_listed'])}곳입니다. 비율이 높은 {s['n_listed']}곳을 보여 드립니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중)")
         else:
             lines.append(f"{what} 굴뚝은 {s['n_listed']}곳입니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중)")
+        if s.get("basis") == "latest":
+            lines.append("굴뚝마다 최근 24시간 안의 가장 최근 정상 값으로 봤습니다.")
     elif r.tool in ("rank_stacks", "site_stacks"):
         if r.rows:
             lines.append(f"모두 {len(r.rows)}곳입니다." + (" 한 번에 최대 40곳까지 보여 드립니다." if len(r.rows) >= 40 else ""))

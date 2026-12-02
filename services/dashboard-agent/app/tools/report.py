@@ -265,7 +265,7 @@ def assemble(db: Db, scope: Scope, period: Period, agg: dict[str, dict], expecte
 
     per_item = {i: _totals(agg, i, expected) for i in ITEMS}
     prev_item = {i: _totals(agg_prev, i, exp_prev) for i in ITEMS}
-    no_valid = [s["subject"] for s in stacks if all(_item_of(s, i)["n_ok"] == 0 for i in ITEMS)]
+    no_valid = sorted(s["subject"] for s in stacks if all(_item_of(s, i)["n_ok"] == 0 for i in ITEMS))  # 이름순: DB 조회 순서에 기대지 않는다
     gaps_top = sorted(((worst_gap(s), s["subject"]) for s in stacks if worst_gap(s) > 0), key=lambda g: (-g[0], g[1]))[:5]
     exceeding = [s for s in ordered if total_exceed(s) > 0]  # 초과가 많은 순서
     nearing = [s for s in stacks if any(_item_of(s, i).get("near", 0) for i in ITEMS)]  # 근접 칸이 하나라도 있는 굴뚝(초과 굴뚝 포함)

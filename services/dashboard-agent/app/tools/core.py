@@ -138,8 +138,13 @@ def col(key: str, label: str, unit: str | None = None) -> dict:
     return {"key": key, "label": label, **({"unit": unit} if unit else {})}
 
 
-def latest_as_of(db: Db) -> datetime | None:
-    rows = db.query("SELECT max(measured_at) AS t FROM obs.measurement_30m")
+def latest_as_of(db: Db, now: datetime | None = None) -> datetime | None:
+    """가장 최근 측정 칸. now를 주면 그 시각까지의 칸만 본다(AGENT_FIXED_NOW로 과거 시점을 시험할 때 '지금'이 그 시점이 되게).
+    운영에서는 미래 칸이 없으므로 결과가 같다."""
+    if now is None:
+        rows = db.query("SELECT max(measured_at) AS t FROM obs.measurement_30m")
+    else:
+        rows = db.query("SELECT max(measured_at) AS t FROM obs.measurement_30m WHERE measured_at <= %s", [now])
     return rows[0]["t"] if rows else None
 
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.tools import catalog as _cat
 from app.tools.core import PERIOD_IDS
 from app.tools.plan_call import HANDLERS
 
@@ -76,16 +77,16 @@ _SCOPES_BY_WANT = {
 TOOL_DOCS: dict[str, str] = {
     "site_info": "사업장 하나의 정보(지역·주소·굴뚝 수·굴뚝별 허용기준). '이 사업장 정보', '굴뚝이 몇 개야', '주소가 어디야'.",
     "attention": "허용기준을 넘었거나 기준에 가까운 굴뚝 목록(범위: 전국·지역·즐겨찾기·사업장). '초과한 굴뚝', '기준 90% 넘은 곳'.",
-    "value": "굴뚝 하나의 값을 본다(최신 값, 기간의 평균·최댓값·최솟값, 기준 대비 %, 가장 높았던 시각).",
+    "value": "굴뚝 하나의 **숫자 하나**를 본다: 최신 값, 정한 기간(어제·오늘·이번 달·최근 24시간 등)의 평균·최댓값·최솟값, 기준 대비 %, 가장 높았던 시각. 질문에 기간 말이 있으면('이번 달 값', '오늘 값', '최근 3일 값') stack_summary가 아니라 이 도구에 그 기간을 넣는다.",
     "rank": "굴뚝 순위(높은 순·낮은 순, 몇 곳). 범위는 전국·지역·즐겨찾기·사업장.",
-    "site_view": "사업장 하나의 굴뚝 전부('이 사업장 굴뚝 전부·목록·전체 굴뚝의 값')를 한 표로 본다. 사업장 이름이 있으면 find가 아니라 이것을 쓴다.",
+    "site_view": "사업장 하나의 굴뚝 전부를 한 표로 나란히 본다('이 사업장 굴뚝 전부·목록·전체 굴뚝의 값', **'○○ 굴뚝들 비교'**). 사업장 이름만 있고 굴뚝을 둘로 정하지 않은 비교는 비교 카드(compare)가 아니라 이 도구다. 사업장 이름이 있으면 find가 아니라 이것을 쓴다.",
     "gaps": "**이름이 정해진 굴뚝 하나**의 값이 비어 있는(결측) 시간 구간. 여러 굴뚝 중 안 들어온 곳을 찾는 질문은 reception이다.",
     "why_empty": "굴뚝 하나의 빈 구간 원인 후보(점검·통신·미수신).",
-    "reception": "수신 현황: **여러 굴뚝**(전국·지역·즐겨찾기·사업장) 중 값이 안 들어온 굴뚝 목록 또는 굴뚝별 수신률. '오늘 값이 안 들어온 굴뚝은?'처럼 굴뚝을 하나로 정하지 않은 질문은 이 도구다.",
-    "trend": "굴뚝 하나의 시간별 추이(시계열).",
+    "reception": "수신 현황: **여러 굴뚝**(전국·지역·즐겨찾기·사업장) 중 값이 안 들어온 굴뚝 목록 또는 굴뚝별 수신률. '오늘 값이 안 들어온 굴뚝은?'처럼 굴뚝을 하나로 정하지 않은 질문은 이 도구다. '지금'이면 period=latest를 넣는다.",
+    "trend": "굴뚝 하나의 시간에 따른 흐름(추이·그래프·변화·시계열). '추이', '그래프', '흐름', '어떻게 변했어'일 때. 숫자 하나를 물으면 value.",
     "last_ok": "굴뚝 하나가 마지막으로 정상 값을 보낸 시각.",
     "margin": "굴뚝 하나의 값이 허용기준까지 얼마나 여유가 있는지.",
-    "stack_summary": "굴뚝 하나의 현재값·오늘 최고·어제 평균·자료 상태를 한 장으로.",
+    "stack_summary": "굴뚝 하나의 상태를 한 장으로(현재값·오늘 최고·어제 평균·자료 상태). 기간 칸이 없다. 기간 말 없이 '상태 어때', '요약해줘', '괜찮아?'처럼 전반을 물을 때만 쓴다. 기간을 말했으면 value(숫자)나 trend(흐름)를 쓴다.",
     "find": "사용자가 사업장·굴뚝의 **이름·위치를 찾아 달라**(어디 있냐, 어떤 사업장이 있냐)고 할 때만 쓴다. 사업장 안의 굴뚝들을 보여 달라는 요청은 site_view다. 이름이 정해진 조회(값·추이·순위 등)는 이 도구 없이 해당 도구의 name 칸에 이름을 넣어 바로 부른다(이름 해석은 시스템이 한다).",
     "status_help": "측정 상태 코드(점검·교정·미수신 등)의 뜻을 설명한다.",
 }
@@ -144,16 +145,26 @@ def build_tools() -> list[dict[str, Any]]:
             }},
         }
     })
+    form_only = _cat.form_only_cards(_cat.load(), set(HANDLERS))
+    only_doc = " · ".join(f"{c['id']}({c['title']}: {c.get('job', '')})" for c in form_only)
     tools.append({
         "toolSpec": {
             "name": "request_form",
-            "description": "사용자에게 폼으로 직접 고르게 한다. 대상·기간 등 꼭 필요한 값을 알 수 없거나, 화면 선택과 직전 대화의 대상이 달라 '그 굴뚝'이 어느 쪽인지 정할 수 없을 때. 값을 짐작해 채우지 않는다.",
+            "description": (
+                "사용자에게 폼으로 직접 고르게 한다. 대상·기간 등 꼭 필요한 값을 알 수 없거나, 화면 선택과 직전 대화의 대상이 달라 '그 굴뚝'이 어느 쪽인지 정할 수 없을 때. "
+                "값을 짐작해 채우지 않는다. 또 위 도구로는 없지만 카드로 되는 기능을 물으면 '준비 중'이라고 하지 말고 그 카드의 폼을 연다(card=카드 id, known=말한 값). compare는 굴뚝 하나의 두 기간 또는 굴뚝 두 개를 맞대는 비교이고, 한 사업장의 굴뚝 전체를 나란히 보는 '굴뚝들 비교'는 site_view다. "
+                f"카드 전용: {only_doc}"
+            ),
             "inputSchema": {"json": {
                 "type": "object",
                 "properties": {
-                    "card": {"type": "string", "enum": sorted(HANDLERS), "description": "열 카드(도구 이름)."},
+                    "card": {"type": "string", "enum": sorted(set(HANDLERS) | {c["id"] for c in form_only}), "description": "열 카드(도구 이름 또는 카드 전용 카드 id)."},
                     "missing": {"type": "array", "items": {"type": "string"}, "description": "비어 있거나 정할 수 없는 칸 이름."},
                     "reason": {"type": "string", "description": "왜 물어야 하는지 한 줄(사용자에게 보이지 않아도 된다)."},
+                    "known": {
+                        "type": "object",
+                        "description": "질문에서 사용자가 분명히 말한 칸 값(예: {\"pollutant\": \"sox\", \"period\": \"yesterday\"}). 폼에 고정으로 보인다. 말하지 않은 칸·짐작한 값은 넣지 않는다.",
+                    },
                 },
                 "required": ["card", "missing"],
                 "additionalProperties": False,

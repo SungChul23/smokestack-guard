@@ -141,25 +141,47 @@ def list_by_condition(
     where, sp = scope.sql()
     low = 100.0 if condition == "exceed" else float(threshold)
     high = None if condition == "exceed" else 100.0
-    having = "max(v.ratio_pct) >= %s" + (" AND max(v.ratio_pct) < %s" if high is not None else "")
-    having_params = [low] + ([high] if high is not None else [])
     base = [item, period.start, period.end, *sp]
-    rows = db.query(
-        f"""
-        SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu,
-               max(v.ratio_pct) AS max_ratio, max(v.value) AS max_value, max(v.limit_value) AS limit_value,
-               count(*) FILTER (WHERE v.ratio_pct >= %s) AS n_slots, count(*) AS n_used, count(*) FILTER (WHERE v.is_extreme) AS n_extreme,
-               min(v.measured_at) FILTER (WHERE v.ratio_pct >= %s) AS first_at,
-               max(v.measured_at) FILTER (WHERE v.ratio_pct >= %s) AS last_at
-        {FROM_VALID}
-        WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where}
-        GROUP BY s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu
-        HAVING {having}
-        ORDER BY max(v.ratio_pct) DESC, s.stack_key
-        LIMIT %s
-        """,
-        [low, low, low, *base, *having_params, limit + 1],
-    )
+    latest = period.id == "latest"
+    if latest:
+        # '지금': 굴뚝마다 기간(최근 24시간) 안의 가장 최근 정상 값 하나로 가른다(signal·화면 첫 카드 숫자와 같은 정의).
+        # 기간 중 한 번이라도 넘은 곳은 '오늘'·'최근 24시간' 같은 기간으로 본다(아래 max 갈래).
+        cond = "lv.ratio_pct >= %s" + (" AND lv.ratio_pct < %s" if high is not None else "")
+        cond_params = [low] + ([high] if high is not None else [])
+        inner = f"""
+            WITH lv AS (
+              SELECT DISTINCT ON (v.stack_key) v.stack_key, v.ratio_pct, v.value, v.limit_value, v.measured_at, v.is_extreme
+              FROM obs.v_valid_measurement v
+              WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND v.ratio_pct IS NOT NULL
+              ORDER BY v.stack_key, v.measured_at DESC
+            )
+            SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu,
+                   lv.ratio_pct AS max_ratio, lv.value AS max_value, lv.limit_value AS limit_value,
+                   1 AS n_slots, 1 AS n_used, CASE WHEN lv.is_extreme THEN 1 ELSE 0 END AS n_extreme,
+                   lv.measured_at AS first_at, lv.measured_at AS last_at
+            FROM lv JOIN ref.v_stack s ON s.stack_key = lv.stack_key JOIN ref.site si ON si.site_id = s.site_id
+            WHERE {where} AND {cond}
+        """
+        params = [item, period.start, period.end, *sp, *cond_params]
+        order = "ORDER BY max_ratio DESC, stack_key"
+    else:
+        having = "max(v.ratio_pct) >= %s" + (" AND max(v.ratio_pct) < %s" if high is not None else "")
+        having_params = [low] + ([high] if high is not None else [])
+        inner = f"""
+            SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu,
+                   max(v.ratio_pct) AS max_ratio, max(v.value) AS max_value, max(v.limit_value) AS limit_value,
+                   count(*) FILTER (WHERE v.ratio_pct >= %s) AS n_slots, count(*) AS n_used, count(*) FILTER (WHERE v.is_extreme) AS n_extreme,
+                   min(v.measured_at) FILTER (WHERE v.ratio_pct >= %s) AS first_at,
+                   max(v.measured_at) FILTER (WHERE v.ratio_pct >= %s) AS last_at
+            {FROM_VALID}
+            WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where}
+            GROUP BY s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu
+            HAVING {having}
+        """
+        params = [low, low, low, *base, *having_params]
+        order = "ORDER BY max_ratio DESC, stack_key"
+    rows = db.query(f"SELECT * FROM ({inner}) x {order} LIMIT %s", [*params, limit + 1])
+    n_matched = int(db.query(f"SELECT count(*) AS n FROM ({inner}) x", params)[0]["n"])  # 잘라 보여도 전체 몇 곳인지 말한다
     n_rep = db.query(
         f"SELECT count(DISTINCT s.stack_key) AS n {FROM_VALID} WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where}",
         base,
@@ -184,19 +206,26 @@ def list_by_condition(
         }
         for i, r in enumerate(rows, start=1)
     ]
-    columns = [
-        col("rank", "순위"), col("subject", "굴뚝"), col("max_ratio_pct", "기준 대비 최대", "%"), col("max_value", "최대값", "ppm"),
-        col("limit_value", "허용기준", "ppm"), col("n_slots", "넘은 칸 수"), col("first_at", "처음"), col("last_at", "마지막"), col("extreme", "극단값"),
-    ]
+    if latest:  # 가장 최근 값 하나: 최대·칸 수·처음/마지막 대신 그 값과 측정 시각
+        columns = [
+            col("rank", "순위"), col("subject", "굴뚝"), col("max_ratio_pct", "기준 대비(최근 값)", "%"), col("max_value", "최근 값", "ppm"),
+            col("limit_value", "허용기준", "ppm"), col("last_at", "측정 시각"), col("extreme", "극단값"),
+        ]
+    else:
+        columns = [
+            col("rank", "순위"), col("subject", "굴뚝"), col("max_ratio_pct", "기준 대비 최대", "%"), col("max_value", "최대값", "ppm"),
+            col("limit_value", "허용기준", "ppm"), col("n_slots", "넘은 칸 수"), col("first_at", "처음"), col("last_at", "마지막"), col("extreme", "극단값"),
+        ]
     status = "empty" if int(n_rep) == 0 else "ok"
     r = ToolResult(
         "list_by_condition", status, f"{scope.label} {ITEM_LABEL[item]} {'허용기준 초과' if condition == 'exceed' else f'기준 {int(low)}% 이상 근접'} 굴뚝",
-        columns, out_rows, {"condition": condition, "threshold": low, "n_listed": len(out_rows), "n_reporting": int(n_rep), "limited": limited, "limit": limit}, meta,
+        columns, out_rows, {"condition": condition, "threshold": low, "n_listed": len(out_rows), "n_matched": n_matched, "n_reporting": int(n_rep), "limited": limited, "limit": limit,
+         "basis": "latest" if latest else "max"}, meta,
     )
     if status == "empty":
         r.notices.append("이 범위·기간에는 정상 숫자 관측이 있는 굴뚝이 없습니다.")
     if limited:
-        r.notices.append(f"해당하는 굴뚝이 많아 비율이 높은 {limit}곳만 보여 드립니다.")
+        r.notices.append(f"해당하는 굴뚝 {n_matched}곳 중 비율이 높은 {limit}곳만 보여 드립니다.")
     if any(x["extreme"] for x in out_rows):
         r.notices.append(EXTREME_NOTE)
     return r

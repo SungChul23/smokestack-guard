@@ -130,8 +130,8 @@ def test_all_branches_fit_tool_args(card):
     assert ran, f"{card['id']}: 실행되는 조합이 하나도 없다"
 
 
-def test_presets_and_drawer_actions_prepare():
-    for p in [*CAT.presets, *CAT.drawer_actions]:
+def test_starters_and_drawer_cards_prepare():
+    for p in [*CAT.starters, *CAT.drawer.values()]:
         r = C.prepare({"card": p["card"], "args": with_target(p["args"])})
         assert r.status == "ok", (p["id"], r.notices)
 
@@ -139,6 +139,9 @@ def test_presets_and_drawer_actions_prepare():
 # ── 3·4. 모델 쪽 ─────────────────────────────────────────────
 def test_llm_tool_list_unchanged():
     # 2026-12-01 갱신: 화면 선택 대상(stack_selected·site_selected, prompt 규칙 3)을 모델 범위에 더했다.
+    # 2026-12-01 갱신: request_form에 known(질문에서 말한 값 → 폼에 고정)을 더했다.
+    # 2026-12-02 갱신: request_form 카드 선택지에 카드 전용 카드(비교·밤사이·초과 이력·성적표·보고 등)를 더했다(R1 기능 맞추기).
+    # 2026-12-02 갱신: value·stack_summary·trend·site_view·reception 설명에 '언제 쓰는지'와 이웃 도구와의 경계를 적었다(어려운 문항 57개: 38 → 57, 로컬 브릿지).
     # 도구 선택 정확도는 아직 다시 재지 않았다 — 실제 Haiku 평가(scripts/eval_toolcall) 때 이 변경도 함께 잰다.
     now = json.loads(json.dumps(build_tools(), ensure_ascii=False, sort_keys=True))
     before = json.loads((FIX / "llm_tools_snapshot.json").read_text(encoding="utf-8"))
@@ -228,3 +231,27 @@ def test_screen_plans_run(plan):
     r = C.prepare(plan)
     assert r.status == "ok", r.notices
     assert set(r.args) <= tool_args(r.tool)
+
+
+# ── R1: 입력창과 카드가 아는 기능을 맞춘다(2026-12-02) ─────────
+def test_not_ready_list_comes_from_waiting_cards():
+    """규칙 11의 '준비 중' 목록 = 카탈로그의 대기 카드. 카드로 되는 기능(비교·성적표·보고)은 준비 중이라고 하지 않는다."""
+    from app.prompt import SYSTEM
+
+    rule11 = next(line for line in SYSTEM.splitlines() if line.startswith("11."))
+    waiting = C.waiting_titles(CAT)
+    assert waiting and all(w in rule11 for w in waiting)
+    head = rule11.split("을 물으면")[0]  # 준비 중 목록 부분
+    for ready in ("비교", "성적표", "리포트", "초과 횟수"):
+        assert ready not in head, ready
+
+
+def test_request_form_can_open_every_card_only_feature():
+    from app.tools.llm_schema import build_tools
+    from app.tools.plan_call import HANDLERS
+
+    spec = next(t["toolSpec"] for t in build_tools() if t["toolSpec"]["name"] == "request_form")
+    enum = set(spec["inputSchema"]["json"]["properties"]["card"]["enum"])
+    only = {c["id"] for c in C.form_only_cards(CAT, set(HANDLERS))}
+    assert {"compare", "overnight", "exceed", "month_card", "report", "complaint", "signal"} <= only <= enum
+    assert all(i in spec["description"] for i in only)  # 모델이 어떤 기능인지 알 수 있게 설명에 id·제목이 있다
