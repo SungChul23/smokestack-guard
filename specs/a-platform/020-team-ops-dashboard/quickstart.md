@@ -66,9 +66,9 @@ GROUP BY 1;
 ```sql
 -- Athena (작업 그룹 tms-ops)
 SELECT target_date, expected, missing_count, missing_rate FROM tms_ops.collect_daily ORDER BY target_date DESC LIMIT 7;   -- 원본 report.json과 같다
-SELECT dt, kind, data_source, result, rows, n_violations FROM tms_ops.pipeline_run WHERE dt >= '2026-12-01';            -- silver2/_runs 기록과 같다
-SELECT day, event, n, n_blocked FROM tms_ops.agent_daily ORDER BY day DESC;                                                -- 102 배포 전이면 0행
-SELECT day, sum(cost_usd) FROM tms_ops.cost_daily GROUP BY day ORDER BY day DESC LIMIT 7;                                 -- 비용 탐색기(크레딧 전)와 같다
+SELECT dt, kind, data_source, result, row_count, n_violations FROM tms_ops.pipeline_run WHERE dt >= '2026-12-01';            -- silver2/_runs 기록과 같다
+SELECT activity_date, event, n, n_blocked, n_error FROM tms_ops.agent_daily ORDER BY activity_date DESC;                                                -- 102 배포 전이면 0행
+SELECT cost_date, sum(cost_usd) FROM tms_ops.cost_daily GROUP BY cost_date ORDER BY cost_date DESC LIMIT 7;                                 -- 비용 탐색기(크레딧 전)와 같다
 ```
 
 | 확인 | 기대 |

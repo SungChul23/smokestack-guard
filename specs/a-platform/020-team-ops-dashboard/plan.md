@@ -58,7 +58,7 @@
 | 주체 | 권한 | 범위 | 이유 |
 |---|---|---|---|
 | VPC 연결 실행 역할 `tms-quick-vpc` (신뢰: `quicksight.amazonaws.com`) | `ec2:DescribeSecurityGroups`, `ec2:DescribeSubnets` | `*` (Describe는 리소스 지정 불가) | 서브넷·SG 확인 |
-| 같음 | `ec2:CreateNetworkInterface`, `ec2:DeleteNetworkInterface`, `ec2:ModifyNetworkInterfaceAttribute` | 우리 VPC의 서브넷 2개·보안 그룹 `tms-quick`·network-interface | QNI 만들기 (문서 예시는 `*`. 좁혀 보고 안 되면 문서대로 `*`) |
+| 같음 | `ec2:CreateNetworkInterface`, `ec2:DeleteNetworkInterface`, `ec2:ModifyNetworkInterfaceAttribute` | `*` (구현 때 문서 예시 그대로 둠. 좁혔다 연결 생성이 실패하면 원인 찾기가 어렵다. 인터페이스는 지정한 서브넷·보안 그룹에만 생김) | QNI 만들기 |
 | `aws-quicksight-secretsmanager-role-v0` (Quick이 만듦, 콘솔) | `secretsmanager:GetSecretValue` | 비밀 1개 | 데이터 소스 인증 |
 | DB `tms_ops_reader` | `USAGE ON SCHEMA ml`, 뷰 5개 `SELECT` | — | 현황판 읽기 |
 | 수집 Lambda `tms-ops-collect` | `s3:GetObject`, `s3:ListBucket`(prefix 조건) | 원본 버킷 `reports/missing_rate/*`, `silver2/_runs/*`만 | B·C 기록 읽기(쓰기 없음, 원칙 I) |

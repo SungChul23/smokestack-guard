@@ -178,7 +178,7 @@ S3 실행 기록·서버 로그·비용 탐색기 → tms-ops-collect(매일) �
 | `table_name` | string | `table` |
 | `result` | string | `result` (`succeeded`·`failed`·`passed`·`violated` 등 원본 값 그대로) |
 | `range_start`, `range_end` | date | `range.start`, `range.end` |
-| `rows` | bigint | `rows` |
+| `row_count` | bigint | `rows` (Athena 키워드와 겹치지 않게 이름을 바꿈) |
 | `duplicate_keys` | int | `duplicate_keys` (Silver만, 없으면 null) |
 | `n_violations` | int | `violations` 길이 (검사만, 없으면 null) |
 | `mode` | string | `mode` (검사: `observe`·`enforce`, 없으면 null) |
@@ -191,21 +191,23 @@ S3 실행 기록·서버 로그·비용 탐색기 → tms-ops-collect(매일) �
 
 ### `tms_ops.agent_daily` — 에이전트 (D)
 
-| 칸 | 형 | 정의 (Logs Insights `/tms/app/agent`, `log_type = "activity"`, 전날 KST 00:00~24:00) |
+| 칸 | 형 | 정의 (Logs Insights `/tms/app/agent`, `log_type = "activity"`, 그날 KST 00:00~24:00) |
 |---|---|---|
-| `day` | date | KST 날짜 |
-| `event` | string | `agent_ask` · `agent_guard` |
+| `activity_date` | date | KST 날짜 |
+| `event` | string | `agent_ask`(질문 한 건) · `agent_guard`(가드 1·2차가 막거나 감지한 것) |
 | `n` | int | 건수 |
-| `n_blocked` | int | `agent_guard` 중 차단(필드 이름은 102 `activity_log` 호출부에 맞춤) |
-| `latency_ms_avg`, `latency_ms_p95` | double | `agent_ask`의 응답 시간 필드(102 `chat.py`에 맞춤, 없으면 null) |
+| `n_blocked` | int | `agent_ask`의 `status = blocked` + `agent_guard`의 `action = BLOCKED` |
+| `n_error` | int | `agent_ask`의 `status = error` |
+| `latency_ms_avg`, `latency_ms_p95` | double | 필드 `ms`: `agent_ask`는 질문 한 건 처리 시간, `agent_guard`는 가드레일 처리 시간 |
 
+- 칸 이름은 D 102 브랜치 `chat.py`(`_emit_ask_log`)·`guardrail.py`(`guard_log`)에서 확인했다(T044, 2026-12-02). 질문·답 문장은 읽지 않는다.
 - 102가 배포되기 전에는 행이 없다. 14일이 지난 날짜는 다시 만들 수 없다.
 
 ### `tms_ops.cost_daily` — 비용 (A)
 
 | 칸 | 형 | 정의 (비용 탐색기, 전날) |
 |---|---|---|
-| `day` | date | 날짜(비용 탐색기 기준 UTC 날짜) |
+| `cost_date` | date | 날짜(비용 탐색기 기준 UTC 날짜) |
 | `service` | string | 서비스 이름 |
 | `cost_usd` | double | `UnblendedCost`, 크레딧·환불 제외 |
 
