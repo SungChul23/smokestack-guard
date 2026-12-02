@@ -104,6 +104,9 @@ resource "aws_quicksight_refresh_schedule" "rds" {
 
   schedule {
     refresh_type = "INCREMENTAL_REFRESH"
+    # 추론(:20·:50 시작, 3분 안팎)이 RDS에 저장한 뒤 가져오도록 :26·:56에 맞춘다.
+    # 처음에는 만든 시각 기준(:21·:51)이라 매번 저장 1~2분 전에 돌아 한 회차씩 늦게 보였다(2026-12-02)
+    start_after_date_time = "2026-12-02T09:26:00" # UTC로 저장된다(= KST 18:26). 분(:26)만 의미 있다
     schedule_frequency {
       interval = var.refresh_interval
       timezone = "Asia/Seoul"
