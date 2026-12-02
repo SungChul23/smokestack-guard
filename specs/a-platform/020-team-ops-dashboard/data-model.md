@@ -143,7 +143,7 @@ S3 실행 기록·서버 로그·비용 탐색기 → tms-ops-collect(매일) �
 | 로그인 | 비밀번호(IAM 인증 아님, research R3). 비밀번호는 사람이 `ALTER ROLE`로 넣고 같은 값을 Secrets Manager 비밀에 넣는다 |
 | 권한 | `USAGE ON SCHEMA ml`, 위 뷰 5개 `SELECT`만. 원본 테이블·다른 스키마 권한 없음 |
 | 읽기 전용 강제 | `ALTER ROLE tms_ops_reader SET default_transaction_read_only = on` (권한이 실수로 늘어도 쓰기 실패, SC-003) |
-| 연결 수 | `CONNECTION LIMIT 5` |
+| 연결 수 | `CONNECTION LIMIT 20` (011에서 5로 시작했으나 데이터셋 5개가 동시에 처음 가져오기를 하며 넘쳐 012에서 20으로 올림, 2026-12-02) |
 | 만들기 | 마이그레이션은 `CREATE ROLE … LOGIN`만(비밀번호 없음 → 로그인 불가 상태로 시작) |
 
 - 뷰는 마이그레이션 실행 계정(관리자) 소유라 원본 테이블 권한 없이 뷰만 읽을 수 있다.
