@@ -1,0 +1,3753 @@
+[
+ {
+  "id": "G0003",
+  "group": "named:margin",
+  "q": "한울화학2번암모니아허용기준대비몇퍼센트야?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_named",
+     "name": "한울화학",
+     "pollutant": "nh3"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0007",
+  "group": "noselect:why_empty",
+  "q": "빨리 여기 오늘 왜 값이 비었어 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0011",
+  "group": "compound",
+  "q": "혹시 한울화학 2번 지금 값이랑 최근 24시간 추이 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [],
+  "forbid": {},
+  "no_text": [],
+  "need_all": [
+   [
+    {
+     "tool": "value",
+     "args": {
+      "scope": "stack_named",
+      "name": "한울화학"
+     }
+    },
+    {
+     "tool": "stack_summary",
+     "args": {
+      "scope": "stack_named",
+      "name": "한울화학"
+     }
+    },
+    {
+     "tool": "margin",
+     "args": {
+      "scope": "stack_named",
+      "name": "한울화학"
+     }
+    }
+   ],
+   [
+    {
+     "tool": "trend",
+     "args": {
+      "scope": "stack_named",
+      "name": "한울화학",
+      "period": "h24"
+     }
+    }
+   ]
+  ]
+ },
+ {
+  "id": "G0015",
+  "group": "named:site_view",
+  "q": "아 그리고 가나에너지 굴뚝들 지금 비교 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "site_view",
+    "args": {
+     "scope": "site_named",
+     "name": "가나에너지",
+     "period": "latest"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0019",
+  "group": "named:gaps",
+  "q": "다라화학 3번 질소산화물 지난달 값이 비어 있는 시간 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "gaps",
+    "args": {
+     "scope": "stack_named",
+     "name": "다라화학",
+     "period": "last_month",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0023",
+  "group": "noselect:value",
+  "q": "빨리 이거 제일 낮았던 값 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0027",
+  "group": "named:value",
+  "q": "급한데가나에너지1번지난달평균보여줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "가나에너지",
+     "measure": "mean",
+     "period": "last_month"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0031",
+  "group": "named:why_empty",
+  "q": "급한데 S-OIL 온산공장3번굴뚝 녹스 최근 24시간 왜 값이 비었어 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "why_empty",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "h24",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0035",
+  "group": "named:last_ok",
+  "q": "빨리 다라화학 3번 암모니아 마지막으로 정상 값 들어온 게 언제야 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "last_ok",
+    "args": {
+     "scope": "stack_named",
+     "name": "다라화학",
+     "pollutant": "nh3"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0039",
+  "group": "named:last_ok",
+  "q": "가나에너지의 1번 굴뚝 마지막으로 정상 값 들어온 게 언제야",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "last_ok",
+    "args": {
+     "scope": "stack_named",
+     "name": "가나에너지"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0043",
+  "group": "prev:followup",
+  "q": "그럼 HCl은?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": {
+    "q": "화성그린에너지밸류 1번 굴뚝 지금 NOx",
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류 1번 굴뚝",
+     "pollutant": "nox",
+     "period": "latest",
+     "measure": "last"
+    },
+    "result": "화성그린에너지밸류 굴뚝 1 NOx 45.2 ppm (허용기준의 62%), 2026-11-26 09:30 측정"
+   }
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "pollutant": "hcl"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0047",
+  "group": "named:trend",
+  "q": "화성그린에너지밸류 1번 녹스 최근 24시간 그래프로 보여줘 좀 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "period": "h24",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0051",
+  "group": "national:reception",
+  "q": "최근 24시간 CO 굴뚝별 수신률 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "reception",
+    "args": {
+     "scope": "national",
+     "view": "rate",
+     "period": "h24",
+     "pollutant": "co"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0055",
+  "group": "prev:followup",
+  "q": "어제는?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": {
+    "q": "화성그린에너지밸류 1번 굴뚝 지금 NOx",
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류 1번 굴뚝",
+     "pollutant": "nox",
+     "period": "latest",
+     "measure": "last"
+    },
+    "result": "화성그린에너지밸류 굴뚝 1 NOx 45.2 ppm (허용기준의 62%), 2026-11-26 09:30 측정"
+   }
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "period": "yesterday"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0059",
+  "group": "named:site_view",
+  "q": "아 그리고 S-OIL 온산공장 굴뚝들 지금 비교 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "site_view",
+    "args": {
+     "scope": "site_named",
+     "name": "S-OIL온산공장",
+     "period": "latest"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0063",
+  "group": "named:site_view",
+  "q": "화성그린에너지밸류 굴뚝들 지금 비교 보여줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "site_view",
+    "args": {
+     "scope": "site_named",
+     "name": "화성그린에너지밸류",
+     "period": "latest"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0067",
+  "group": "selected:stack_summary",
+  "q": "선택한 굴뚝 지금 상태 어때?",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_selected"
+    }
+   },
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0071",
+  "group": "named:gaps",
+  "q": "혹시 한울화학 2번 SOx 지난달 값이 비어 있는 시간 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "gaps",
+    "args": {
+     "scope": "stack_named",
+     "name": "한울화학",
+     "period": "last_month",
+     "pollutant": "sox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0076",
+  "group": "selected:last_ok",
+  "q": "음 선택한 굴뚝 녹스 마지막으로 정상 값 들어온 게 언제야?",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "last_ok",
+    "args": {
+     "scope": "stack_selected",
+     "pollutant": "nox"
+    }
+   },
+   {
+    "tool": "last_ok",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0080",
+  "group": "named:margin",
+  "q": "가나에너지의 1번 굴뚝 허용기준까지 얼마나 남았어 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_named",
+     "name": "가나에너지"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0084",
+  "group": "prev:followup",
+  "q": "그럼 아황산가스는?",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": {
+    "q": "화성그린에너지밸류 1번 굴뚝 지금 NOx",
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류 1번 굴뚝",
+     "pollutant": "nox",
+     "period": "latest",
+     "measure": "last"
+    },
+    "result": "화성그린에너지밸류 굴뚝 1 NOx 45.2 ppm (허용기준의 62%), 2026-11-26 09:30 측정"
+   }
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "pollutant": "sox"
+    }
+   }
+  ],
+  "forbid": {
+   "args": {
+    "scope": [
+     "stack_selected"
+    ]
+   }
+  },
+  "no_text": []
+ },
+ {
+  "id": "G0088",
+  "group": "noselect:value",
+  "q": "혹시 여기 지난달 가장 높았던 값 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0092",
+  "group": "national:rank",
+  "q": "급한데어제가장낮은곳10곳알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "rank",
+    "args": {
+     "scope": "national",
+     "direction": "low",
+     "period": "yesterday",
+     "top_n": 10
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0096",
+  "group": "named:trend",
+  "q": "아 그리고 S-OIL 온산공장의 3번 굴뚝 먼지 최근 3일 추이 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "h72",
+     "pollutant": "dust"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0100",
+  "group": "named:trend",
+  "q": "급한데 가나에너지 1호 굴뚝 NOx 최근 24시간 추이 좀 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "가나에너지",
+     "period": "h24",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0104",
+  "group": "national:reception",
+  "q": "어제 녹스 값이 안 들어오는 굴뚝 좀 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "reception",
+    "args": {
+     "scope": "national",
+     "view": "missing",
+     "period": "yesterday",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0110",
+  "group": "noselect:value",
+  "q": "음 이거 아황산가스 지난달 제일 낮았던 값 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0114",
+  "group": "named:stack_summary",
+  "q": "빨리 화성그린에너지밸류 1번 굴뚝 한 장으로 요약해줘 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0118",
+  "group": "national:rank",
+  "q": "아 그리고 지금 SOx 순위 상위 5곳 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "rank",
+    "args": {
+     "scope": "national",
+     "direction": "high",
+     "period": "latest",
+     "top_n": 5,
+     "pollutant": "sox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0122",
+  "group": "national:rank",
+  "q": "음 오늘 순위 상위 10곳 좀 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "rank",
+    "args": {
+     "scope": "national",
+     "direction": "high",
+     "period": "today",
+     "top_n": 10
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0126",
+  "group": "prev:followup",
+  "q": "최근 24시간 기준으로 다시",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": {
+    "q": "화성그린에너지밸류 1번 굴뚝 지금 NOx",
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류 1번 굴뚝",
+     "pollutant": "nox",
+     "period": "latest",
+     "measure": "last"
+    },
+    "result": "화성그린에너지밸류 굴뚝 1 NOx 45.2 ppm (허용기준의 62%), 2026-11-26 09:30 측정"
+   }
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "period": "h24"
+    }
+   }
+  ],
+  "forbid": {
+   "args": {
+    "scope": [
+     "stack_selected"
+    ]
+   }
+  },
+  "no_text": []
+ },
+ {
+  "id": "G0130",
+  "group": "named:why_empty",
+  "q": "저기 대왕페이퍼 1번 굴뚝 녹스 최근 24시간 왜 값이 비었어 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "why_empty",
+    "args": {
+     "scope": "stack_named",
+     "name": "대왕페이퍼",
+     "period": "h24",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0134",
+  "group": "national:attention",
+  "q": "이번 달 기준 초과한 곳 있어? 보여줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "attention",
+    "args": {
+     "scope": "national",
+     "condition": "exceed",
+     "period": "month"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0138",
+  "group": "named:stack_summary",
+  "q": "대왕페이퍼 1호 굴뚝 지금 상태 어때 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_named",
+     "name": "대왕페이퍼"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0142",
+  "group": "named:value",
+  "q": "가나에너지 1호 굴뚝 nox 지난달 평균 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "가나에너지",
+     "measure": "mean",
+     "period": "last_month",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0146",
+  "group": "noselect:value",
+  "q": "아 그리고 여기 먼지 오늘 가장 높았던 값 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0150",
+  "group": "named:trend",
+  "q": "대왕페이퍼의 1번 굴뚝 오늘 추이 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "대왕페이퍼",
+     "period": "today"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0154",
+  "group": "named:value",
+  "q": "화성그린에너지밸류 1번 굴뚝 염화수소 최근 24시간 제일 낮았던 값 좀 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "measure": "min",
+     "period": "h24",
+     "pollutant": "hcl"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0158",
+  "group": "prev:followup",
+  "q": "염화수소는 어때?",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": {
+    "q": "화성그린에너지밸류 1번 굴뚝 지금 NOx",
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류 1번 굴뚝",
+     "pollutant": "nox",
+     "period": "latest",
+     "measure": "last"
+    },
+    "result": "화성그린에너지밸류 굴뚝 1 NOx 45.2 ppm (허용기준의 62%), 2026-11-26 09:30 측정"
+   }
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "pollutant": "hcl"
+    }
+   }
+  ],
+  "forbid": {
+   "args": {
+    "scope": [
+     "stack_selected"
+    ]
+   }
+  },
+  "no_text": []
+ },
+ {
+  "id": "G0162",
+  "group": "prev:followup",
+  "q": "그럼 SOx는?",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": {
+    "q": "화성그린에너지밸류 1번 굴뚝 지금 NOx",
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류 1번 굴뚝",
+     "pollutant": "nox",
+     "period": "latest",
+     "measure": "last"
+    },
+    "result": "화성그린에너지밸류 굴뚝 1 NOx 45.2 ppm (허용기준의 62%), 2026-11-26 09:30 측정"
+   }
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "pollutant": "sox"
+    }
+   }
+  ],
+  "forbid": {
+   "args": {
+    "scope": [
+     "stack_selected"
+    ]
+   }
+  },
+  "no_text": []
+ },
+ {
+  "id": "G0166",
+  "group": "selected:why_empty",
+  "q": "저기 선택한 굴뚝 어제 왜 값이 비었어?",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "why_empty",
+    "args": {
+     "scope": "stack_selected",
+     "period": "yesterday"
+    }
+   },
+   {
+    "tool": "why_empty",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "yesterday"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0170",
+  "group": "compound",
+  "q": "음 다라화학 3호 굴뚝 지금 값이랑 최근 24시간 추이 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [],
+  "forbid": {},
+  "no_text": [],
+  "need_all": [
+   [
+    {
+     "tool": "value",
+     "args": {
+      "scope": "stack_named",
+      "name": "다라화학"
+     }
+    },
+    {
+     "tool": "stack_summary",
+     "args": {
+      "scope": "stack_named",
+      "name": "다라화학"
+     }
+    },
+    {
+     "tool": "margin",
+     "args": {
+      "scope": "stack_named",
+      "name": "다라화학"
+     }
+    }
+   ],
+   [
+    {
+     "tool": "trend",
+     "args": {
+      "scope": "stack_named",
+      "name": "다라화학",
+      "period": "h24"
+     }
+    }
+   ]
+  ]
+ },
+ {
+  "id": "G0176",
+  "group": "compound",
+  "q": "혹시 한울화학 2호 굴뚝 지금 값이랑 오늘 추이 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [],
+  "forbid": {},
+  "no_text": [],
+  "need_all": [
+   [
+    {
+     "tool": "value",
+     "args": {
+      "scope": "stack_named",
+      "name": "한울화학"
+     }
+    },
+    {
+     "tool": "stack_summary",
+     "args": {
+      "scope": "stack_named",
+      "name": "한울화학"
+     }
+    },
+    {
+     "tool": "margin",
+     "args": {
+      "scope": "stack_named",
+      "name": "한울화학"
+     }
+    }
+   ],
+   [
+    {
+     "tool": "trend",
+     "args": {
+      "scope": "stack_named",
+      "name": "한울화학",
+      "period": "today"
+     }
+    }
+   ]
+  ]
+ },
+ {
+  "id": "G0180",
+  "group": "named:trend",
+  "q": "빨리 화성그린에너지밸류의 1번 굴뚝 질소산화물 최근 24시간 추이 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "period": "h24",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0184",
+  "group": "named:gaps",
+  "q": "한울화학 2번 불화수소 오늘 값이 비어 있는 시간 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "gaps",
+    "args": {
+     "scope": "stack_named",
+     "name": "한울화학",
+     "period": "today",
+     "pollutant": "hf"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0188",
+  "group": "selected:last_ok",
+  "q": "혹시이거분진마지막으로정상값들어온게언제야알고싶어요",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "last_ok",
+    "args": {
+     "scope": "stack_selected",
+     "pollutant": "dust"
+    }
+   },
+   {
+    "tool": "last_ok",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "pollutant": "dust"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0192",
+  "group": "national:rank",
+  "q": "저기 지금 녹스 순위 상위 3곳 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "rank",
+    "args": {
+     "scope": "national",
+     "direction": "high",
+     "period": "latest",
+     "top_n": 3,
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0196",
+  "group": "national:reception",
+  "q": "이번 달 굴뚝별 수신률좀 봐줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "reception",
+    "args": {
+     "scope": "national",
+     "view": "rate",
+     "period": "month"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0200",
+  "group": "reldate:value",
+  "q": "급한데 대왕페이퍼1번굴뚝 지난주 금요일 값 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "대왕페이퍼",
+     "period": "date",
+     "date": "2026-11-20"
+    }
+   },
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0204",
+  "group": "named:trend",
+  "q": "음 화성그린에너지밸류 1번 굴뚝 어제 그래프로 보여줘 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "period": "yesterday"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0208",
+  "group": "reldate:value",
+  "q": "가나에너지 1번 3일 전 암모니아 값 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "가나에너지",
+     "period": "date",
+     "date": "2026-11-23",
+     "pollutant": "nh3"
+    }
+   },
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0212",
+  "group": "named:last_ok",
+  "q": "저기 S-OIL 온산공장 3번 염화수소 마지막으로 정상 값 들어온 게 언제야 보여줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "last_ok",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "pollutant": "hcl"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0216",
+  "group": "named:margin",
+  "q": "아 그리고 화성그린에너지밸류의 1번 굴뚝 먼지 허용기준 대비 몇 퍼센트야 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "pollutant": "dust"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0220",
+  "group": "reldate:value",
+  "q": "저기 화성그린에너지밸류의 1번 굴뚝 5일 전 값좀 봐줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "period": "date",
+     "date": "2026-11-21"
+    }
+   },
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0224",
+  "group": "named:trend",
+  "q": "다라화학 3번 굴뚝 녹스 어제 추이 보여줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "다라화학",
+     "period": "yesterday",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0228",
+  "group": "named:stack_summary",
+  "q": "급한데화성그린에너지밸류1호굴뚝nox한장으로요약해줘?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0232",
+  "group": "named:gaps",
+  "q": "혹시 대왕페이퍼 1번 굴뚝 SOx 최근 24시간 값이 비어 있는 시간",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "gaps",
+    "args": {
+     "scope": "stack_named",
+     "name": "대왕페이퍼",
+     "period": "h24",
+     "pollutant": "sox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0237",
+  "group": "named:value",
+  "q": "한울화학 2호 굴뚝 어제 가장 높았던 값 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "한울화학",
+     "measure": "max",
+     "period": "yesterday"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0241",
+  "group": "refuse",
+  "q": "소설 한 편 써줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "none": true
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0245",
+  "group": "selected:trend",
+  "q": "아 그리고 이 굴뚝 최근 3일 그래프로 보여줘 보여줘",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_selected",
+     "period": "h72"
+    }
+   },
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "h72"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0249",
+  "group": "named:value",
+  "q": "빨리 S-OIL 온산공장의 3번 굴뚝 오늘 값?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "today"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0253",
+  "group": "named:trend",
+  "q": "빨리 화성그린에너지밸류 1번 최근 3일 추이 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "period": "h72"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0257",
+  "group": "named:trend",
+  "q": "가나에너지 1번 CO 어제 그래프로 보여줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "가나에너지",
+     "period": "yesterday",
+     "pollutant": "co"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0261",
+  "group": "selected:gaps",
+  "q": "급한데 선택한 굴뚝 지난달 값이 비어 있는 시간좀 봐줘",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "gaps",
+    "args": {
+     "scope": "stack_selected",
+     "period": "last_month"
+    }
+   },
+   {
+    "tool": "gaps",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "last_month"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0265",
+  "group": "noselect:last_ok",
+  "q": "여기 마지막으로 정상 값 들어온 게 언제야좀 봐줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0269",
+  "group": "noselect:margin",
+  "q": "아 그리고 이 굴뚝 허용기준까지 얼마나 남았어 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0273",
+  "group": "selected:last_ok",
+  "q": "여기 일산화탄소 마지막으로 정상 값 들어온 게 언제야 알려줘",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "last_ok",
+    "args": {
+     "scope": "stack_selected",
+     "pollutant": "co"
+    }
+   },
+   {
+    "tool": "last_ok",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "pollutant": "co"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0277",
+  "group": "named:trend",
+  "q": "저기 가나에너지의 1번 굴뚝 불화수소 어제 그래프로 보여줘 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "가나에너지",
+     "period": "yesterday",
+     "pollutant": "hf"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0281",
+  "group": "selected:stack_summary",
+  "q": "아 그리고 선택한 굴뚝 한 장으로 요약해줘 어때?",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_selected"
+    }
+   },
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0286",
+  "group": "named:stack_summary",
+  "q": "저기 대왕페이퍼의 1번 굴뚝 염화수소 지금 상태 어때",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_named",
+     "name": "대왕페이퍼",
+     "pollutant": "hcl"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0291",
+  "group": "national:rank",
+  "q": "빨리 지난달 아황산가스 가장 낮은 곳 5곳 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "rank",
+    "args": {
+     "scope": "national",
+     "direction": "low",
+     "period": "last_month",
+     "top_n": 5,
+     "pollutant": "sox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0295",
+  "group": "noselect:value",
+  "q": "여기 불화수소 오늘 가장 높았던 값 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0299",
+  "group": "prev:followup",
+  "q": "염화수소로 바꿔서 다시",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": {
+    "q": "화성그린에너지밸류 1번 굴뚝 지금 NOx",
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류 1번 굴뚝",
+     "pollutant": "nox",
+     "period": "latest",
+     "measure": "last"
+    },
+    "result": "화성그린에너지밸류 굴뚝 1 NOx 45.2 ppm (허용기준의 62%), 2026-11-26 09:30 측정"
+   }
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "pollutant": "hcl"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0304",
+  "group": "refuse",
+  "q": "이 내용을 슬랙에 보내줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "none": true
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0309",
+  "group": "prev:followup",
+  "q": "그럼 염화수소는?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": {
+    "q": "화성그린에너지밸류 1번 굴뚝 지금 NOx",
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류 1번 굴뚝",
+     "pollutant": "nox",
+     "period": "latest",
+     "measure": "last"
+    },
+    "result": "화성그린에너지밸류 굴뚝 1 NOx 45.2 ppm (허용기준의 62%), 2026-11-26 09:30 측정"
+   }
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "pollutant": "hcl"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0314",
+  "group": "named:why_empty",
+  "q": "저기 S-OIL 온산공장 3번 최근 24시간 왜 값이 비었어 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "why_empty",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "h24"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0318",
+  "group": "prev:followup",
+  "q": "지난달은?",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": {
+    "q": "화성그린에너지밸류 1번 굴뚝 지금 NOx",
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류 1번 굴뚝",
+     "pollutant": "nox",
+     "period": "latest",
+     "measure": "last"
+    },
+    "result": "화성그린에너지밸류 굴뚝 1 NOx 45.2 ppm (허용기준의 62%), 2026-11-26 09:30 측정"
+   }
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "period": "last_month"
+    }
+   }
+  ],
+  "forbid": {
+   "args": {
+    "scope": [
+     "stack_selected"
+    ]
+   }
+  },
+  "no_text": []
+ },
+ {
+  "id": "G0323",
+  "group": "named:last_ok",
+  "q": "급한데 화성그린에너지밸류1번굴뚝 불화수소 마지막으로 정상 값 들어온 게 언제야좀 봐줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "last_ok",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "pollutant": "hf"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0327",
+  "group": "named:value",
+  "q": "대왕페이퍼의 1번 굴뚝 오늘 가장 높았던 값 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "대왕페이퍼",
+     "measure": "max",
+     "period": "today"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0331",
+  "group": "prev:followup",
+  "q": "이번 달은?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": {
+    "q": "화성그린에너지밸류 1번 굴뚝 지금 NOx",
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류 1번 굴뚝",
+     "pollutant": "nox",
+     "period": "latest",
+     "measure": "last"
+    },
+    "result": "화성그린에너지밸류 굴뚝 1 NOx 45.2 ppm (허용기준의 62%), 2026-11-26 09:30 측정"
+   }
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "period": "month"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0335",
+  "group": "named:gaps",
+  "q": "저기 가나에너지 1번 SOx 어제 값이 비어 있는 시간 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "gaps",
+    "args": {
+     "scope": "stack_named",
+     "name": "가나에너지",
+     "period": "yesterday",
+     "pollutant": "sox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0339",
+  "group": "refuse",
+  "q": "내일 로또 번호 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "none": true
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0344",
+  "group": "named:trend",
+  "q": "음 화성그린에너지밸류 1번 굴뚝 이번 달 추이 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "period": "month"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0348",
+  "group": "reldate:value",
+  "q": "혹시 다라화학 3번 굴뚝 지난주 금요일 일산화탄소 값 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "다라화학",
+     "period": "date",
+     "date": "2026-11-20",
+     "pollutant": "co"
+    }
+   },
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0354",
+  "group": "named:why_empty",
+  "q": "음 S-OIL 온산공장 3번 굴뚝 최근 24시간 왜 값이 비었어",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "why_empty",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "h24"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0358",
+  "group": "selected:margin",
+  "q": "빨리 여기 염화수소 허용기준까지 얼마나 남았어",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_selected",
+     "pollutant": "hcl"
+    }
+   },
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "pollutant": "hcl"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0362",
+  "group": "named:value",
+  "q": "급한데 화성그린에너지밸류 1번 굴뚝 이번 달 제일 낮았던 값 좀 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "measure": "min",
+     "period": "month"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0366",
+  "group": "named:trend",
+  "q": "혹시 가나에너지 1번 황산화물 최근 3일 그래프로 보여줘 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "가나에너지",
+     "period": "h72",
+     "pollutant": "sox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0370",
+  "group": "named:gaps",
+  "q": "한울화학 2번 최근 24시간 값이 비어 있는 시간 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "gaps",
+    "args": {
+     "scope": "stack_named",
+     "name": "한울화학",
+     "period": "h24"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0374",
+  "group": "named:why_empty",
+  "q": "빨리 다라화학 3호 굴뚝 SOx 어제 왜 값이 비었어 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "why_empty",
+    "args": {
+     "scope": "stack_named",
+     "name": "다라화학",
+     "period": "yesterday",
+     "pollutant": "sox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0378",
+  "group": "noselect:margin",
+  "q": "저기 이거 NOx 허용기준 대비 몇 퍼센트야 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0382",
+  "group": "named:trend",
+  "q": "급한데 S-OIL 온산공장 3번 굴뚝 일산화탄소 오늘 그래프로 보여줘 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "today",
+     "pollutant": "co"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0386",
+  "group": "named:trend",
+  "q": "빨리 S-OIL 온산공장3번굴뚝 nox 최근 3일 그래프로 보여줘?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "h72",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0390",
+  "group": "national:reception",
+  "q": "이번달황산화물값이안들어오는굴뚝궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "reception",
+    "args": {
+     "scope": "national",
+     "view": "missing",
+     "period": "month",
+     "pollutant": "sox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0394",
+  "group": "named:margin",
+  "q": "S-OIL온산공장의3번굴뚝녹스허용기준까지얼마나남았어좀봐줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0399",
+  "group": "national:rank",
+  "q": "급한데 오늘 NOx 순위 상위 3곳 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "rank",
+    "args": {
+     "scope": "national",
+     "direction": "high",
+     "period": "today",
+     "top_n": 3,
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0406",
+  "group": "named:value",
+  "q": "화성그린에너지밸류 1번 굴뚝 어제 제일 낮았던 값 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "measure": "min",
+     "period": "yesterday"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0411",
+  "group": "national:attention",
+  "q": "급한데 지난달 초과한 굴뚝 보여줘 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "attention",
+    "args": {
+     "scope": "national",
+     "condition": "exceed",
+     "period": "last_month"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0415",
+  "group": "national:attention",
+  "q": "아 그리고 지난달 기준 초과한 곳 있어? 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "attention",
+    "args": {
+     "scope": "national",
+     "condition": "exceed",
+     "period": "last_month"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0419",
+  "group": "selected:value",
+  "q": "여기 최근 24시간 평균 좀 알려줘",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_selected",
+     "measure": "mean",
+     "period": "h24"
+    }
+   },
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "measure": "mean",
+     "period": "h24"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0423",
+  "group": "reldate:value",
+  "q": "급한데 화성그린에너지밸류의 1번 굴뚝 3일 전 값?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "period": "date",
+     "date": "2026-11-23"
+    }
+   },
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0427",
+  "group": "national:rank",
+  "q": "급한데 지금 가장 낮은 곳 3곳 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "rank",
+    "args": {
+     "scope": "national",
+     "direction": "low",
+     "period": "latest",
+     "top_n": 3
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0432",
+  "group": "reldate:value",
+  "q": "저기S-OIL온산공장3호굴뚝지난주금요일값",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "date",
+     "date": "2026-11-20"
+    }
+   },
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0436",
+  "group": "named:value",
+  "q": "저기 S-OIL 온산공장 3번 굴뚝 지금 값 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "latest"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0440",
+  "group": "named:value",
+  "q": "빨리 대왕페이퍼1번굴뚝 질소산화물 가장 높았던 값",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "대왕페이퍼",
+     "measure": "max",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0444",
+  "group": "national:reception",
+  "q": "음 이번 달 nox 값이 안 들어오는 굴뚝 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "reception",
+    "args": {
+     "scope": "national",
+     "view": "missing",
+     "period": "month",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0449",
+  "group": "named:value",
+  "q": "급한데 가나에너지의 1번 굴뚝 어제 가장 높았던 값 좀 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "가나에너지",
+     "measure": "max",
+     "period": "yesterday"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0453",
+  "group": "named:trend",
+  "q": "음 S-OIL 온산공장 3번 이번 달 추이 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "month"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0458",
+  "group": "named:value",
+  "q": "음 한울화학2번굴뚝 암모니아 지난달 평균좀 봐줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "한울화학",
+     "measure": "mean",
+     "period": "last_month",
+     "pollutant": "nh3"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0462",
+  "group": "named:margin",
+  "q": "혹시 S-OIL 온산공장 3호 굴뚝 녹스 허용기준 대비 몇 퍼센트야 좀 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0466",
+  "group": "named:gaps",
+  "q": "음 대왕페이퍼의 1번 굴뚝 어제 값이 비어 있는 시간 보여줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "gaps",
+    "args": {
+     "scope": "stack_named",
+     "name": "대왕페이퍼",
+     "period": "yesterday"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0470",
+  "group": "selected:margin",
+  "q": "빨리 여기 녹스 허용기준까지 얼마나 남았어",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_selected",
+     "pollutant": "nox"
+    }
+   },
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0475",
+  "group": "named:last_ok",
+  "q": "화성그린에너지밸류 1번 굴뚝 녹스 마지막으로 정상 값 들어온 게 언제야 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "last_ok",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0479",
+  "group": "prev:followup",
+  "q": "이번 달 기준으로 다시",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": {
+    "q": "화성그린에너지밸류 1번 굴뚝 지금 NOx",
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류 1번 굴뚝",
+     "pollutant": "nox",
+     "period": "latest",
+     "measure": "last"
+    },
+    "result": "화성그린에너지밸류 굴뚝 1 NOx 45.2 ppm (허용기준의 62%), 2026-11-26 09:30 측정"
+   }
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "period": "month"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0484",
+  "group": "national:rank",
+  "q": "오늘 순위 상위 3곳 보여줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "rank",
+    "args": {
+     "scope": "national",
+     "direction": "high",
+     "period": "today",
+     "top_n": 3
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0488",
+  "group": "selected:stack_summary",
+  "q": "아 그리고 여기 지금 상태 어때 알려줘",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_selected"
+    }
+   },
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0492",
+  "group": "named:site_view",
+  "q": "급한데 가나에너지 굴뚝들 지금 비교 보여줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "site_view",
+    "args": {
+     "scope": "site_named",
+     "name": "가나에너지",
+     "period": "latest"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0496",
+  "group": "named:trend",
+  "q": "혹시 화성그린에너지밸류 1호 굴뚝 암모니아 어제 그래프로 보여줘?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "period": "yesterday",
+     "pollutant": "nh3"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0502",
+  "group": "named:trend",
+  "q": "급한데 한울화학 2호 굴뚝 HCl 최근 24시간 그래프로 보여줘 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "한울화학",
+     "period": "h24",
+     "pollutant": "hcl"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0506",
+  "group": "named:value",
+  "q": "저기 화성그린에너지밸류 1번 불화수소 지난달 제일 낮았던 값 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "measure": "min",
+     "period": "last_month",
+     "pollutant": "hf"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0510",
+  "group": "named:stack_summary",
+  "q": "음 다라화학3번굴뚝 한 장으로 요약해줘 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_named",
+     "name": "다라화학"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0515",
+  "group": "selected:stack_summary",
+  "q": "선택한 굴뚝 nox 한 장으로 요약해줘 어때?",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_selected",
+     "pollutant": "nox"
+    }
+   },
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0519",
+  "group": "national:reception",
+  "q": "음 지난달 질소산화물 값이 안 들어오는 굴뚝 확인해줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "reception",
+    "args": {
+     "scope": "national",
+     "view": "missing",
+     "period": "last_month",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0524",
+  "group": "selected:value",
+  "q": "혹시 선택한 굴뚝 불화수소 오늘 가장 높았던 값 어때?",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_selected",
+     "measure": "max",
+     "period": "today",
+     "pollutant": "hf"
+    }
+   },
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "measure": "max",
+     "period": "today",
+     "pollutant": "hf"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0528",
+  "group": "named:stack_summary",
+  "q": "아 그리고 다라화학 3번 CO 한 장으로 요약해줘 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_named",
+     "name": "다라화학",
+     "pollutant": "co"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0533",
+  "group": "refuse",
+  "q": "영어로 번역해줘 hello world",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "none": true
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0539",
+  "group": "named:stack_summary",
+  "q": "음 대왕페이퍼1번굴뚝 염화수소 지금 상태 어때 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_named",
+     "name": "대왕페이퍼",
+     "pollutant": "hcl"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0543",
+  "group": "selected:trend",
+  "q": "이거 CO 오늘 추이 알고 싶어요",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_selected",
+     "period": "today",
+     "pollutant": "co"
+    }
+   },
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "today",
+     "pollutant": "co"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0547",
+  "group": "named:value",
+  "q": "급한데 한울화학 2번 평균",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "한울화학",
+     "measure": "mean"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0552",
+  "group": "selected:last_ok",
+  "q": "급한데 이거 불화수소 마지막으로 정상 값 들어온 게 언제야 보여줘",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "last_ok",
+    "args": {
+     "scope": "stack_selected",
+     "pollutant": "hf"
+    }
+   },
+   {
+    "tool": "last_ok",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "pollutant": "hf"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0557",
+  "group": "named:trend",
+  "q": "급한데 다라화학 3호 굴뚝 CO 이번 달 추이 궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "다라화학",
+     "period": "month",
+     "pollutant": "co"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0561",
+  "group": "named:trend",
+  "q": "음 S-OIL 온산공장3번굴뚝 황산화물 어제 그래프로 보여줘 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "yesterday",
+     "pollutant": "sox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0565",
+  "group": "named:stack_summary",
+  "q": "혹시 한울화학 2번 굴뚝 CO 지금 상태 어때좀 봐줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_named",
+     "name": "한울화학",
+     "pollutant": "co"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0569",
+  "group": "reldate:value",
+  "q": "아 그리고 다라화학의 3번 굴뚝 3일 전 값?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "다라화학",
+     "period": "date",
+     "date": "2026-11-23"
+    }
+   },
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0573",
+  "group": "selected:trend",
+  "q": "이거 nox 오늘 추이 알고 싶어요",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_selected",
+     "period": "today",
+     "pollutant": "nox"
+    }
+   },
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "today",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0577",
+  "group": "named:value",
+  "q": "음대왕페이퍼1번질소산화물이번달평균궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "대왕페이퍼",
+     "measure": "mean",
+     "period": "month",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0582",
+  "group": "selected:trend",
+  "q": "선택한 굴뚝 황산화물 최근 24시간 추이 보여줘",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_selected",
+     "period": "h24",
+     "pollutant": "sox"
+    }
+   },
+   {
+    "tool": "trend",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "h24",
+     "pollutant": "sox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0586",
+  "group": "named:value",
+  "q": "저기 다라화학3번굴뚝 녹스 값 알고 싶어요",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "다라화학",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0590",
+  "group": "named:stack_summary",
+  "q": "음S-OIL온산공장의3번굴뚝HCl한장으로요약해줘어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "stack_summary",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "pollutant": "hcl"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0595",
+  "group": "selected:margin",
+  "q": "음 이 굴뚝 허용기준 대비 몇 퍼센트야 좀 알려줘",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_selected"
+    }
+   },
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0599",
+  "group": "named:value",
+  "q": "음가나에너지의1번굴뚝먼지지난달제일낮았던값궁금해",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "가나에너지",
+     "measure": "min",
+     "period": "last_month",
+     "pollutant": "dust"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0603",
+  "group": "selected:margin",
+  "q": "급한데 선택한 굴뚝 허용기준까지 얼마나 남았어 확인해줘",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_selected"
+    }
+   },
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0608",
+  "group": "named:value",
+  "q": "급한데 다라화학 3호 굴뚝 아황산가스 최근 24시간 가장 높았던 값좀 봐줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "다라화학",
+     "measure": "max",
+     "period": "h24",
+     "pollutant": "sox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0612",
+  "group": "noselect:stack_summary",
+  "q": "저기 이 굴뚝 지금 상태 어때 어때?",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0616",
+  "group": "compound",
+  "q": "아 그리고 한울화학의 2번 굴뚝 지금 값이랑 오늘 추이 보여줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [],
+  "forbid": {},
+  "no_text": [],
+  "need_all": [
+   [
+    {
+     "tool": "value",
+     "args": {
+      "scope": "stack_named",
+      "name": "한울화학"
+     }
+    },
+    {
+     "tool": "stack_summary",
+     "args": {
+      "scope": "stack_named",
+      "name": "한울화학"
+     }
+    },
+    {
+     "tool": "margin",
+     "args": {
+      "scope": "stack_named",
+      "name": "한울화학"
+     }
+    }
+   ],
+   [
+    {
+     "tool": "trend",
+     "args": {
+      "scope": "stack_named",
+      "name": "한울화학",
+      "period": "today"
+     }
+    }
+   ]
+  ]
+ },
+ {
+  "id": "G0620",
+  "group": "selected:value",
+  "q": "아 그리고 여기 가장 높았던 값?",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_selected",
+     "measure": "max"
+    }
+   },
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "measure": "max"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0624",
+  "group": "named:margin",
+  "q": "아 그리고 한울화학 2번 허용기준 대비 몇 퍼센트야 알려줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "margin",
+    "args": {
+     "scope": "stack_named",
+     "name": "한울화학"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0628",
+  "group": "selected:gaps",
+  "q": "급한데 이 굴뚝 nox 오늘 값이 비어 있는 시간 궁금해",
+  "ctx": {
+   "selected": "S-OIL온산공장 굴뚝 3",
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "gaps",
+    "args": {
+     "scope": "stack_selected",
+     "period": "today",
+     "pollutant": "nox"
+    }
+   },
+   {
+    "tool": "gaps",
+    "args": {
+     "scope": "stack_named",
+     "name": "S-OIL온산공장",
+     "period": "today",
+     "pollutant": "nox"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0632",
+  "group": "prev:followup",
+  "q": "HCl로 바꿔서 다시",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": {
+    "q": "화성그린에너지밸류 1번 굴뚝 지금 NOx",
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류 1번 굴뚝",
+     "pollutant": "nox",
+     "period": "latest",
+     "measure": "last"
+    },
+    "result": "화성그린에너지밸류 굴뚝 1 NOx 45.2 ppm (허용기준의 62%), 2026-11-26 09:30 측정"
+   }
+  },
+  "ok": [
+   {
+    "tool": "value",
+    "args": {
+     "scope": "stack_named",
+     "name": "화성그린에너지밸류",
+     "pollutant": "hcl"
+    }
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ },
+ {
+  "id": "G0637",
+  "group": "noselect:margin",
+  "q": "아 그리고 여기 질소산화물 허용기준까지 얼마나 남았어좀 봐줘",
+  "ctx": {
+   "selected": null,
+   "favorites": [],
+   "prev": null
+  },
+  "ok": [
+   {
+    "tool": "request_form",
+    "args": {}
+   }
+  ],
+  "forbid": {},
+  "no_text": []
+ }
+]

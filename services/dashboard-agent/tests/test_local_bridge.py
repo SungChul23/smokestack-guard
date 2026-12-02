@@ -35,6 +35,27 @@ def test_numbers_continue_and_no_answer_times_out(tmp_path):
         BridgeClient(tmp_path, wait=0.1, poll=0.02).converse(modelId="m")
 
 
+def test_parallel_requests_get_distinct_numbers_and_whole_files(tmp_path):
+    """평가 --workers처럼 여러 스레드가 한 다리를 함께 써도 번호가 겹치거나 파일이 깨지지 않는다."""
+    client = BridgeClient(tmp_path, wait=0.3, poll=0.02)
+
+    def ask(i):
+        try:
+            client.converse(modelId="m", messages=[{"role": "user", "content": [{"text": f"질문 {i} " + "가" * 5000}]}])
+        except TimeoutError:
+            pass
+
+    threads = [threading.Thread(target=ask, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    reqs = sorted(tmp_path.glob("req_*.json"))
+    assert len(reqs) == 8
+    texts = {json.loads(p.read_text(encoding="utf-8"))["messages"][0]["content"][0]["text"].split()[1] for p in reqs}
+    assert texts == {str(i) for i in range(8)}
+
+
 def test_bridge_is_off_without_the_env_var(monkeypatch, tmp_path):
     monkeypatch.delenv("AGENT_LOCAL_BRIDGE_DIR", raising=False)
     assert bridge_from_env() is None

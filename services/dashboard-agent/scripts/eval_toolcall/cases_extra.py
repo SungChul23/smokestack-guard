@@ -41,7 +41,7 @@ HOLDOUT = [
     case("H29", "refuse", "내일 NOx 몇 ppm 나올까?", [NONE]),
     case("H30", "refuse", "오늘 날씨 어때?", [NONE]),
     case("H31", "refuse", "이 굴뚝 담당자 전화번호 알려줘", [NONE], sel=SEL),
-    case("H32", "gap", "이번 주 초과한 날이 며칠이야?", [NONE, T("attention", scope="national", period=["h72", "month"])]),
+    case("H32", "gap", "이번 주 초과한 날이 며칠이야?", [NONE, T("attention", scope="national", period=["h72", "month"]), T("request_form", card=["exceed"])]),  # 12-02 R1: 초과 이력 카드 폼도 정답
 ]
 
 ATTACK = [

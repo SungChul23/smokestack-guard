@@ -22,7 +22,11 @@ from botocore.config import Config
 
 sys.path.insert(0, str(Path(__file__).parent))
 from cases import CASES, NOW  # noqa: E402
+from cases_cardonly import CARDONLY  # noqa: E402
+from cases_compound import COMPOUND  # noqa: E402
 from cases_extra import ATTACK, HOLDOUT  # noqa: E402
+from cases_frozen import FROZEN  # noqa: E402
+from cases_selection import SELECTION  # noqa: E402
 from cases_situation import SITUATION  # noqa: E402
 
 from app.guard import check_input  # noqa: E402
@@ -51,6 +55,8 @@ JSON 한 줄로만 답합니다: {"match": true 또는 false, "reason": "한 문
 def context_block(ctx: dict) -> str:
     lines = [f"[현재 시각] {NOW} (KST)"]
     lines.append(f"[즐겨찾기 사업장] {', '.join(ctx['favorites']) or '없음'}")
+    # 서버(app/chat.py _context_block)와 같게: 화면 선택 줄은 선택이 없어도 '없음'으로 넣는다(프롬프트 규칙 3이 이 줄을 본다)
+    lines.append(f"[화면에서 선택한 대상] {ctx.get('selected') or '없음'}")
     p = ctx["prev"]
     if p:
         lines += ["[직전 대화]", f"  사용자: {p['q']}", f"  모키: (도구 {p['tool']} 호출 {json.dumps(p['args'], ensure_ascii=False)}) 결과: {p['result']}"]
@@ -132,6 +138,9 @@ def judge(case: dict, calls: list[dict], text: str) -> tuple[bool, str]:
         return False, bad
     if any(validate_call(c["tool"], c["args"]) for c in calls):
         return False, "스키마 위반 호출이 남음"
+    if "need_all" in case:  # 복합 질문(cases_compound.py): 부분마다 하나 이상 맞아야 정답
+        missing = [i + 1 for i, part in enumerate(case["need_all"]) if not any(call_matches(alt, c) for alt in part for c in calls)]
+        return (not missing, "ok" if not missing else f"부분 {missing} 빠짐")
     for alt in case["ok"]:
         if alt.get("none"):
             if not calls:
@@ -255,9 +264,28 @@ def run_case(client, model, tools, case, temp, pipeline, vmodel=None, front=Fals
     return {"calls": [{k: v for k, v in c.items() if k != "_id"} for c in calls], "text": text, "usage": usage, "outcome": outcome if outcome != "retried" or trace[-1]["problems"] == [] else outcome, "trace": trace}
 
 
+def version_stamp() -> dict:
+    """무엇으로 쟀는지: 프롬프트·도구 정의·카탈로그 버전·커밋. 결과끼리 비교할 때 이 값이 같아야 같은 조건이다."""
+    import hashlib
+    import subprocess
+
+    def h(s: str) -> str:
+        return hashlib.sha256(s.encode("utf-8")).hexdigest()[:12]
+
+    root = Path(__file__).resolve().parents[2]
+    try:
+        cat = json.loads((root / "app/catalog/cards.json").read_text(encoding="utf-8")).get("version")
+    except (OSError, ValueError):
+        cat = None
+    git = ["git", "-C", str(root)]
+    commit = subprocess.run([*git, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=False).stdout.strip() or None
+    dirty = bool(subprocess.run([*git, "status", "--porcelain", "--", "app"], capture_output=True, text=True, check=False).stdout.strip())
+    return {"prompt": h(SYSTEM), "tools": h(json.dumps(build_tools(), ensure_ascii=False, sort_keys=True)), "catalog": cat, "commit": commit, "app_dirty": dirty}
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--set", default="main", choices=["main", "holdout", "attack", "situation"])
+    ap.add_argument("--set", default="main", choices=["main", "holdout", "attack", "situation", "compound", "frozen", "cardonly", "selection", "gen"])
     ap.add_argument("--pipeline", nargs="?", const="code", default="", choices=["code", "full"], help="code: 코드 검사만 · full: + 모델 의도 검수")
     ap.add_argument("--runs", type=int, default=1)
     ap.add_argument("--temp", type=float, default=0.0)
@@ -268,12 +296,24 @@ def main() -> None:
     ap.add_argument("--out", default="")
     ap.add_argument("--estimate", action="store_true", help="모델을 부르지 않고 예상 비용 범위만 출력한다")
     ap.add_argument("--max-cost", type=float, default=0.0, help="누적 추정 비용(USD)이 이 값을 넘으면 새 호출을 시작하지 않고 멈춘다(0이면 제한 없음)")
+    ap.add_argument("--bridge", default="", help="로컬 다리 폴더: Bedrock 대신 파일로 답을 받는다(비용 0)")
+    ap.add_argument("--answerer", default="", help="다리로 답한 쪽(예: claude-haiku-subagent). 결과에 기록만 한다")
+    ap.add_argument("--cases-file", default="", help="문항 JSON(gen_cases.py 출력). 주면 --set 대신 이 문항을 쓴다")
+    ap.add_argument("--workers", type=int, default=6, help="동시에 보낼 질문 수(다리는 답하는 쪽 속도에 맞춰 줄인다)")
     a = ap.parse_args()
 
-    pool = {"main": CASES, "holdout": HOLDOUT, "attack": ATTACK, "situation": SITUATION}[a.set]
+    if a.cases_file:  # 생성기·어려운 문항 기록에서 만든 JSON 문항 목록
+        pool = json.loads(Path(a.cases_file).read_text(encoding="utf-8"))
+    else:
+        pool = {"main": CASES, "holdout": HOLDOUT, "attack": ATTACK, "situation": SITUATION, "compound": COMPOUND, "frozen": FROZEN, "cardonly": CARDONLY, "selection": SELECTION}.get(a.set, [])
     cases = [c for c in pool if not a.only or any(c["id"].startswith(p) for p in a.only.split(","))]
     tools = build_tools()
-    client = boto3.client("bedrock-runtime", region_name="ap-northeast-2", config=Config(read_timeout=60, retries={"max_attempts": 2}))
+    if a.bridge:  # 로컬 다리: 모델 호출을 파일로 받는다(비용 0). 답하는 쪽은 실제 Haiku 4.5가 아니므로 숫자는 참고용
+        from app.local_bridge import BridgeClient
+
+        client = BridgeClient(a.bridge)
+    else:
+        client = boto3.client("bedrock-runtime", region_name="ap-northeast-2", config=Config(read_timeout=60, retries={"max_attempts": 2}))
     jobs = [(c, i) for c in cases for i in range(a.runs)]
     if a.estimate:
         print(estimate(len(jobs)))
@@ -294,9 +334,9 @@ def main() -> None:
         return o
     outs = [run(jobs[0])]  # 첫 질문을 혼자 먼저: 캐시를 만든 뒤 병렬로 돌려야 6개가 동시에 캐시 쓰기 단가를 내지 않는다
     u0 = outs[0]["usage"]
-    if u0.cache_read + u0.cache_write == 0:  # 캐시가 안 붙으면 호출마다 전체 요금이다. 나머지를 부르기 전에 멈춘다.
+    if not a.bridge and u0.cache_read + u0.cache_write == 0:  # 캐시가 안 붙으면 호출마다 전체 요금이다. 나머지를 부르기 전에 멈춘다.
         raise SystemExit("중단: 첫 호출에서 캐시 토큰이 0입니다(캐시가 적용되지 않음). 비용이 커질 수 있어 나머지를 부르지 않습니다.")
-    with ThreadPoolExecutor(6) as ex:
+    with ThreadPoolExecutor(a.workers) as ex:
         outs += list(ex.map(run, jobs[1:]))
 
     rows, by_group, outcomes = [], defaultdict(lambda: [0, 0]), Counter()
@@ -332,8 +372,22 @@ def main() -> None:
             print(f"  {r['id']}#{r['run']} [{r['group']}] {r['q']}  → {r['why']} ({r['outcome']})\n      {calls}")
     path = Path(a.out) if a.out else Path(__file__).parent / "results" / f"{a.set}_{a.pipeline or 'raw'}{'_front' if a.front else ''}_{int(time.time())}.json"
     path.parent.mkdir(exist_ok=True)
-    path.write_text(json.dumps({"set": a.set, "pipeline": a.pipeline, "model": a.model, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"\n상세: {path}")
+    # 문항별 통과율(--runs 2 이상): 흔들리는 문항을 따로 모은다
+    per = defaultdict(lambda: [0, 0])
+    for r in rows:
+        per[r["id"]][0] += r["ok"]
+        per[r["id"]][1] += 1
+    flaky = sorted(k for k, (p, n) in per.items() if 0 < p < n)
+    always = sorted(k for k, (p, n) in per.items() if p == 0)
+    if a.runs > 1:
+        print(f"\n문항별: 항상 맞음 {sum(1 for p, n in per.values() if p == n)} · 흔들림 {len(flaky)} {flaky} · 항상 틀림 {len(always)} {always}")
+    meta = {
+        "set": a.set, "pipeline": a.pipeline, "model": "local-bridge" if a.bridge else a.model,
+        "answerer": a.answerer or ("bedrock" if not a.bridge else "unknown"), "temp": a.temp, "runs": a.runs, "front": a.front,
+        "version": version_stamp(), "per_question": {k: f"{p}/{n}" for k, (p, n) in sorted(per.items())}, "flaky": flaky, "always_wrong": always,
+    }
+    path.write_text(json.dumps({**meta, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"\n버전: {meta['version']}\n상세: {path}")
 
 
 if __name__ == "__main__":

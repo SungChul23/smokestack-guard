@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -26,17 +27,19 @@ class BridgeClient:
         self.dir = Path(directory)
         self.dir.mkdir(parents=True, exist_ok=True)
         self.wait, self.poll = wait, poll
+        self._lock = threading.Lock()  # 여러 스레드(평가 --workers)가 같은 번호를 잡아 같은 임시 파일에 겹쳐 쓰지 않게(2026-12-03 'Extra data' 깨짐)
 
     def _next_id(self) -> int:
         nums = [int(p.stem.split("_")[1]) for p in self.dir.glob("req_*.json") if p.stem.split("_")[1].isdigit()]
         return max(nums, default=0) + 1
 
     def converse(self, **kwargs: Any) -> dict[str, Any]:
-        n = self._next_id()
-        req, res = self.dir / f"req_{n:04d}.json", self.dir / f"res_{n:04d}.json"
-        tmp = req.with_suffix(".tmp")
-        tmp.write_text(json.dumps(kwargs, ensure_ascii=False, default=str), encoding="utf-8")
-        tmp.replace(req)  # 다 쓴 뒤에 나타나게 한다
+        with self._lock:
+            n = self._next_id()
+            req, res = self.dir / f"req_{n:04d}.json", self.dir / f"res_{n:04d}.json"
+            tmp = req.with_suffix(".tmp")
+            tmp.write_text(json.dumps(kwargs, ensure_ascii=False, default=str), encoding="utf-8")
+            tmp.replace(req)  # 다 쓴 뒤에 나타나게 한다
         deadline = time.monotonic() + self.wait
         while time.monotonic() < deadline:
             if res.exists():

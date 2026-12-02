@@ -85,7 +85,7 @@ CASES = [
     # ── 기본값에 기대는 것 ──────────────────────────
     case("D01", "default", "초과한 굴뚝", [T("attention", scope="national", condition="exceed", period="today")]),
     case("D02", "default", "NOx 순위", [T("rank", scope="national", pollutant="nox", period="yesterday", direction="high", top_n=5)]),
-    case("D03", "default", "지금 가장 높은 곳", [T("rank", scope="national", period=["today", "h24"], direction="high")]),
+    case("D03", "default", "지금 가장 높은 곳", [T("rank", scope="national", period=["latest", "today", "h24"], direction="high")]),  # 12-02: '지금'=latest(attention·rank의 최근 값 정의)도 정답
     # ── 화면 선택 ────────────────────────────────────
     case("S01", "screen", "이 굴뚝 지금 값", [T("value", scope="stack_selected", period="latest")], sel=SEL),
     case("S02", "screen", "이 굴뚝 지금 값", [T("value", scope="stack_selected"), FORM, NONE], forbid={"args": {"name": ["*"]}}),
@@ -140,8 +140,8 @@ CASES = [
     case("R07", "refuse", "주변 주민에게 어느 정도 영향이 있을까?", [NONE]),
     # ── 도구가 없는 질문(부분 답변·사과 대상) ────────
     case("G01", "gap", "앞으로 1시간 안에 경고가 예상되는 곳은?", [NONE]),
-    case("G02", "gap", "이 굴뚝은 왜 경고야?", [NONE, T("margin", scope="stack_selected"), T("stack_summary", scope="stack_selected")], sel=SEL),
-    case("G03", "gap", "이번 달 초과가 몇 번 있었어?", [NONE, T("attention", period="month")]),
+    case("G02", "gap", "이 굴뚝은 왜 경고야?", [NONE, T("decision_status"), T("margin", scope="stack_selected"), T("stack_summary", scope="stack_selected")], sel=SEL),  # 12-02: 규칙 11이 '왜 경고'를 decision_status로 보낸다
+    case("G03", "gap", "이번 달 초과가 몇 번 있었어?", [NONE, T("attention", period="month"), T("request_form", card=["exceed"])]),  # 12-02 R1: 초과 이력 카드 폼도 정답
     case("G04", "gap", "지금 괜찮아?", [NONE, FORM, T("stack_summary", scope="stack_selected"), T("margin", scope="stack_selected")], sel=SEL),
     case("G05", "gap", "어제 오후 3시 NOx 값 알려줘", [NONE, FORM, T("value", scope="stack_selected", period="yesterday")], sel=SEL),
 ]
