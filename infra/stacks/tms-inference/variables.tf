@@ -113,7 +113,7 @@ variable "serverless_max_concurrency" {
 }
 
 variable "schedule_enabled" {
-  description = "30분 예약(:20·:50) 실행 여부. 추론 코드·슬롯을 채우고 수동 실행으로 확인한 뒤 켠다 (quickstart §6)"
+  description = "30분 예약(:20·:50) 실행 여부. 추론 코드·슬롯을 채우고 수동 실행으로 확인한 뒤 켠다 (quickstart §6). 2026-12-02 분류 2개(N5.1-C·S3-C)로 켬"
   type        = bool
-  default     = false
+  default     = true
 }
