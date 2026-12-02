@@ -49,3 +49,40 @@ resource "aws_budgets_budget" "monthly" {
     subscriber_email_addresses = [var.alert_email]
   }
 }
+
+# AWS Quick(팀 운영 현황판, spec 020) 요금이 처음 붙는 순간을 알린다.
+# 30일 Enterprise 체험 동안은 0이어야 하고, 끝나면 사용자당 월 $40 + 계정당 월 $250이 하루 단위로 쌓인다.
+# 청구서의 서비스 이름이 개명(2026-11-09 Amazon Quick → AWS Quick) 뒤 무엇인지 확인하지 못해 두 이름을 함께 건다.
+resource "aws_budgets_budget" "quick" {
+  name         = "tms-quick"
+  budget_type  = "COST"
+  limit_amount = tostring(var.quick_budget_usd)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  cost_filter {
+    name   = "Service"
+    values = ["Amazon QuickSight", "AWS Quick"]
+  }
+
+  cost_types {
+    include_credit = false
+    include_refund = false
+  }
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = [var.alert_email]
+  }
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "FORECASTED"
+    subscriber_email_addresses = [var.alert_email]
+  }
+}
