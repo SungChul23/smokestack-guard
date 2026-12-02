@@ -1,5 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 
+DAY = date.today() - timedelta(days=1)  # 서버 로그 보관 기간(14일) 안의 날
+
 import pytest
 
 import summarize
@@ -41,26 +43,26 @@ STATUS = [{"event": "agent_ask", "status": "ok", "n": "9"},
 
 def test_daily_counts_and_latency():
     logs = FakeLogs({"time": TIME, "status": STATUS})
-    rows = summarize.agent_daily(logs, "/tms/app/agent", date(2026, 12, 1), sleep=lambda s: None)
+    rows = summarize.agent_daily(logs, "/tms/app/agent", DAY, sleep=lambda s: None)
     assert rows == [
-        {"activity_date": "2026-12-01", "event": "agent_ask", "n": 12, "n_blocked": 2, "n_error": 1,
+        {"activity_date": DAY.isoformat(), "event": "agent_ask", "n": 12, "n_blocked": 2, "n_error": 1,
          "latency_ms_avg": 3200.5, "latency_ms_p95": 8100.0},
-        {"activity_date": "2026-12-01", "event": "agent_guard", "n": 4, "n_blocked": 3, "n_error": 0,
+        {"activity_date": DAY.isoformat(), "event": "agent_guard", "n": 4, "n_blocked": 3, "n_error": 0,
          "latency_ms_avg": 250.0, "latency_ms_p95": 400.0},
     ]
     q = logs.started[0]
     assert q["group"] == "/tms/app/agent"
-    kst_midnight = int(datetime(2026, 12, 1, tzinfo=timezone(timedelta(hours=9))).timestamp())
-    assert q["start"] == kst_midnight and q["end"] - q["start"] == 86399  # 2026-12-01 00:00 KST부터 하루
+    kst_midnight = int(datetime(DAY.year, DAY.month, DAY.day, tzinfo=timezone(timedelta(hours=9))).timestamp())
+    assert q["start"] == kst_midnight and q["end"] - q["start"] == 86399  # 그날 00:00 KST부터 하루
 
 
 def test_no_activity_gives_no_rows():
-    assert summarize.agent_daily(FakeLogs({"time": [], "status": []}), "g", date(2026, 12, 1), sleep=lambda s: None) == []
+    assert summarize.agent_daily(FakeLogs({"time": [], "status": []}), "g", DAY, sleep=lambda s: None) == []
 
 
 def test_failed_query_raises():
     with pytest.raises(RuntimeError):
-        summarize.agent_daily(FakeLogs({"time": [], "status": []}, statuses=("Failed",)), "g", date(2026, 12, 1),
+        summarize.agent_daily(FakeLogs({"time": [], "status": []}, statuses=("Failed",)), "g", DAY,
                               sleep=lambda s: None)
 
 
@@ -68,5 +70,24 @@ def test_slow_query_is_stopped(monkeypatch):
     monkeypatch.setattr(summarize, "QUERY_WAIT_SECONDS", 3)
     logs = FakeLogs({"time": [], "status": []}, statuses=("Running",))
     with pytest.raises(TimeoutError):
-        summarize.agent_daily(logs, "g", date(2026, 12, 1), sleep=lambda s: None)
+        summarize.agent_daily(logs, "g", DAY, sleep=lambda s: None)
     assert logs.stopped == ["q1"]
+
+
+def test_days_past_log_retention_give_no_rows_without_query():
+    logs = FakeLogs({"time": TIME, "status": STATUS})
+    old_day = date.today() - __import__("datetime").timedelta(days=summarize.AGENT_LOG_RETENTION_DAYS + 1)
+    assert summarize.agent_daily(logs, "g", old_day, sleep=lambda s: None) == []
+    assert logs.started == []  # 조회하지 않는다
+
+
+def test_retention_boundary_error_gives_no_rows():
+    class MalformedQueryException(Exception):
+        pass
+
+    class BoundaryLogs(FakeLogs):
+        def start_query(self, **kw):
+            raise MalformedQueryException("Query's end date and time is either before the log groups creation time "
+                                          "or exceeds the log groups log retention settings")
+
+    assert summarize.agent_daily(BoundaryLogs({}), "g", date.today(), sleep=lambda s: None) == []

@@ -22,6 +22,7 @@ RUN_FOLDERS = {  # 폴더 → 종류
     "ktms_ml_ready_check": "check",
 }
 QUERY_WAIT_SECONDS = 60
+AGENT_LOG_RETENTION_DAYS = 14  # tms-app이 정한 서버 로그 보관 기간. 이보다 오래된 날은 원본이 없다
 
 
 def _kst_date(iso: str | None) -> date | None:
@@ -170,8 +171,16 @@ def agent_daily(logs, log_group: str, day: date, sleep=time.sleep) -> list[dict]
     """
     start = int(datetime(day.year, day.month, day.day, tzinfo=KST).timestamp())
     end = start + 86400 - 1
-    times = _run_query(logs, log_group, start, end, AGENT_TIME_QUERY, sleep)
-    statuses = _run_query(logs, log_group, start, end, AGENT_STATUS_QUERY, sleep)
+    # 보관 기간이 지난 날은 원본이 없다. 실패가 아니라 "기록 없음"으로 넘긴다(지난 기록 다시 만들기에서 알람이 울리지 않게)
+    if (datetime.now(KST).date() - day).days > AGENT_LOG_RETENTION_DAYS:
+        return []
+    try:
+        times = _run_query(logs, log_group, start, end, AGENT_TIME_QUERY, sleep)
+        statuses = _run_query(logs, log_group, start, end, AGENT_STATUS_QUERY, sleep)
+    except Exception as e:
+        if type(e).__name__ == "MalformedQueryException" and "retention" in str(e).lower():
+            return []
+        raise
     rows = []
     for t in times:
         ev = t.get("event")
