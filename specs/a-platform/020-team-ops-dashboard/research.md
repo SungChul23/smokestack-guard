@@ -1,0 +1,170 @@
+# Research: 팀 운영 현황판 (020)
+
+조사일 2026-12-02. AWS 문서는 공식 사용 설명서(docs.aws.amazon.com/quicksight, /quick)에서 읽은 것만 사실로 적고, 찾지 못한 것은 "확인 못 함"으로 적는다. 계정 상태는 AWS CLI로 읽었다(읽기 전용).
+
+## R1. 도구 범위 — Quick은 현황판(Quick Sight)만
+
+- **결정**: AWS Quick 중 Quick Sight(대시보드·데이터셋)만 쓴다. 채팅 에이전트·Index·Flows·Automate는 서비스에 붙이지 않는다(팀 내부 실험만).
+- **이유**:
+  - 사용자용 에이전트(D, 입력 가드·Bedrock Guardrails 017/018), 문서 검색(016 Bedrock 지식 기반), 리포트(D 운영 요약 CSV·PDF)가 이미 있다. Quick으로 다시 만들면 같은 질문에 다른 답, 안전장치 우회, 지식 기반 두 벌이 생긴다.
+  - 공식 리전 표에서 **서울(ap-northeast-2)은 "Agentic Features: No"**다(https://docs.aws.amazon.com/quicksight/latest/user/regions.html). 데이터가 모두 서울에 있으므로 에이전트 기능은 애초에 쓰기 어렵다.
+  - 대시보드·데이터셋 **작성은 Enterprise 플랜에서만** 된다(요금 페이지: Essentials·Professional은 보기만). 지금 계정이 Enterprise다.
+- **대안**: OpenSearch Dashboards(014) 확장 — 로그 보관이 14·28일이라 장기 추이를 못 보고, 예측 채점(60분 뒤 실제와 결합)은 SQL이 자연스럽다. React 화면(D)에 운영 탭 추가 — 사용자용 화면에 팀 지표를 섞게 되고 D의 일이 늘어난다.
+
+## R2. 계정 현재 상태 (CLI로 확인)
+
+| 항목 | 값 |
+|---|---|
+| 에디션 | ENTERPRISE (`describe-account-subscription`) |
+| 계정 이름 | smokestack-guard |
+| 삭제 방지 | 켜짐 (`TerminationProtectionEnabled: true`) |
+| 사용자 | 1명, 이름 `952900391026`(루트), 역할 "관리자 프로(엔터프라이즈)" |
+| 인증 | `IDENTITY_POOL`, 네임스페이스 `default`, ID 저장소 QUICKSIGHT |
+| **용량 리전(SPICE)** | **ap-northeast-2** (`list-namespaces` CapacityRegion) |
+| VPC 연결·데이터 소스 | 없음 |
+
+- 요금(공식 요금 페이지, 날짜 표시 없음, ©2026): Enterprise 사용자당 월 $40 + 계정당 월 $250. **30일 Enterprise 체험**은 25명까지 사용자 요금·기본료 면제, 끝나면 Enterprise로 청구. SPICE 추가 용량 GB당 월 $0.38.
+- 체험 종료일은 콘솔(계정 관리 → 구독)에서 확인해 여기 적는다: **(미기록 — T001)**.
+- SPICE: "다른 리전에는 구입하지 않으면 SPICE 용량이 없다"(spice.html). 우리 용량 리전이 서울이라 서울 데이터셋에 SPICE를 쓸 수 있다.
+
+## R3. 데이터베이스 인증 — 비밀번호 계정 + Secrets Manager (원칙 II 예외)
+
+- **사실**:
+  - 우리 DB 계정은 모두 **IAM 인증 전용, 비밀번호 없음**(`001_schemas_roles.sql`, 012 research R4).
+  - Quick의 RDS·PostgreSQL 데이터 소스 인증은 사용자 이름·비밀번호이다. SCRAM을 지원한다(supported-data-sources.html). **RDS PostgreSQL IAM DB 인증은 문서에서 찾지 못했다**(Redshift만 IAM 파라미터가 있다). 지원하지 않는 것으로 보고 설계한다.
+  - Quick은 비밀번호 대신 **Secrets Manager 비밀**을 받을 수 있다(secrets-manager-integration.html). 비밀 형식은 `{"username": "...", "password": "..."}`이고 나머지 키는 무시한다. 관리자가 콘솔 "Manage Quick → Security & permissions → AWS Secrets Manager"에서 비밀을 고르면 `aws-quicksight-secretsmanager-role-v0` 역할이 생겨 그 비밀만 읽는다. AWS 관리형 KMS 키면 추가 설정이 없다. 비밀 지정은 API로만 할 수 있다(콘솔에서는 ARN만 보인다).
+  - Terraform `aws_quicksight_data_source.credentials`는 `secret_arn` 또는 `credential_pair`(sensitive지만 **상태 파일에 평문**으로 남음)를 받는다(provider 6.74 스키마 확인).
+- **결정**:
+  - 현황판 전용 DB 계정 `tms_ops_reader`를 **비밀번호로** 만든다(IAM 인증 아님).
+  - Terraform은 Secrets Manager 비밀의 **껍데기**(`aws_secretsmanager_secret`, 값 없음)만 만든다.
+  - 비밀번호는 사람이 정해 ① DB에 `ALTER ROLE … PASSWORD`, ② 비밀에 `put-secret-value`로 같은 값을 넣는다. 코드·tfvars·상태 파일·문서에 값이 남지 않는다.
+- **원칙 II 문구와의 차이**: 원칙은 "SSM Parameter Store SecureString"이다. Quick은 SSM을 읽지 못하고 Secrets Manager만 받는다. 원칙의 뜻(사람이 직접 넣고 코드는 이름만)은 지킨다. 저장소에도 이미 Secrets Manager 선례가 있다(RDS 관리자 비밀, `tms-database`). → plan Complexity Tracking
+- **대안**:
+  - `credential_pair`로 Terraform에 비밀번호 전달 — 상태 파일 평문이라 금지.
+  - 데이터 소스를 콘솔에서 만들고 비밀번호를 사람이 입력 — 원칙 III(코드로 만든다)과 어긋나고 재현이 안 된다. 기각.
+- **비밀번호 교체**: 자동 교체를 걸지 않는다. 교체하면 DB와 비밀을 함께 바꿔야 하는데 교체 Lambda가 필요하다. 필요할 때 사람이 두 곳을 같이 바꾼다(quickstart).
+
+## R4. 네트워크 — VPC 연결
+
+- **사실**(vpc-creating-a-connection-in-quicksight-console.html, vpc-subnets.html, vpc-security-groups.html, vpc-sample-rules.html, API_CreateVPCConnection.html):
+  - Enterprise에서 비공개 DB에 VPC 연결로 접근한다.
+  - 서브넷은 2개 이상이고 각각 다른 AZ여야 한다. 보안 그룹은 1개 이상 필요하다.
+  - **실행 역할**: 신뢰 주체 `quicksight.amazonaws.com`. 권한은 `ec2:DescribeSecurityGroups`, `ec2:DescribeSubnets`, `ec2:CreateNetworkInterface`, `ec2:DeleteNetworkInterface`, `ec2:ModifyNetworkInterfaceAttribute` (문서 예시가 Resource `*`).
+  - Quick 네트워크 인터페이스(QNI)는 2개 이상 생기고 서브넷에서 사설 IP를 받는다.
+  - QNI 보안 그룹은 **상태 비저장(stateful 아님)**이라 돌아오는 트래픽을 위해 **들어오기를 모든 TCP 포트로 DB 보안 그룹에서** 허용해야 한다. 나가기는 DB 포트를 연다. DB 보안 그룹은 QNI 보안 그룹에서 DB 포트를 허용한다. 문서는 이 절이 "2023-04-27 이전에 만든 연결"에 해당한다고 적었지만, 이후 연결의 규칙은 적혀 있지 않다. 그래서 문서의 규칙을 그대로 따른다(모든 TCP 허용의 출처를 DB 보안 그룹으로 좁혀 안전).
+  - 예시는 MySQL·Redshift만 있고, PostgreSQL 5432는 같은 모양으로 적용한다(추론).
+  - Quick과 VPC는 같은 리전이어야 한다.
+- **결정**:
+  - 서브넷: `tms-db-a`, `tms-db-c`(RDS와 같은 서브넷, 경로는 VPC 로컬만, 인터넷 불필요).
+  - 보안 그룹 `tms-quick`을 **tms-network 스택**에 추가한다(모든 SG를 한곳에서 관리하는 기존 방식, `loader` 선례). 규칙 3개:
+    - quick ← db 모든 TCP
+    - quick → db 5432
+    - db ← quick 5432
+  - VPC 연결·실행 역할은 새 스택 `tms-ops-dashboard`에 둔다.
+- **비용**: VPC 연결과 인터페이스 자체 요금은 요금 페이지에 없다. NAT를 쓰지 않는다.
+
+## R5. 데이터 모양 — DB가 집계하고 Quick은 받아서 그린다
+
+- **결정**: 채점·커버리지·사례·실행 지표를 **DB 뷰**(마이그레이션 `011_ops_views.sql`)로 계산하고, Quick 데이터셋은 그 뷰를 그대로 가져온다.
+- **이유**:
+  - **SC-001(SQL 결과와 한 건도 다르지 않음)**: 계산 규칙이 SQL 한 곳에만 있으면 Quick 계산 필드와 어긋날 일이 없다. 원칙 VI(수작업 기준선과 대조)를 그대로 만족한다.
+  - **크기**: 판정 원본은 하루 약 20만 행(48회 × 4,100)이다. 회차·항목·슬롯 단위로 집계하면 하루 수백 행이라 SPICE 용량·요금이 사실상 0이다.
+  - 같은 뷰를 나중에 D 화면이나 에이전트가 읽어도 같은 숫자가 나온다(FR-052).
+- **진입 예측 여부**: 모델 응답의 `entry_pred_60m`(모델이 자기 임계값으로 정한 0/1, `ml.prediction."values"`)을 그대로 쓴다. 모델마다 임계값이 달라도(S3-C 0.318, N4.1-C 0.389) 뷰가 임계값을 알 필요가 없다. 12-01 손 채점은 반올림한 임계값(0.3183·0.3894)으로 했으므로 구현 때 두 방식이 같은지 대조한다(quickstart §3).
+- **정답**: 019의 `ml.v_decision_outcome.actual_entry_60m`(+30·+60분 중 하나라도 ≥ 90, 학습 라벨과 같음)을 그대로 쓴다. 새 정의를 만들지 않는다(원칙 V).
+
+## R6. 갱신 — SPICE 증분 갱신 30분
+
+- **사실**(refreshing-imported-data.html):
+  - 전체 갱신은 Enterprise에서 최소 매시간이다.
+  - **증분 갱신**(Enterprise, PostgreSQL 같은 SQL 데이터 소스)은 15분·30분·매시간 등을 고를 수 있고, 지정한 되돌아보기 기간만 다시 읽는다.
+  - 예약 갱신은 예정 시각 10분 안에 실행된다.
+  - 15·30분·매시간 예약은 다른 예약과 같이 둘 수 없다.
+- **결정**:
+  - 집계 데이터셋은 SPICE 가져오기 + **증분 30분**, 되돌아보기 **2일**(기준 칸의 60분 뒤 실제 값이 늦게 들어와 채점이 바뀌므로).
+  - 사례 목록도 같다.
+  - 실행 지표는 작아서 같은 방식으로 한다.
+- **SC-004(1시간 안)**: 30분 + 실행 지연 10분 = 최대 약 40분.
+- **직접 조회를 쓰지 않는 이유**: 화면을 열 때마다 RDS에 집계 쿼리가 가고, RDS가 꺼지면(`rds_enabled=false`, dev 운영) 화면이 비어 버린다. SPICE는 마지막 값을 보여 준다(Edge case: DB가 꺼져 있을 때).
+- **부하**: 증분 갱신은 최근 2일(약 40만 판정 행)만 집계한다. 구현 때 실행 계획을 보고 필요하면 `ml.decision (measured_at)` 인덱스를 확인한다(PK 앞 칸이 measured_at이라 이미 쓰일 것으로 본다).
+
+## R7. 수집·계약 데이터(B·C) — 수집 Lambda가 한 줄 JSON으로 다시 써서 Athena로 읽기
+
+(2026-12-02 개정: 처음에는 012 매일 적재가 RDS `ops`로 옮기는 안이었다. MVP를 역할 5개로 넓히면서 D·비용과 같은 경로로 묶었다 — R12)
+
+- **사실**: 누락률 리포트(`reports/missing_rate/date=…/report.json`)와 Silver·계약 검사 실행 기록(`silver2/_runs/<테이블>/*.json`)은 **여러 줄로 들여쓴 JSON**이다(12줄, 40줄 이상). Athena의 JSON SerDe는 한 줄에 객체 하나를 요구해 그대로는 못 읽는다.
+- **결정**: 새 수집 Lambda `tms-ops-collect`(R12)가 매일 이 파일들을 읽어 필요한 칸만 **한 줄 JSON(JSONL)**으로 현황판 전용 버킷에 쓴다. Quick은 Athena로 읽는다. 원본 버킷에는 **읽기만** 한다(원칙 I).
+- **기각한 안**:
+  - 012 매일 적재로 RDS `ops`에 넣기: 그 Lambda는 VPC 안이고 S3 엔드포인트만 있어서 D(서버 로그)·비용 API를 부를 수 없다(NAT 기본 0). B·C만 따로 가면 경로가 두 개가 된다.
+  - 쓰는 쪽이 한 줄 JSON으로 바꾸기: 지난 기록은 소급되지 않는다.
+  - Glue 크롤러·Ion SerDe: 여러 줄 JSON을 읽는지 확인 못 함.
+
+## R8. 에이전트(D)·비용(A) 데이터 — 서버 로그와 비용 탐색기를 매일 요약
+
+- **에이전트**:
+  - D의 활동 기록은 한 줄 JSON으로 CloudWatch `/tms/app/agent`에 남는다(`log_type: "activity"`, 이벤트 `agent_ask`·`agent_guard`, D 102 브랜치 `activity_log.py`). 같은 줄이 014 라우터를 거쳐 OpenSearch `activity-*`로도 간다.
+  - CloudWatch 로그 보관은 **14일**(`tms-app`), OpenSearch 활동 인덱스는 28일이다.
+  - **결정**: OpenSearch가 아니라 **CloudWatch Logs Insights**로 전날 하루를 요약한다(질문 수, 가드 차단·실패 수, 응답 시간). 이유는 다음과 같다.
+    - OpenSearch는 IAM 접근 제어(FGAC)라 Quick이나 새 역할을 연결하려면 접근 정책·역할 매핑을 고쳐야 한다.
+    - 비용 때문에 OpenSearch를 끌 수 있다(`opensearch_enabled`).
+    - CloudWatch가 원본이다(014).
+  - 14일이 지나면 원본이 사라지므로 매일 요약을 남기는 것이 FR-042다. 지난 기록은 14일 안에서만 다시 만들 수 있다.
+  - 102가 배포되기 전에는 이벤트가 없어 0행이다. 응답 시간 칸 이름은 구현 때 102 `chat.py`의 `agent_ask` 필드로 맞춘다.
+- **비용**:
+  - 비용 탐색기 `GetCostAndUsage`로 전날 하루를 **서비스별**, **크레딧·환불 빼기 전**(`RECORD_TYPE`이 Credit·Refund가 아닌 것) 금액으로 가져온다.
+  - 이 계정은 크레딧이 있어서 그냥 보면 0에 가깝다(`tms-foundation` 예산도 크레딧 전 금액으로 알림).
+  - 요청당 $0.01, 하루 1번이다.
+- **기각한 안**: Quick OpenSearch 데이터 소스(위 접근 문제), 비용 내보내기(Data Exports) + Athena(설정이 크고 하루 단위 요약이면 API로 충분).
+
+## R9. 실행 성공률 — 기대 회차 대비 성공 회차
+
+- **사실**: `ml.run`은 Save까지 간 실행만 남는다. 실패한 실행은 상태 머신 기록과 OpenSearch 실행 결과(019 US5)에만 있다. Quick은 Step Functions를 데이터 소스로 읽지 못한다.
+- **결정**: 플랫폼 탭은 **"기대 회차(예약이 켜진 30분 칸 수) 대비 성공 회차"**와 빈 칸 목록을 보인다. 실패 원인은 OpenSearch(014)에서 본다. 예약이 꺼진 기간을 구분하려고 플랫폼 탭에 "예약 켜짐 기간"을 수동 매개변수로 둔다. 예약 변경 이력은 코드에 있어 자동화하지 않는다.
+- **대안**: 실패한 실행도 Save 단계 전에 `ml.run`에 남기도록 019 상태 머신을 바꾸기 — 019 범위라 여기서 하지 않는다. 필요하면 019 후속으로 제안한다.
+
+## R10. 코드로 관리하는 범위
+
+| 대상 | 방법 | 이유 |
+|---|---|---|
+| 보안 그룹 `tms-quick` + 규칙 | Terraform `tms-network` | 기존 방식 |
+| VPC 연결 실행 역할, VPC 연결, 비밀 껍데기, 데이터 소스, 데이터셋, 갱신 예약 | Terraform 새 스택 `tms-ops-dashboard` | 원칙 III. provider 6.74에 `aws_quicksight_vpc_connection`·`_data_source`·`_data_set`·`_refresh_schedule`가 있음 |
+| DB 계정·뷰·권한 | 마이그레이션 `011_ops_views.sql` | 기존 방식(012 `migrate`) |
+| 비밀번호 값 | 사람(SQL + `put-secret-value`) | 원칙 II |
+| Quick의 Secrets Manager 접근 허용 | 사람(콘솔 Security & permissions) | 콘솔 기능. 데이터 소스보다 먼저 |
+| 분석·대시보드(차트 배치) | 콘솔 | 정의 JSON이 매우 길고 시각 작업이라 |
+| 대시보드 백업 | 사람이 자산 묶음 내보내기(`start-asset-bundle-export-job`, `QUICKSIGHT_JSON`, 다시 가져오기 가능)로 저장소 `services/ops-dashboard/bundle/`에 둔다 | 콘솔 작업물을 코드로 남김. 비밀값은 들어 있지 않은지 저장 전 확인 |
+
+- (R12 추가) 수집 Lambda·현황판 버킷·Glue 테이블·Athena 작업 그룹·Quick Athena 데이터 소스와 그 역할도 같은 스택 `tms-ops-dashboard`에서 Terraform으로 만든다. 수집 코드는 `services/ops-collect/`.
+- 단계 나누기: 데이터 소스는 비밀값과 콘솔 허용이 끝나야 만들 수 있다. 그래서 `data_source_enabled` 변수(기본 false)로 나눈다. 019 `inference_code_uri`와 같은 방식이다.
+
+## R11. 루트 사용자 (운영 제약 예외)
+
+- 구독과 유일한 관리자가 루트다(사용자 결정, 2026-12-02). 원칙 "운영 제약: 루트 사용자로 작업하지 않는다"와 다르다.
+- Terraform 리소스의 Quick 권한 주체(`permission.principal`)는 Quick 사용자 ARN(`arn:aws:quicksight:ap-northeast-2:952900391026:user/default/952900391026`)을 변수로 받는다. 나중에 IAM 사용자 관리자로 바꾸면 변수만 바꾼다.
+- 정리 시점: 팀원 초대(US5) 때 IAM 사용자 관리자를 만들고 루트의 관리 권한을 내린다. → plan Complexity Tracking
+
+## R12. 수집 Lambda `tms-ops-collect` (B·C·D·비용)
+
+- **모양**: 기존 모듈 `infra/modules/scheduled-collector`(Lambda + 역할 + 예약 + 로그 + 오류 알람)를 쓴다. Python 표준 라이브러리 + boto3, **VPC 밖**(S3·CloudWatch Logs·비용 탐색기 API를 바로 부름, NAT 불필요).
+- **예약**: 매일 10:00 KST. 그 전에 끝나는 일이 세 가지라 그 뒤로 잡는다.
+  - 누락률 리포트 09:00 KST(`generated_at` 00:00Z)
+  - Silver 03:00대
+  - 계약 검사 03:30대
+- **하는 일**(한 번 실행에 네 가지, 하나가 실패해도 나머지는 진행하고 실패를 기록):
+
+| 종류 | 읽는 곳 | 쓰는 곳 (현황판 버킷) | 다시 만들기 |
+|---|---|---|---|
+| `collect_daily` | `reports/missing_rate/date=D/report.json` | `ops/collect_daily/dt=D/part.jsonl` | 원본이 남아 있어 언제든 |
+| `pipeline_run` | `silver2/_runs/{ktms,ktms_ml_ready,ktms_ml_ready_check,ktms_synth,ktms_synth_ml_ready}/*.json` (그날 만들어진 것) | `ops/pipeline_run/dt=D/part.jsonl` | 언제든 |
+| `agent_daily` | Logs Insights `/tms/app/agent`, 전날 KST 하루 | `ops/agent_daily/dt=D/part.jsonl` | 14일 안 |
+| `cost_daily` | 비용 탐색기, 전날 | `ops/cost_daily/dt=D/part.jsonl` | 언제든(요청 비용) |
+
+- 같은 날짜를 다시 돌리면 그 날짜 파일을 덮어쓴다(멱등). 입력 `{"date": "YYYY-MM-DD"}` 또는 `{"from": …, "to": …}`로 지난 날짜를 다시 만든다.
+- **버킷**: 새 버킷 `smokestack-tms-ops-952900391026`. 원본·결과 버킷과 따로 둔다(AGENTS.md 버킷 분리 관례). 요약은 다시 만들 수 있지만 서버 로그 요약은 14일이 지나면 다시 못 만들어서 수명 주기 규칙을 두지 않는다. Athena 결과는 같은 버킷 `athena-results/`에 두고 7일 뒤 지운다.
+- **읽는 쪽**: Glue DB `tms_ops` + 테이블 4개(JSON SerDe, `dt` 파티션 프로젝션) + Athena 작업 그룹 `tms-ops`. Quick은 **Athena 데이터 소스**(전용 역할: Athena 쿼리, Glue 읽기, 버킷 읽기·결과 쓰기)로 읽고 SPICE로 매일 가져온다.
+- **권한(수집 Lambda)**:
+  - 원본 버킷 `s3:GetObject`·`s3:ListBucket`은 위 두 prefix만
+  - 현황판 버킷 `s3:PutObject`는 `ops/*`만
+  - `logs:StartQuery`·`logs:GetQueryResults`는 `/tms/app/agent`
+  - `ce:GetCostAndUsage`는 `*`(리소스 지정 불가)
+- **비용**: Lambda 하루 1번, 비용 탐색기 하루 $0.01, Logs Insights 스캔(하루 로그 MB 단위, GB당 $0.0076)·Athena 스캔(KB 단위)·S3는 사실상 0이다.
