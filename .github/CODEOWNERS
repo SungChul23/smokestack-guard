@@ -25,6 +25,8 @@
 /infra/stacks/tms-app/          @SungChul23
 /infra/stacks/tms-dashboard-load/ @SungChul23
 /infra/stacks/tms-log-search/   @SungChul23
+/infra/stacks/tms-inference/    @SungChul23
+/services/tms-inference/        @SungChul23 @doeun-1202
 /services/log-search/          @SungChul23
 /infra/stacks/tms-rag/          @SungChul23
 /services/rag-docs/             @SungChul23
