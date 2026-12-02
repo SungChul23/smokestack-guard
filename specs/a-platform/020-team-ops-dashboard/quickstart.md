@@ -15,7 +15,7 @@
 | 1 | `tms-network` plan·apply: 보안 그룹 `tms-quick` + 규칙 3개 | 사람 | 다른 규칙이 바뀌지 않는다 |
 | 2 | `migrate`: `011_ops_views.sql` (계정 `tms_ops_reader`, 뷰 5개) | 사람 (`run_dashboard_load.py migrate --dry-run` 먼저) | 011만 나온다 |
 | 3 | `tms-ops-dashboard` plan·apply (`data_source_enabled=false`): VPC 연결 역할, VPC 연결, 비밀 껍데기 | 사람 | VPC 연결 상태 `AVAILABLE` |
-| 4 | 비밀번호 정하기 → DB `ALTER ROLE tms_ops_reader PASSWORD '…'`(배스천) → `aws secretsmanager put-secret-value --secret-id tms/ops-dashboard/db-reader --secret-string '{"username":"tms_ops_reader","password":"…"}'` | 사람 | 명령 기록에 비밀번호가 남지 않게(셸 기록 끄기·파일 입력) |
+| 4 | 비밀번호 넣기: 배스천 터널을 열고 `python run_dashboard_load.py ops-reader-password` (비밀번호를 만들어 DB `ALTER ROLE`과 비밀 `put-secret-value`에 같이 넣음, 값은 출력하지 않음) | 사람 | "완료 … 버전 …"만 나온다 |
 | 5 | Quick 콘솔: 관리 → Security & permissions → AWS Secrets Manager → 위 비밀 선택 | 사람 | `aws-quicksight-secretsmanager-role-v0` 역할이 생긴다 |
 | 6 | `tms-ops-dashboard` apply (`data_source_enabled=true`): RDS·Athena 데이터 소스, 데이터셋 9개, 갱신 예약, 수집 Lambda·현황판 버킷·Glue·Athena | 사람 | 데이터 소스 상태 `CREATION_SUCCESSFUL`, 첫 전체 가져오기 성공 |
 | 6-1 | 수집 Lambda 지난 기록 채우기: `aws lambda invoke --function-name tms-ops-collect --payload '{"from":"2026-11-19","to":"<어제>"}'` (서버 로그 요약은 14일 안만) → Quick Athena 데이터셋 4개 첫 가져오기 | 사람 | `ops/<테이블>/dt=…/part.jsonl`이 날짜마다 생긴다 |

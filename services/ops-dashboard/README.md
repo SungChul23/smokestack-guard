@@ -39,7 +39,7 @@ RDS ml.* ──(뷰 5개, 011)──▶ tms_ops_reader(읽기 전용) ──VPC 
 1. `tms-network` plan·apply → 보안 그룹 `tms-quick` + 규칙 3개만 추가되는지 본다
 2. 마이그레이션 011 → `python run_dashboard_load.py migrate --dry-run`으로 `011_ops_views`만 나오는지 본 뒤 `migrate`
 3. `tms-ops-dashboard` plan·apply (`data_source_enabled = false`, 기본값) → VPC 연결·역할·비밀 껍데기·수집 Lambda·현황판 버킷·Glue·Athena. VPC 연결이 `AVAILABLE`이 될 때까지 기다린다
-4. 비밀번호 넣기 (아래)
+4. 비밀번호 넣기 (아래, `ops-reader-password` 명령)
 5. Quick 콘솔에서 Secrets Manager 접근 허용 (아래 "콘솔 단계" 1)
 6. `tms-ops-dashboard` apply (`-var data_source_enabled=true` 또는 tfvars) → 데이터 소스 2개, 데이터셋 9개, 갱신 예약. 첫 가져오기가 돈다
 7. 지난 기록 채우기: `aws lambda invoke --function-name tms-ops-collect --cli-binary-format raw-in-base64-out --payload '{"from":"2026-11-19","to":"<어제>"}' out.json` (에이전트는 14일 안만 다시 만들 수 있다) → Quick에서 Athena 데이터셋 4개를 "지금 새로 고침"
@@ -47,22 +47,17 @@ RDS ml.* ──(뷰 5개, 011)──▶ tms_ops_reader(읽기 전용) ──VPC 
 
 ## 비밀번호 넣기
 
-값은 **저장소·터미널 기록·문서 어디에도 남기지 않는다.** 아래는 이름만 쓴 예시다.
+값은 **저장소·터미널·문서 어디에도 남기지 않는다.** `migrate`와 같은 터널·같은 관리자 접속으로, 명령 하나가 비밀번호를 만들어 DB와 비밀에 같이 넣는다(값은 출력하지 않음).
 
 ```bash
-# 1) 비밀번호를 만들어 파일 한 곳에만 둔다(끝나면 지움)
-umask 077; openssl rand -base64 24 | tr -d '/+=' > /tmp/ops_pw
-# 2) DB에 넣기 — 배스천 터널로 관리자 접속한 psql에서 (셸 기록에 값이 남지 않게 변수로)
-#    \set pw `cat /tmp/ops_pw`
-#    ALTER ROLE tms_ops_reader PASSWORD :'pw';
-# 3) 같은 값을 비밀에 넣기
-python3 -c 'import json,sys;print(json.dumps({"username":"tms_ops_reader","password":open("/tmp/ops_pw").read().strip()}))' > /tmp/ops_secret.json
-aws secretsmanager put-secret-value --secret-id tms/ops-dashboard/db-reader --secret-string file:///tmp/ops_secret.json
-# 4) 지우기
-shred -u /tmp/ops_pw /tmp/ops_secret.json
+# 터미널 1: 배스천 터널 (migrate 때와 같음)
+ssh -i tms-bastion.pem -L 5433:<db_host>:5432 ec2-user@bastion.smokestack-guard.store
+# 터미널 2: services/dashboard-load
+python run_dashboard_load.py ops-reader-password --dry-run
+python run_dashboard_load.py ops-reader-password
 ```
 
-비밀번호를 바꿀 때도 2)·3)을 같이 한다. 자동 교체는 걸지 않았다(DB와 비밀이 어긋나면 현황판이 끊긴다).
+비밀번호를 바꿀 때도 같은 명령을 다시 실행한다(새 값으로 DB와 비밀을 함께 맞춤). 자동 교체는 걸지 않았다(DB와 비밀이 어긋나면 현황판이 끊긴다). 바꾼 뒤에는 Quick 데이터셋을 "지금 새로 고침"으로 연결을 확인한다.
 
 ## 콘솔 단계
 

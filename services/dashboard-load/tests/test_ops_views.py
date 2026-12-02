@@ -172,3 +172,39 @@ def test_stage_and_run(ops_seed):
     run = _rows(ops_seed, "SELECT run_id, run_date::text, started_at::text, duration_s, invoke_ms, n_slots_ok,"
                 " n_targets, n_eligible, n_hold, result, rules_version FROM ml.v_ops_run")[0]
     assert run == [RUN, "2026-12-01", "2026-12-01 16:59:24", 168.0, 55111, 2, 10, 6, 2, "ok", "v1"]
+
+
+# --- 읽기 계정 비밀번호 명령 (run_dashboard_load.py ops-reader-password) ---------------------
+
+
+class _FakeSM:
+    def __init__(self):
+        self.puts = []
+
+    def put_secret_value(self, SecretId, SecretString):
+        self.puts.append((SecretId, SecretString))
+        return {"VersionId": "v-test"}
+
+
+def test_ops_reader_password_sets_db_and_secret(pg, capsys):
+    import json
+
+    import run_dashboard_load as cli
+
+    pw = cli.new_password()
+    assert len(pw) == 32 and pw.isalnum()
+    sm = _FakeSM()
+    assert cli.set_ops_reader_password(pg, sm, pw) == "v-test"
+    # DB 계정에 비밀번호가 들어가 로그인할 수 있다
+    assert pg.run("SELECT rolpassword IS NOT NULL FROM pg_authid WHERE rolname = 'tms_ops_reader'")[0][0]
+    secret_id, body = sm.puts[0]
+    assert secret_id == "tms/ops-dashboard/db-reader"
+    assert json.loads(body) == {"username": "tms_ops_reader", "password": pw}
+    assert pw not in capsys.readouterr().out  # 값은 출력하지 않는다
+
+
+def test_ops_reader_password_rejects_unsafe_value(pg):
+    import run_dashboard_load as cli
+
+    with pytest.raises(ValueError):
+        cli.set_ops_reader_password(pg, _FakeSM(), "abc'; DROP ROLE x; --")
