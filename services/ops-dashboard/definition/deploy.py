@@ -30,6 +30,8 @@ DASHBOARD_ACTIONS = [
     "quicksight:QueryDashboard", "quicksight:UpdateDashboard", "quicksight:DeleteDashboard",
     "quicksight:DescribeDashboardPermissions", "quicksight:UpdateDashboardPublishedVersion",
 ]
+VIEWER_ACTIONS = ["quicksight:DescribeDashboard", "quicksight:ListDashboardVersions", "quicksight:QueryDashboard"]
+VIEWER_ROLES = {"READER", "READER_PRO"}  # 독자에게는 대시보드 보기만 준다(분석·데이터셋은 공유하지 않음)
 THEME_ACTIONS = [
     "quicksight:DescribeTheme", "quicksight:ListThemeVersions", "quicksight:UpdateTheme", "quicksight:DeleteTheme",
     "quicksight:DescribeThemePermissions", "quicksight:UpdateThemePermissions", "quicksight:ListThemeAliases",
@@ -87,6 +89,17 @@ def deploy_theme(qs) -> None:
         sys.exit(1)
 
 
+def share_with_readers(qs) -> None:
+    """Quick의 독자 전원에게 대시보드 보기 권한. 초대한 사람이 늘면 deploy.py --share-only로 다시 준다."""
+    acct = {"AwsAccountId": build.ACCOUNT}
+    users = qs.list_users(**acct, Namespace="default")["UserList"]
+    readers = [u for u in users if u.get("Role") in VIEWER_ROLES]
+    if readers:
+        qs.update_dashboard_permissions(**acct, DashboardId=DASHBOARD_ID, GrantPermissions=[
+            {"Principal": u["Arn"], "Actions": VIEWER_ACTIONS} for u in readers])
+    print(f"대시보드 보기 공유: 독자 {len(readers)}명")
+
+
 def deploy(qs, definition: dict) -> None:
     acct = {"AwsAccountId": build.ACCOUNT}
     deploy_theme(qs)
@@ -122,13 +135,18 @@ def deploy(qs, definition: dict) -> None:
         print(json.dumps(_errors(obj), ensure_ascii=False, indent=2))
         sys.exit(1)
     qs.update_dashboard_published_version(**acct, DashboardId=DASHBOARD_ID, VersionNumber=version)
+    share_with_readers(qs)
     print(f"버전 {version} 게시. https://{build.REGION}.quicksight.aws.amazon.com/sn/dashboards/{DASHBOARD_ID}")
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--dry-run", action="store_true", help="정의 JSON만 만들고 Quick은 건드리지 않음")
+    p.add_argument("--share-only", action="store_true", help="배포 없이 독자 전원에게 대시보드 보기 권한만 줌")
     args = p.parse_args()
+    if args.share_only:
+        share_with_readers(boto3.client("quicksight", region_name=build.REGION))
+        return
 
     definition = build.definition()
     OUT.parent.mkdir(exist_ok=True)
