@@ -29,6 +29,12 @@ router = APIRouter(prefix="/api")
 
 SLOTS = 48
 STEP = timedelta(minutes=30)
+# 화면에 주는 물질. 응답은 물질마다 `<물질>`(칸 목록)·`<물질>Limit`(가장 최근 기준값)이다.
+# 물질이 늘면(예: 먼지·HCl·HF 5종) 여기에 더하면 /api/day·/api/series가 같은 모양으로 준다.
+# 그 전에 할 일: obs.measurement_30m의 item CHECK(nox·sox만, 003) 완화와 적재(A, 012),
+# 화면이 새 칸을 그리기.
+# 화면은 모르는 칸을 무시하므로 서버가 먼저 늘려도 깨지지 않는다.
+ITEMS: tuple[str, ...] = ("nox", "sox")
 KST = timezone(timedelta(hours=9))
 
 # 화면 지역 이름(짧은 이름). 목록에 전체 이름이 오면 줄여 준다.
@@ -128,32 +134,30 @@ def build_day(
     rows: Sequence[tuple],
     keys: dict[str, tuple[str, str]],
     count: int = SLOTS,
+    items: Sequence[str] = ITEMS,
 ) -> dict:
     """rows: (stack_key, item, 시각, 값, 기준값, 원문 상태, 표시 문구, 상태 번호).
-    latest에서 거슬러 count칸(30분)을 만든다. 기본은 하루(48칸)."""
+    latest에서 거슬러 count칸(30분)을 만든다. 기본은 하루(48칸). items 밖의 물질은 버린다."""
     slots = [latest - STEP * (count - 1 - i) for i in range(count)]
     index = {t: i for i, t in enumerate(slots)}
     stacks: dict[str, dict] = {}
     for stack_key, item, at, value, limit, source_text, display_ko, status_code in rows:
         i, k = index.get(at), keys.get(stack_key)
-        if i is None or k is None or item not in ("nox", "sox"):
+        if i is None or k is None or item not in items:
             continue
-        e = stacks.setdefault(
-            k[0],
-            {
-                "nox": [None] * count,
-                "sox": [None] * count,
-                "noxLimit": None,
-                "soxLimit": None,
-            },
-        )
+        e = stacks.get(k[0])
+        if e is None:
+            e = stacks[k[0]] = {}
+            for name in items:
+                e[name] = [None] * count
+                e[f"{name}Limit"] = None
         e[item][i] = _raw(value, source_text, display_ko, status_code)
         if limit is not None and e.get(f"{item}LimitAt", slots[0] - STEP) <= at:
             e[f"{item}Limit"] = repr(float(limit)).removesuffix(".0")
             e[f"{item}LimitAt"] = at  # 가장 최근 기준값을 쓴다
     for e in stacks.values():
-        e.pop("noxLimitAt", None)
-        e.pop("soxLimitAt", None)
+        for name in items:
+            e.pop(f"{name}LimitAt", None)
     return {"times": [epoch_ms(t) for t in slots], "stacks": stacks}
 
 

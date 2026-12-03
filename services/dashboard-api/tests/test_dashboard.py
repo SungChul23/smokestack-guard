@@ -85,6 +85,27 @@ def test_build_day_48_slots_raw_text_and_latest_limit():
     assert "noxLimitAt" not in s
 
 
+def test_build_day_keeps_the_same_shape_and_grows_with_the_item_list():
+    keys = dashboard.stack_keys(STACKS)
+    rows = [
+        ("a|S1|1", "nox", LATEST, 45.0, 100.0, None, "값", 0),
+        ("a|S1|1", "dust", LATEST, 3.5, 10.0, None, "값", 0),
+    ]
+    now = dashboard.build_day(LATEST, rows, keys)["stacks"]["100:1"]
+    # 기본(ITEMS)은 지금 화면 모양 그대로, 모르는 물질은 버린다
+    assert sorted(now) == ["nox", "noxLimit", "sox", "soxLimit"]
+    five = dashboard.build_day(LATEST, rows, keys, items=("nox", "sox", "dust", "hcl", "hf"))[
+        "stacks"
+    ]["100:1"]
+    assert (
+        five["dust"][47] == "3.5"
+        and five["dustLimit"] == "10"
+        and five["hcl"] == [None] * 48
+        and five["hfLimit"] is None
+    )
+    assert not any(k.endswith("LimitAt") for k in five)
+
+
 def test_epoch_is_kst():
     assert dashboard.epoch_ms(datetime(1970, 1, 1, 9, 0)) == 0  # 한국 09:00 = UTC 00:00
 
