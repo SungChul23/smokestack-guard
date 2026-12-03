@@ -109,9 +109,22 @@ class DocSearch:
             ans.notes.append("현행 법령·고시에서 관련 근거를 찾지 못했습니다.")
             ans.ms = int((time.perf_counter() - t0) * 1000)
             return ans
-        ans.rows, ans.context = _rows(res.hits), rq.context_block(res.hits)
         # 요약 모델에는 사용자의 말을 주되, 후속 질문("그럼 먼지는?")이면 모델이 문맥을 풀어 쓴 검색어도 함께 준다
         res.question = f"{question} (검색어: {query})" if question and query not in question else (question or text)
+        return self._summarize(res, ans, t0)
+
+    def answer_excerpts(self, hits: list[rq.Hit], question: str) -> DocAnswer:
+        """검색 없이, 미리 찾아 둔 원문 조각만 근거로 요약한다(조건형 법령 카드, app/tools/law_excerpts.py). 검사는 search와 같다."""
+        t0 = time.perf_counter()
+        ans = DocAnswer("empty", n_hits=len(hits))
+        if not hits:
+            ans.notes.append("미리 찾아 둔 원문 조각이 없습니다.")
+            return ans
+        return self._summarize(rq.Result(question=question, targets=[], hits=hits), ans, t0)
+
+    def _summarize(self, res: rq.Result, ans: DocAnswer, t0: float) -> DocAnswer:
+        """근거 조각 → 요약 → 숫자·인용 번호를 근거에서 확인(못 하면 요약을 버리고 근거만)."""
+        ans.rows, ans.context = _rows(res.hits), rq.context_block(res.hits)
         out = rq.answer(self.br, res, self.model)
         ans.summary, ans.model, ans.tokens_in, ans.tokens_out = out["text"].strip(), out["model"], out["tokens_in"], out["tokens_out"]
         bad_n, bad_c = unsupported_numbers(ans.summary, ans.context), bad_citations(ans.summary, len(res.hits))

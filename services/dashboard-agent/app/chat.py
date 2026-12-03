@@ -97,9 +97,10 @@ def bedrock_usage(results: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], 
     rows, tin, tout = [], 0, 0
     for r in results:
         s = r.get("summary") or {}
-        if r.get("tool") != "search_law" or not s.get("retrieved"):
+        if r.get("tool") != "search_law" or not (s.get("retrieved") or s.get("model")):
             continue
-        rows.append({"purpose": "kb_retrieve", "status": s.get("status")})
+        if s.get("retrieved"):
+            rows.append({"purpose": "kb_retrieve", "status": s.get("status")})
         if s.get("model"):
             a, b = int(s.get("tokens_in") or 0), int(s.get("tokens_out") or 0)
             tin, tout = tin + a, tout + b
@@ -634,6 +635,25 @@ def run_law_card(card: str, args: dict[str, Any], docs: DocSearch | None, guardr
     fixed = fixed_answer(card, args)  # 상황과 무관한 공통 내용은 원문을 읽고 정리해 둔 답으로 바로 답한다(모델·검색 없음)
     if fixed is not None:
         return fixed
+    # 조건형 카드(2026-12-03): 원문을 미리 찾아 둔 것으로 답한다. 조문·용어는 원문 그대로(모델 없음),
+    # 배출허용기준·위반처분은 조건에 맞는 조각을 코드가 고르고 모델은 검색 없이 그 조각만 보고 요약한다. 못 하면 지금처럼 문서 검색
+    from app.tools import law_excerpts as lx
+
+    pre = lx.answer(card, args)
+    if pre is not None:
+        return pre
+    ex = lx.excerpts_for(card, args)
+    if ex:
+        q = lx._question(card, args)
+        if docs is None:
+            return lx.verbatim(card, args, ex, "요약 모델이 연결되지 않아 원문만 보여 드립니다")
+        try:
+            ans = docs.answer_excerpts(lx.to_hits(ex), q)
+        except Exception:  # noqa: BLE001 요약 실패: 원문 조각만
+            return lx.verbatim(card, args, ex, "요약에 실패해 원문만 보여 드립니다")
+        tr = Trace()
+        tr.add("card", "원문 조각", f"미리 찾아 둔 원문 {len(ex)}조각(검색 없음)")
+        return _law_result(ans, q, tr, guardrail, q, retrieved=False, title=q, extra_notes=[lx.PDF_NOTE] if card == "penalty" else [])
     return _search_law({"query": req.query, "pollutant": req.pollutant}, Trace(), docs, guardrail, req.question)
 
 
@@ -650,6 +670,11 @@ def _search_law(args: dict[str, Any], tr: Trace, docs: DocSearch | None, guardra
         tr.add("db", "문서 검색", f"실패({type(e).__name__})")
         return ToolResult("search_law", "error", title="법령 검색", summary={"retrieved": True, "status": "error"}, notices=["법령 검색에 실패했습니다. 잠시 뒤 다시 시도해 주십시오."])
     tr.add("db", "문서 검색", f"지식 기반(Titan V2 임베딩 · OpenSearch HYBRID) · 현행만 · {ans.n_hits}조각 · {ans.ms}ms")
+    return _law_result(ans, q, tr, guardrail, question, retrieved=True, title=f"법령 검색: {q}")
+
+
+def _law_result(ans: Any, q: str, tr: Trace, guardrail: Guardrail | None, question: str, *, retrieved: bool, title: str, extra_notes: list[str] | tuple = ()) -> ToolResult:
+    """요약 답 → 결과: 경과 기록, 출력 가드레일(찾은 조각을 근거로), 표. 문서 검색과 미리 찾은 원문 조각(조건형 법령 카드)이 함께 쓴다."""
     if ans.model:
         tr.add("bedrock", "문서 요약", f"{ans.model.rsplit('.', 1)[-1]} · 입력 {ans.tokens_in}토큰 · 출력 {ans.tokens_out}토큰")
         tr.add("code", "숫자·인용 확인", "통과" if ans.status == "ok" else "실패 → 요약을 버리고 근거만 보여 줌")
@@ -672,8 +697,8 @@ def _search_law(args: dict[str, Any], tr: Trace, docs: DocSearch | None, guardra
     elif ans.summary:
         tr.add("guardrail", "가드레일 출력(근거 확인)", "건너뜀(꺼져 있음)")
     cols = [col("n", "번호"), col("source", "근거"), col("pages", "쪽"), col("excerpt", "내용")]
-    return ToolResult("search_law", "empty" if ans.status == "empty" else "ok", title=f"법령 검색: {q}", columns=cols, rows=ans.rows, summary={"text": compose_text(ans, q), "status": ans.status, "model": ans.model, "tokens_in": ans.tokens_in, "tokens_out": ans.tokens_out,
-                                                                                                                         "retrieved": True, "guarded": guarded}, notices=ans.notes)  # retrieved·guarded: 질의 기록용(bedrock_usage)
+    return ToolResult("search_law", "empty" if ans.status == "empty" else "ok", title=title, columns=cols, rows=ans.rows, summary={"text": compose_text(ans, q), "status": ans.status, "model": ans.model, "tokens_in": ans.tokens_in, "tokens_out": ans.tokens_out,
+                                                                                                             "retrieved": retrieved, "guarded": guarded}, notices=[*ans.notes, *extra_notes])  # retrieved·guarded: 질의 기록용(bedrock_usage)
 
 
 __all__ = ["AskInput", "ask"]
