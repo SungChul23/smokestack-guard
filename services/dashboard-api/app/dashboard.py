@@ -4,6 +4,8 @@
 - GET /api/sites            사업장 목록(굴뚝 포함). 자주 안 바뀌어 10분 캐시.
 - GET /api/day              최신 시각 기준 30분 48칸(24시간)의 굴뚝별 NOx·SOx 원문.
                            적재가 30분마다라 최신 시각이 같으면 캐시를 쓴다.
+- GET /api/series?stack=   굴뚝 한 곳의 쌓인 전체 시계열(/api/day와 같은 형식).
+                           굴뚝을 눌렀을 때만 부른다.
 - GET/PUT/DELETE /api/favorites[/{target}]  Cognito sub 기준 즐겨찾기(app.user_favorite).
 측정값이 없는 칸은 0이 아니라 상태 문구(미수신 등)나 null로 준다(012 data-model).
 모든 라우트는 로그인한 회원만(CurrentUser).
@@ -27,6 +29,12 @@ router = APIRouter(prefix="/api")
 
 SLOTS = 48
 STEP = timedelta(minutes=30)
+# 화면에 주는 물질. 응답은 물질마다 `<물질>`(칸 목록)·`<물질>Limit`(가장 최근 기준값)이다.
+# 물질이 늘면(예: 먼지·HCl·HF 5종) 여기에 더하면 /api/day·/api/series가 같은 모양으로 준다.
+# 그 전에 할 일: obs.measurement_30m의 item CHECK(nox·sox만, 003) 완화와 적재(A, 012),
+# 화면이 새 칸을 그리기.
+# 화면은 모르는 칸을 무시하므로 서버가 먼저 늘려도 깨지지 않는다.
+ITEMS: tuple[str, ...] = ("nox", "sox")
 KST = timezone(timedelta(hours=9))
 
 # 화면 지역 이름(짧은 이름). 목록에 전체 이름이 오면 줄여 준다.
@@ -121,31 +129,35 @@ def epoch_ms(naive_kst: datetime) -> int:
     return int(naive_kst.replace(tzinfo=KST).timestamp() * 1000)
 
 
-def build_day(latest: datetime, rows: Sequence[tuple], keys: dict[str, tuple[str, str]]) -> dict:
-    """rows: (stack_key, item, 시각, 값, 기준값, 원문 상태, 표시 문구, 상태 번호)."""
-    slots = [latest - STEP * (SLOTS - 1 - i) for i in range(SLOTS)]
+def build_day(
+    latest: datetime,
+    rows: Sequence[tuple],
+    keys: dict[str, tuple[str, str]],
+    count: int = SLOTS,
+    items: Sequence[str] = ITEMS,
+) -> dict:
+    """rows: (stack_key, item, 시각, 값, 기준값, 원문 상태, 표시 문구, 상태 번호).
+    latest에서 거슬러 count칸(30분)을 만든다. 기본은 하루(48칸). items 밖의 물질은 버린다."""
+    slots = [latest - STEP * (count - 1 - i) for i in range(count)]
     index = {t: i for i, t in enumerate(slots)}
     stacks: dict[str, dict] = {}
     for stack_key, item, at, value, limit, source_text, display_ko, status_code in rows:
         i, k = index.get(at), keys.get(stack_key)
-        if i is None or k is None or item not in ("nox", "sox"):
+        if i is None or k is None or item not in items:
             continue
-        e = stacks.setdefault(
-            k[0],
-            {
-                "nox": [None] * SLOTS,
-                "sox": [None] * SLOTS,
-                "noxLimit": None,
-                "soxLimit": None,
-            },
-        )
+        e = stacks.get(k[0])
+        if e is None:
+            e = stacks[k[0]] = {}
+            for name in items:
+                e[name] = [None] * count
+                e[f"{name}Limit"] = None
         e[item][i] = _raw(value, source_text, display_ko, status_code)
         if limit is not None and e.get(f"{item}LimitAt", slots[0] - STEP) <= at:
             e[f"{item}Limit"] = repr(float(limit)).removesuffix(".0")
             e[f"{item}LimitAt"] = at  # 가장 최근 기준값을 쓴다
     for e in stacks.values():
-        e.pop("noxLimitAt", None)
-        e.pop("soxLimitAt", None)
+        for name in items:
+            e.pop(f"{name}LimitAt", None)
     return {"times": [epoch_ms(t) for t in slots], "stacks": stacks}
 
 
@@ -154,13 +166,20 @@ def build_day(latest: datetime, rows: Sequence[tuple], keys: dict[str, tuple[str
 _cache: dict[str, tuple] = {}
 
 
-def _cached(name: str, token, ttl: float, make):
+def _cached(name: str, token, ttl: float, make, limit: int | None = None):
+    """limit: 같은 접두어("series:")의 항목이 이만큼을 넘으면 가장 오래된 것부터 버린다."""
     hit = _cache.get(name)
     now = time.monotonic()
     if hit and hit[0] == token and now - hit[1] < ttl:
         return hit[2]
     value = make()
+    _cache.pop(name, None)
     _cache[name] = (token, now, value)
+    if limit is not None:
+        prefix = name.split(":", 1)[0] + ":"
+        same = [k for k in _cache if k.startswith(prefix)]
+        for k in same[: max(0, len(same) - limit)]:
+            del _cache[k]
     return value
 
 
@@ -172,6 +191,15 @@ FROM ref.site si JOIN ref.v_stack st ON st.site_id = si.site_id
 WHERE si.lat IS NOT NULL AND si.lon IS NOT NULL
 """
 LATEST_SQL = "SELECT max(measured_at) FROM obs.measurement_30m"
+# 굴뚝 한 곳의 전체 시계열. 한 해(17,568칸)를 넘기면 최근 한 해만 준다
+MAX_SERIES_SLOTS = 48 * 366
+MAX_CACHED_SERIES = 40
+SERIES_SQL = """
+SELECT m.stack_key, m.item, m.measured_at, m.value, m.limit_value,
+       c.source_text, c.display_ko, m.status_code
+FROM obs.measurement_30m m JOIN ref.status_code c ON c.code = m.status_code
+WHERE m.stack_key = %s AND m.measured_at >= %s AND m.measured_at <= %s
+"""
 DAY_SQL = """
 SELECT m.stack_key, m.item, m.measured_at, m.value, m.limit_value,
        c.source_text, c.display_ko, m.status_code
@@ -203,6 +231,36 @@ def day(user: CurrentUser, conn: Conn) -> dict:
         return build_day(latest, rows, keys)
 
     return _cached("day", latest, 3600, make)
+
+
+@router.get("/series")
+def series(stack: str, user: CurrentUser, conn: Conn) -> dict:
+    """굴뚝 한 곳의 지금까지 쌓인 전체 시계열(30분 칸). 형식은 /api/day와 같다.
+    굴뚝을 눌렀을 때만 부르고, 달력·기간 버튼이 닿는 범위가 된다.
+    최신 시각이 같으면 굴뚝별로 캐시한다."""
+    latest = conn.execute(LATEST_SQL).fetchone()[0]
+    if latest is None:
+        raise HTTPException(
+            status_code=404, detail={"code": "no_data", "message": "관측이 아직 없다"}
+        )
+
+    def make():
+        keys = stack_keys(_rows(conn, STACK_SQL))
+        db_key = next((k for k, v in keys.items() if v[0] == stack), None)
+        if db_key is None:
+            raise HTTPException(
+                status_code=404, detail={"code": "no_stack", "message": "없는 굴뚝이다"}
+            )
+        rows = _rows(conn, SERIES_SQL, (db_key, latest - STEP * (MAX_SERIES_SLOTS - 1), latest))
+        if not rows:
+            raise HTTPException(
+                status_code=404, detail={"code": "no_data", "message": "이 굴뚝의 관측이 없다"}
+            )
+        first = min(r[2] for r in rows)
+        count = int((latest - first) / STEP) + 1
+        return build_day(latest, rows, keys, count)
+
+    return _cached(f"series:{stack}", latest, 3600, make, limit=MAX_CACHED_SERIES)
 
 
 # ── 즐겨찾기 (app.user_favorite: user_sub, target) ──────────────────────

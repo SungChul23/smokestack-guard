@@ -1,0 +1,63 @@
+"""카드 요청(/agent/card) 실행: 카탈로그 검사 → 엔진별 실행.
+
+엔진은 카탈로그의 card.engine이 정한다.
+- db: SQL 조회(plan_call.run_tool). 모델 호출 없음.
+- law_fixed: 원문을 읽고 정리해 둔 고정 답(law_fixed). 모델·검색 호출 없음.
+- law_search: 문서 검색 + 모델 요약(chat._search_law). 카드 가운데 유일하게 모델을 부른다.
+
+결과가 정상이면 follow_up이 꼬리물기 카드 1장을 고른다(catalog.pick_next, cards.json의 next). 모델 호출 없음.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from app.tools import catalog as cat_
+from app.tools.core import ToolResult
+from app.tools.plan_call import Ctx, PlanError, _site_name, run_tool
+
+
+def run_card(plan: dict[str, Any], *, ctx: Callable[[], Ctx], docs: Any = None, guardrail: Callable[[], Any] | None = None) -> tuple[ToolResult, cat_.Prepared]:
+    """ctx·guardrail은 만드는 함수로 받아 필요한 카드에서만 만든다(법령 카드는 DB를, DB 카드는 가드레일을 쓰지 않는다)."""
+    p = cat_.prepare(plan)
+    if p.status != "ok":
+        return ToolResult(p.card, p.status, notices=p.notices), p
+    if p.engine in ("law_fixed", "law_search"):
+        from app.chat import (
+            run_law_card,  # chat은 Bedrock·가드레일을 읽으므로 법령 카드일 때만 불러온다
+        )
+
+        return run_law_card(p.tool, p.args, docs, guardrail() if guardrail and p.engine == "law_search" else None), p
+    try:
+        return run_tool(p.tool, p.args, ctx()), p
+    except PlanError as e:
+        return ToolResult(p.card, "error", notices=[str(e)]), p
+
+
+NO_NEXT = frozenset({"error", "needs_input", "unsupported"})
+
+
+def follow_up(result: ToolResult, prep: cat_.Prepared, seen: set[str] | frozenset[str], db: Any | None) -> dict | None:
+    """꼬리물기 카드 1장(없으면 None). 오류·대상 고르기·준비 안 된 카드에는 주지 않는다.
+    결과 행의 굴뚝은 stack_key(또는 site_id + 굴뚝 번호)로 '사업장id:굴뚝번호'를 찾는다(DB가 있을 때만)."""
+    if prep.status != "ok" or result.status in NO_NEXT:
+        return None
+
+    def row_target(row: dict) -> str | None:
+        key = row.get("stack_key")
+        if db is None or not key:
+            return None
+        hit = db.query("SELECT site_id, stack_code FROM ref.v_stack WHERE stack_key = %s LIMIT 1", [key])
+        return f"{hit[0]['site_id']}:{hit[0]['stack_code']}" if hit and hit[0].get("site_id") else None
+
+    def same_subject(args: dict) -> str:
+        t = str(args.get("target") or "")
+        if t and db is not None:
+            sid, _, code = t.partition(":")
+            name = _site_name(db, sid)
+            if name:
+                return f"{name} 굴뚝 {code}" if code else name
+        return str(args.get("name") or "")
+
+    return cat_.pick_next(prep, list(result.rows or []), dict(result.summary or {}), seen, row_target=row_target, same_subject=same_subject)

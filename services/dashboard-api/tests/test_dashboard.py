@@ -85,6 +85,27 @@ def test_build_day_48_slots_raw_text_and_latest_limit():
     assert "noxLimitAt" not in s
 
 
+def test_build_day_keeps_the_same_shape_and_grows_with_the_item_list():
+    keys = dashboard.stack_keys(STACKS)
+    rows = [
+        ("a|S1|1", "nox", LATEST, 45.0, 100.0, None, "값", 0),
+        ("a|S1|1", "dust", LATEST, 3.5, 10.0, None, "값", 0),
+    ]
+    now = dashboard.build_day(LATEST, rows, keys)["stacks"]["100:1"]
+    # 기본(ITEMS)은 지금 화면 모양 그대로, 모르는 물질은 버린다
+    assert sorted(now) == ["nox", "noxLimit", "sox", "soxLimit"]
+    five = dashboard.build_day(LATEST, rows, keys, items=("nox", "sox", "dust", "hcl", "hf"))[
+        "stacks"
+    ]["100:1"]
+    assert (
+        five["dust"][47] == "3.5"
+        and five["dustLimit"] == "10"
+        and five["hcl"] == [None] * 48
+        and five["hfLimit"] is None
+    )
+    assert not any(k.endswith("LimitAt") for k in five)
+
+
 def test_epoch_is_kst():
     assert dashboard.epoch_ms(datetime(1970, 1, 1, 9, 0)) == 0  # 한국 09:00 = UTC 00:00
 
@@ -172,6 +193,49 @@ def test_day_is_cached_while_latest_slot_is_the_same(conn):
     conn.tables["latest"] = LATEST + timedelta(minutes=30)  # 새 시각이 적재되면 다시 만든다
     client.get("/api/day", headers=member())
     assert sum("FROM obs.measurement_30m m" in " ".join(q[0].split()) for q in conn.sql) == 2
+
+
+def test_series_spans_everything_the_stack_has(conn):
+    first = LATEST - timedelta(days=3)
+    conn.tables["rows"] = [
+        ("a|S1|1", "nox", first, 10.0, 100.0, None, "값", 0),
+        ("a|S1|1", "nox", LATEST, 45.2, 100.0, None, "값", 0),
+        ("a|S1|1", "sox", LATEST, 5.0, 50.0, None, "값", 0),
+    ]
+    r = client.get("/api/series", params={"stack": "100:1"}, headers=member())
+    assert r.status_code == 200
+    d = r.json()
+    assert len(d["times"]) == 3 * 48 + 1  # 첫 관측부터 최신까지 30분 칸
+    s = d["stacks"]["100:1"]
+    assert s["nox"][0] == "10" and s["nox"][-1] == "45.2" and s["sox"][-1] == "5"
+    assert s["nox"][1] is None and s["noxLimit"] == "100"
+    assert d["times"][-1] == dashboard.epoch_ms(LATEST)
+
+
+def test_series_is_cached_per_stack_and_checks_the_stack(conn):
+    client.get("/api/series", params={"stack": "100:1"}, headers=member())
+    client.get("/api/series", params={"stack": "100:1"}, headers=member())
+    n = sum("m.stack_key = %s" in " ".join(q[0].split()) for q in conn.sql)
+    assert n == 1  # 같은 시각이면 다시 읽지 않는다
+    r = client.get("/api/series", params={"stack": "999:9"}, headers=member())
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "no_stack"
+    assert client.get("/api/series", params={"stack": "100:1"}).status_code == 401
+
+
+def test_series_without_rows_or_data_is_404(conn):
+    conn.tables["rows"] = []
+    r = client.get("/api/series", params={"stack": "100:1"}, headers=member())
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "no_data"
+    conn.tables["latest"] = None
+    r = client.get("/api/series", params={"stack": "100:1"}, headers=member())
+    assert r.status_code == 404
+
+
+def test_cache_keeps_only_the_newest_series(conn, monkeypatch):
+    monkeypatch.setattr(dashboard, "MAX_CACHED_SERIES", 2)
+    for i in range(4):
+        dashboard._cached(f"series:{i}", 1, 60, lambda: {}, limit=dashboard.MAX_CACHED_SERIES)
+    assert [k for k in dashboard._cache if k.startswith("series:")] == ["series:2", "series:3"]
 
 
 def test_day_without_observations_is_404(conn):

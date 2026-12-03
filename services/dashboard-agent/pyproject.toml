@@ -7,6 +7,8 @@ dependencies = [
     "fastapi>=0.115,<1",
     "uvicorn[standard]>=0.32,<1",
     "pyjwt[crypto]>=2.9,<3",
+    "psycopg[binary]>=3.2,<4",
+    "boto3",
 ]
 
 [project.optional-dependencies]
@@ -17,7 +19,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["app"]
+packages = ["app", "app.tools"]  # 하위 패키지도 설치 이미지에 넣는다
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -29,3 +31,4 @@ target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]  # 도구·평가 코드는 한 줄이 길다(줄 길이는 보지 않는다)
