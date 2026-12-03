@@ -80,6 +80,30 @@ def agent_signal(req: SignalRequest, user: CurrentUser, conn: Annotated[object, 
     return {"ok": bool(ok)}
 
 
+@app.get("/agent/conversations")
+def my_conversations(user: CurrentUser, conn: Annotated[object, Depends(get_conn)]) -> dict:
+    """내 최근 대화 목록(spec 323 후속). 운영 로그인만, 본인 대화만. 저장이 꺼졌으면(로컬) 빈 목록과 enabled=false."""
+    from app.conversation_store import list_conversations, store_enabled
+
+    sub = user.get("sub")
+    if not store_enabled(sub):
+        return {"enabled": False, "items": []}
+    items = list_conversations(conn, sub)
+    return {"enabled": True, "items": items or [], **({"error": "읽기 실패"} if items is None else {})}
+
+
+@app.get("/agent/conversations/{conversation_id}")
+def my_conversation(conversation_id: str, user: CurrentUser, conn: Annotated[object, Depends(get_conn)]) -> dict:
+    """대화 하나의 말풍선. 본인 대화가 아니거나 없으면 404(있는지 여부도 알려 주지 않는다)."""
+    from app.conversation_store import load_messages, store_enabled
+
+    sub = user.get("sub")
+    msgs = load_messages(conn, conversation_id, sub) if store_enabled(sub) else None
+    if msgs is None:
+        raise HTTPException(status_code=404, detail="대화를 찾을 수 없습니다.")
+    return {"conversation_id": conversation_id, "messages": msgs}
+
+
 def _now_kst() -> datetime:
     fixed = os.environ.get("AGENT_FIXED_NOW")  # 로컬 시험: 보관 자료로 확인할 때 '지금'을 고정한다 (YYYY-MM-DDTHH:MM, KST)
     if fixed:

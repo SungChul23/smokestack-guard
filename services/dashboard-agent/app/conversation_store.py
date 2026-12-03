@@ -360,6 +360,42 @@ def write_turn(
         return False
 
 
+# ── 내 최근 대화 불러오기(spec 323 후속, 2026-12-03) ─────────────────
+RECENT_LIST_MAX = 20
+LOAD_MESSAGES_MAX = 40  # 화면 탭 보관소와 같은 상한
+
+
+def list_conversations(conn: Any, sub: str, limit: int = RECENT_LIST_MAX) -> list[dict] | None:
+    """본인 대화 목록(최근 사용 순). 제목은 첫 질문(가림). 턴이 없는 대화는 뺀다. DB 실패면 None."""
+    try:
+        rows = _rows(conn, "SELECT conversation_id, title, started_at, last_at, next_seq FROM app.conversation "
+                           "WHERE user_sub = %s AND next_seq >= 2 ORDER BY last_at DESC LIMIT %s", [sub, max(1, min(int(limit), RECENT_LIST_MAX))])
+        _commit(conn)
+    except Exception:  # noqa: BLE001
+        _rollback(conn)
+        return None
+    return [{"conversation_id": r["conversation_id"], "title": r["title"] or "(제목 없음)", "started_at": r["started_at"].isoformat(timespec="seconds"),
+             "last_at": r["last_at"].isoformat(timespec="seconds"), "turns": int(r["next_seq"]) // 2} for r in rows]
+
+
+def load_messages(conn: Any, conversation_id: str, sub: str, limit: int = LOAD_MESSAGES_MAX) -> list[dict] | None:
+    """한 대화의 말풍선(최근 limit개, 오래된 것부터). 본인 대화가 아니거나 없으면 None.
+    저장한 것은 가린 질문·답 문장과 답 근거 요약뿐이라 표·그래프는 돌아오지 않는다(다시 물으면 보인다)."""
+    try:
+        own = _rows(conn, "SELECT 1 AS ok FROM app.conversation WHERE conversation_id = %s AND user_sub = %s", [conversation_id, sub])
+        if not own:
+            _commit(conn)
+            return None
+        rows = _rows(conn, "SELECT seq, role, body_masked, status, created_at FROM app.message WHERE conversation_id = %s ORDER BY seq DESC LIMIT %s",
+                     [conversation_id, max(2, min(int(limit), LOAD_MESSAGES_MAX))])
+        _commit(conn)
+    except Exception:  # noqa: BLE001
+        _rollback(conn)
+        return None
+    return [{"seq": r["seq"], "who": "user" if r["role"] == "user" else "agent", "text": r["body_masked"], "status": r["status"],
+             "at": r["created_at"].isoformat(timespec="seconds")} for r in reversed(rows)]
+
+
 def history_json(history: list[dict]) -> str:
     """trace·시험용 짧은 표시."""
     return json.dumps([h["q"] for h in history], ensure_ascii=False)

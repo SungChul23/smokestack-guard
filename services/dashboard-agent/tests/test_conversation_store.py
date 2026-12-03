@@ -279,3 +279,25 @@ def test_signals_are_also_emitted_to_the_activity_log(api, caplog):
     lines = [_json.loads(r.message) for r in caplog.records if '"event": "agent_signal"' in r.message]
     assert [(x["kind"], x["route"]) for x in lines] == [("refined", "ask"), ("rephrase", "screen")]
     assert all("question" not in x for x in lines)
+
+
+# ── 내 최근 대화 불러오기(spec 323 후속) ───────────────────────────
+def test_recent_conversations_list_and_load_only_my_own(api):
+    client, who, _ = api
+    who["sub"] = "user-recent"
+    cid = ask(api, FakeBedrock(use(VALUE_SEL)), "지금 NOx 값 010-1234-5678", sel="S1:1")["conversation_id"]
+    ask(api, FakeBedrock(use(("value", {"scope": "stack_selected", "pollutant": "sox", "period": "latest"}))), "SOx는?", sel="S1:1", cid=cid)
+    items = client.get("/agent/conversations").json()
+    assert items["enabled"] is True and items["items"][0]["conversation_id"] == cid and items["items"][0]["turns"] == 2
+    assert items["items"][0]["title"] == "지금 NOx 값 [전화번호]"  # 제목은 가린 첫 질문
+    msgs = client.get(f"/agent/conversations/{cid}").json()["messages"]
+    assert [m["who"] for m in msgs] == ["user", "agent", "user", "agent"] and msgs[0]["text"] == "지금 NOx 값 [전화번호]" and "가나에너지" in msgs[1]["text"]
+    who["sub"] = "someone-else"
+    assert client.get(f"/agent/conversations/{cid}").status_code == 404  # 남의 대화는 없는 것과 같다
+    assert all(x["conversation_id"] != cid for x in client.get("/agent/conversations").json()["items"])
+
+
+def test_recent_conversations_are_off_locally(api, monkeypatch):
+    monkeypatch.setenv("AUTH_DISABLED", "1")
+    assert api[0].get("/agent/conversations").json() == {"enabled": False, "items": []}
+    assert api[0].get("/agent/conversations/anything").status_code == 404

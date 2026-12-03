@@ -113,3 +113,13 @@ jsonb를 풀지 않고 바로 집계하도록 펼친 뷰 3개. 원본 표는 바
   - 반응 신호는 저장될 때 활동 로그 한 줄 `event=agent_signal`(kind·route·tool, 질문 글 없음)로도 낸다 → 020 수집이 고칠 것 없이 날짜별 건수로 잡는다(종류별은 020 쪽에서 kind로 나누면 된다).
   - 이 뷰들은 020 읽기 계정 `tms_ops_reader`가 있으면 그 계정에도 SELECT를 준다(Quick RDS 데이터셋으로 붙일 때).
 - QuickSight 연결(사람·A): QuickSight VPC 연결 → RDS 보안그룹 5432 허용, 비밀번호 로그인 사용자 생성 후 `GRANT tms_report TO <사용자>`(비밀번호는 Secrets Manager, 저장소에 두지 않는다). QuickSight 요금은 연결 전에 따로 확인한다.
+
+## 8. 내 최근 대화 불러오기(2026-12-03, 후속 중 '불러오기'만)
+
+| API | 응답 | 규칙 |
+|---|---|---|
+| `GET /agent/conversations` | `{enabled, items: [{conversation_id, title, started_at, last_at, turns}]}` | 본인 대화만, 최근 사용 순 최대 20개, 턴 없는 대화는 뺀다. 로컬·저장 꺼짐은 `enabled=false`, 빈 목록 |
+| `GET /agent/conversations/{id}` | `{conversation_id, messages: [{seq, who, text, status, at}]}` | 본인 대화가 아니거나 없거나 지워졌으면 **404**(있는지 여부도 알리지 않는다). 최근 40개 말풍선 |
+
+- 제목은 첫 질문(가림, 60자). 말풍선 글은 저장한 가린 질문·답 문장이고, **표·그래프는 저장하지 않아 돌아오지 않는다**(다시 물으면 보인다). 화면은 불러온 뒤 그 대화 id로 이어 간다(직전 대화·[직전 대상]은 서버 기록에서 만든다).
+- 화면: 에이전트 창 머리의 '최근 대화'(시계) 버튼 → 목록 → 고르면 지금 화면 대화를 비우고 그 대화를 되살린다. 보존 정리(T033)는 발표 뒤.
