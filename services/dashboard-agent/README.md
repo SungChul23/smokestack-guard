@@ -91,7 +91,7 @@ DB_SSLMODE=disable AGENT_FIXED_NOW=2026-11-12T23:30 uvicorn app.main:app --port 
 - [x] 로컬(D PC)에서도 가드레일을 시험할 수 있다(`ApplyGuardrail`·SSM `guardrail-*` 읽기 권한 부여됨). 권한이 없는 PC는 1차 가드만으로 계속한다.
 - [ ] 가드레일은 처음 `guardrail-enforce=none`(모두 감지만)이다. 운영 기록(Dashboards "에이전트 가드")을 본 뒤 정책별로 차단을 켠다. `tamper_request`는 흔한 질문(`초과한 굴뚝`)도 감지하므로 차단에 쓰지 않는다.
 - [x] 로컬에서도 법령 검색이 된다(개발자 IAM에 `bedrock:Retrieve` 부여됨). 실제 검색 질문 2개로 확인했다(현행 문서만 인용, 출처 줄 정확). 법령 답은 약 6초(검색 3초 + 요약·근거 확인).
-- [ ] 대화 내역 저장(spec 323): 아래 "대화 기록" 절의 운영 적용 순서(마이그레이션 009 → 서버 → 화면)를 사람이 실행한다.
+- [ ] 대화 내역 저장(spec 323): 아래 "대화 기록" 절의 운영 적용 순서(마이그레이션 011 → 서버 → 화면)를 사람이 실행한다.
 - `app/guard_result.py`는 A의 `services/agent-guard/guard_result.py`를 고치지 않고 복사한 것이다(규칙이 바뀌면 A가 알리고 다시 복사).
 
 ## 대화 기록 (spec 323, 운영 로그인에서만)
@@ -107,7 +107,7 @@ DB_SSLMODE=disable AGENT_FIXED_NOW=2026-11-12T23:30 uvicorn app.main:app --port 
 - 보존 1달. 정리 SQL은 data-model.md에 있고 실행 방식은 2026-12-17 발표 뒤 정한다.
 
 **운영 적용 순서(사람이 실행)**
-1. `services/dashboard-load`에서 `python run_dashboard_load.py migrate --dry-run` → 009만 새로 적용되는지 확인 → `migrate`(베스천 터널, `tms_admin`)
+1. `services/dashboard-load`에서 `python run_dashboard_load.py migrate --dry-run` → 011만 새로 적용되는지 확인 → `migrate`(베스천 터널, `tms_admin`)
 2. 에이전트 서버 배포(환경 변수 추가 불필요, 기본 켜짐). 문제가 있으면 `AGENT_CONVERSATION_STORE=0`으로 되돌린다
 3. 화면 배포 → 로그인 후 두 턴 → 새로고침 → 이어지는지, `SELECT count(*) FROM app.message`가 늘어나는지 확인
 4. 운영에서 질문으로 확인하면 Bedrock 요금이 생긴다(질문 수 × 단가를 먼저 알리고 동의를 받는다)

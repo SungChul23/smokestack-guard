@@ -96,7 +96,7 @@ def pgdb():
     admin.execute(f'CREATE DATABASE "{name}"')
     conn = psycopg.connect(dbname=name, autocommit=True, row_factory=dict_row, **params)
     try:
-        for f in sorted(MIGRATIONS.glob("0[0-9][0-9]_*.sql")):  # 001~ 전부(009 대화 상태 포함, spec 323)
+        for f in sorted(MIGRATIONS.glob("0[0-9][0-9]_*.sql")):  # 001~ 전부(011 대화 상태 포함, spec 323)
             conn.execute(f.read_text(encoding="utf-8"))
         for sid, display, sido, sigungu in SITES:
             conn.execute(
