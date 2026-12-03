@@ -131,6 +131,23 @@ def test_real_rows_resolve_to_the_stack_target(pgdb):
     assert nxt2 and nxt2["plan"]["card"] == "exceed" and nxt2["plan"]["args"]["target"] == "S1:1" and nxt2["title"].startswith("가나에너지(주) 굴뚝 1")
 
 
+
+def test_missing_list_puts_never_received_first_and_offers_why_it_is_empty(pgdb):
+    """미수신 목록은 받은 칸이 적은 순(아예 안 들어온 곳 먼저), 꼬리물기는 첫 굴뚝의 '빈 구간과 원인'(목록에 이미 있는 '마지막 정상 수신'을 다시 권하지 않는다, 2026-12-03)."""
+    ctx = Ctx(pgdb, NOW, [])
+    result, prep = run_card({"card": "reception", "args": {"scope": "national", "view": "missing", "period": "yesterday"}}, ctx=lambda: ctx)
+    assert [r["n_rows"] for r in result.rows] == sorted(r["n_rows"] for r in result.rows)
+    assert result.rows[0]["subject"].startswith("사아정유")  # 관측이 하나도 없는 굴뚝이 맨 위(이름순이면 다라화학이 먼저였다)
+    nxt = follow_up(result, prep, frozenset(), ctx.db)
+    assert nxt["plan"]["card"] == "gaps" and nxt["plan"]["args"]["target"] == "S4:1" and nxt["plan"]["args"]["period"] == "yesterday"
+    assert nxt["title"] == "사아정유 굴뚝 1 빈 구간과 원인" and "왜 비었는지" in nxt["reason"]
+
+
+def test_missing_list_for_now_falls_back_to_todays_gaps():
+    prep = C.prepare({"card": "reception", "args": {"scope": "national", "view": "missing", "period": "latest"}})
+    nxt = C.pick_next(prep, [{"stack_key": "k", "subject": "가 굴뚝 1"}], {}, row_target=lambda _r: "S1:1")
+    assert nxt["plan"]["card"] == "gaps" and nxt["plan"]["args"]["period"] == "today"  # 빈 구간 카드에는 '지금'이 없어 오늘로
+
 @pytest.fixture
 def client(pgdb, monkeypatch):
     monkeypatch.setenv("AUTH_DISABLED", "1")

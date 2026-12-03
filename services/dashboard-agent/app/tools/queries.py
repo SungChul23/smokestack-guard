@@ -591,7 +591,8 @@ def reception(db: Db, scope: Scope, item: str, period: Period, view: str, as_of:
     ]
     total = len(items)
     if view == "missing":
-        out = sorted((x for x in items if x["n_ok"] == 0), key=lambda x: x["subject"])[:MAX_ROWS]
+        # 받은 칸이 적은 순(아예 안 들어온 곳 = 통신 두절 의심이 먼저) → 이름순. 첫 행이 가장 심각한 곳이 되고 꼬리물기도 그 굴뚝을 권한다(2026-12-03)
+        out = sorted((x for x in items if x["n_ok"] == 0), key=lambda x: (x["n_rows"], x["subject"]))[:MAX_ROWS]
         cols = [col("subject", "굴뚝"), col("n_rows", "받은 칸"), col("last_ok", "마지막 정상 수신")]
         title = f"{scope.label} {ITEM_LABEL[item]} 정상 값이 없던 굴뚝"
     else:

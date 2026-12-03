@@ -1,6 +1,6 @@
 {
   "$comment": "카드 카탈로그(유일한 원본). 화면(web-v2 agent/cards/cards.json은 이 파일의 복사본)·서버 검증(app/tools/catalog.py)·문서(scripts/gen_card_doc.py)가 모두 이 파일만 읽는다. 고친 뒤에는 version을 올리고 scripts/sync_catalog.sh로 화면에 복사한다.",
-  "version": "2026-12-01.4",
+  "version": "2026-12-03.1",
 
   "slots": {
     "scope": {
@@ -547,7 +547,8 @@
       { "if": { "rows": "eq:0", "arg.condition": "eq:exceed" }, "card": "attention", "args": { "condition": "near", "threshold": 90 }, "keep": ["scope", "name", "region", "pollutant", "period", "target"], "title": "기준 90% 이상인 곳", "reason": "넘은 곳은 없습니다. 가까운 곳은?" }
     ],
     "reception": [
-      { "if": { "rows": "gte:1", "arg.view": "eq:missing" }, "card": "last_ok", "args": {}, "keep": ["pollutant"], "target": "row0", "title": "{subject} 마지막 정상 수신", "reason": "언제부터 끊겼는지" }
+      { "if": { "rows": "gte:1", "arg.view": "eq:missing" }, "card": "gaps", "args": {}, "keep": ["pollutant", "period"], "target": "row0", "title": "{subject} 빈 구간과 원인", "reason": "왜 비었는지(점검·통신·미수신)" },
+      { "if": { "rows": "gte:1", "arg.view": "eq:missing" }, "card": "gaps", "args": { "period": "today" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 오늘 빈 구간과 원인", "reason": "왜 비었는지(점검·통신·미수신)" }
     ],
     "overnight": [
       { "if": { "summary.counts.새로 초과": "gt:0" }, "card": "stack_summary", "args": {}, "keep": ["pollutant"], "target": "rowWhere", "rowWhere": { "event": "새로 초과" }, "title": "{subject} 한 장 요약", "reason": "새로 넘은 곳의 지금 상태" }
