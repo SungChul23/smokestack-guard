@@ -18,7 +18,8 @@ from smokestack_guard.silver.ml_ready import COLUMNS, WINDOW, to_ml_ready
 
 SLOT_MINUTES = 30
 MIN_HISTORY_HOURS = WINDOW * SLOT_MINUTES / 60  # 3시간: 6슬롯(현재 포함)
-LABEL_COLUMNS = {"label_entry_60m", "label_ratio_60m", "classification_eligible", "regression_eligible"}
+# partial_history_usable은 라벨(60분 뒤 값)이 있어야 참이 되므로 추론 시점에는 계산할 수 없다(#88, 019 research R10).
+LABEL_COLUMNS = {"label_entry_60m", "label_ratio_60m", "classification_eligible", "regression_eligible", "partial_history_usable"}
 INFERENCE_COLUMNS = [c for c in COLUMNS if c not in LABEL_COLUMNS] + ["inference_eligible"]
 
 
