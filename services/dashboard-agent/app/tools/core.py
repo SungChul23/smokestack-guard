@@ -62,16 +62,22 @@ def _slots(start: datetime, end: datetime) -> int:
 WEEK_KO = "월화수목금토일"
 
 
+def _day(d: date) -> str:
+    return f"{d.isoformat()}({WEEK_KO[d.weekday()]})"
+
+
 def date_table(now: datetime) -> str:
     """상대 날짜를 모델이 계산하지 않고 고르게 하는 날짜표(2026-12-03). 실제 Haiku가 '지난주 화요일'을 이틀 틀렸다(11-19, 정답 11-17).
-    오늘·어제·그저께, 이번 주(월~오늘), 지난주(월~일)를 날짜(요일)로 적는다. 이보다 먼 날은 모델이 이 표에서 세거나 묻는다."""
+    오늘·어제·그저께, 이번 주(월~오늘), 지난주·지지난주(월~일)를 날짜(요일)로 적는다. 같은 뜻의 다른 말(그제·저번주·저저번주)은 모델이 짝짓는다. 이보다 먼 날은 모델이 이 표에서 세거나 묻는다."""
     today = now.date()
-    d = lambda x: f"{x.isoformat()}({WEEK_KO[x.weekday()]})"  # noqa: E731
+    d = _day
     mon = today - timedelta(days=today.weekday())
     this_week = " ".join(d(mon + timedelta(days=i)) for i in range(today.weekday() + 1))
     last_week = " ".join(d(mon - timedelta(days=7 - i)) for i in range(7))
+    week_before = " ".join(d(mon - timedelta(days=14 - i)) for i in range(7))
     return (f"[날짜표] 오늘 {d(today)} · 어제 {d(today - timedelta(days=1))} · 그저께 {d(today - timedelta(days=2))}\n"
-            f"  이번 주(월~오늘): {this_week}\n  지난주(월~일): {last_week}")
+            f"  이번 주(월~오늘): {this_week}\n  지난주(월~일): {last_week}\n"
+            f"  지지난주(월~일): {week_before}")
 
 
 def resolve_period(period_id: str, now: datetime, as_of: datetime | None, day: date | str | None = None) -> Period:
@@ -84,9 +90,9 @@ def resolve_period(period_id: str, now: datetime, as_of: datetime | None, day: d
         start, end, label = cap - timedelta(hours=24), cap, "최근 24시간 안의 가장 최근 값"
     elif period_id == "yesterday":
         start, end = today0 - timedelta(days=1), today0
-        label = f"{start.date()} 하루"
+        label = f"{_day(start.date())} 하루"
     elif period_id == "today":
-        start, end, label = today0, cap, f"{today0.date()} 현재까지"
+        start, end, label = today0, cap, f"{_day(today0.date())} 현재까지"
     elif period_id == "week":  # 지난 7일: 완결된 날 기준(어제까지 7일)
         start, end = today0 - timedelta(days=7), today0
         label = f"{start.date()} ~ {(today0 - timedelta(days=1)).date()} 지난 7일"
@@ -110,7 +116,7 @@ def resolve_period(period_id: str, now: datetime, as_of: datetime | None, day: d
         if d > now.date():  # 모델이 상대 날짜('지난주 화요일')를 계산해 넣을 때 앞날로 넘어가는 실수를 막는다
             raise PeriodError(f"아직 오지 않은 날짜는 조회할 수 없습니다: {d}")
         start = datetime.combine(d, datetime.min.time())
-        end, label = start + timedelta(days=1), f"{d} 하루"
+        end, label = start + timedelta(days=1), f"{_day(d)} 하루"  # 요일을 붙여 모델이 날짜를 잘못 골랐을 때 사용자가 알아채게 한다
     if as_of is not None:
         end = min(end, cap)  # 자료가 아직 없는 칸은 빠진 칸이 아니다
     return Period(period_id, label, start, end, _slots(start, end))

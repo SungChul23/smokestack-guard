@@ -116,7 +116,7 @@ class TestCards:
 
     def test_date_period(self, pgdb):
         r = run(pgdb, "rank", {"scope": "national", "pollutant": "nox", "period": "date", "date": "2026-11-10", "measure": "max", "direction": "high", "top_n": 1})
-        assert r.status == "ok" and r.meta.period_label == "2026-11-10 하루" and r.rows[0]["score"] == 150.0
+        assert r.status == "ok" and r.meta.period_label == "2026-11-10(화) 하루" and r.rows[0]["score"] == 150.0
 
     def test_date_period_without_date_is_a_clear_error(self, pgdb):
         r = run(pgdb, "rank", {"scope": "national", "pollutant": "nox", "period": "date", "measure": "max", "direction": "high", "top_n": 1})
@@ -185,7 +185,7 @@ class TestRender:
     def test_mean_sentence_has_numbers_counts_standard_and_as_of(self, pgdb):
         r = run(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "nox", "period": "yesterday", "measure": "mean"})
         text = render(r)
-        assert "NOx의 2026-11-11 하루 평균은 21.74 ppm입니다." in text
+        assert "NOx의 2026-11-11(수) 하루 평균은 21.74 ppm입니다." in text
         assert "(사용 43건 · 상태 제외 3건 · 행 없음 2건)" in text
         assert "지정 기준 50.00 ppm의 43.5%이며 기준을 넘지 않았습니다." in text
         assert "2026-11-12 11:30 측정분 기준입니다." in text
@@ -559,7 +559,7 @@ def test_short_report_is_a_conclusion_three_checks_and_what_you_will_get(pgdb):
     r = run(pgdb, "report", {"scope": "national", "kind": "daily"})
     lines = render(r).split("\n")
     assert len(lines) == 6 and lines[0] == "전국 운영 요약 리포트"
-    assert lines[1] == "2026-11-11 하루 전국 굴뚝 5곳: 기준 초과 1곳(가나에너지(주) 굴뚝 1), 정상 값이 없던 곳 2곳(다라화학㈜ 굴뚝 1, 사아정유 굴뚝 1)."
+    assert lines[1] == "2026-11-11(수) 하루 전국 굴뚝 5곳: 기준 초과 1곳(가나에너지(주) 굴뚝 1), 정상 값이 없던 곳 2곳(다라화학㈜ 굴뚝 1, 사아정유 굴뚝 1)."
     assert lines[2].startswith("· 수신률") and lines[3].startswith("· 최고값") and lines[4] == "· 값이 가장 오래 빈 곳 다라화학㈜ 굴뚝 1 24시간"
     assert lines[5].startswith("받을 내용: CSV 굴뚝 5곳 × 15열 · PDF 2장") and "참고용(법적 효력 없음)" in lines[5] and "약 70분 지연" in lines[5]
     assert "가나에너지(주) 굴뚝 1" in render(r)[:300]  # 직전 대화로 넘어가는 앞 300자 안에 초과 굴뚝 이름이 있다
@@ -570,7 +570,7 @@ def test_short_report_is_a_conclusion_three_checks_and_what_you_will_get(pgdb):
 def test_short_report_for_one_stack(pgdb):
     r = run(pgdb, "report", {"scope": "stack_named", "name": "가나에너지 1번", "kind": "daily"})
     lines = render(r).split("\n")
-    assert lines[1] == "2026-11-11 하루 가나에너지(주) 굴뚝 1: 기준 초과 NOx 2칸(1.0시간), 최고 NOx 60.00 ppm(2026-11-11 12:30)."
+    assert lines[1] == "2026-11-11(수) 하루 가나에너지(주) 굴뚝 1: 기준 초과 NOx 2칸(1.0시간), 최고 NOx 60.00 ppm(2026-11-11 12:30)."
     assert "NOx 89.5%(43/48칸)" in lines[2] and "같은 값 48칸" in lines[3] and lines[4] == "· 값이 빈 시간 NOx 2시간 30분"
     assert "CSV 굴뚝 1곳" in lines[5] and "PDF 1장" in lines[5]
 
@@ -607,7 +607,7 @@ def test_daily_national_report_is_stored_then_reused_and_full_rows_are_served(pg
         assert n == 1 and second.summary["snapshot"] == {"stored": True} and render(second) == render(first)
         assert second.rows[0]["nox_last_ok"].strftime("%H:%M") == "23:30"  # JSON에서 꺼낸 시각이 다시 시각이 된다
         r, stored = build_and_store(pgdb, date(2026, 11, 10), NOW, _dt(2026, 11, 12, 11, 30))  # 배치: 지정한 날
-        assert stored and r.status == "ok" and "2026-11-10 하루" in r.meta.period_label
+        assert stored and r.status == "ok" and "2026-11-10(화) 하루" in r.meta.period_label
         assert len(full_rows(pgdb, date(2026, 11, 10)).rows) == 5 and full_rows(pgdb, date(2026, 11, 1)) is None
         monkeypatch.setenv("AUTH_DISABLED", "1")
         app.dependency_overrides[get_conn] = lambda: pgdb.conn
@@ -735,7 +735,7 @@ def test_six_weeks_style_national_range_adds_up_the_days(pgdb):
 
 def test_specific_date_report_for_big_and_single_scopes(pgdb):
     nat = run(pgdb, "report", {"scope": "national", "kind": "date", "date": "2026-11-10"})
-    assert nat.status == "ok" and nat.meta.period_label == "2026-11-10 하루" and nat.summary["sections"]["reception"]["rate"]["nox"] == 80.0
+    assert nat.status == "ok" and nat.meta.period_label == "2026-11-10(화) 하루" and nat.summary["sections"]["reception"]["rate"]["nox"] == 80.0
     reg = run(pgdb, "report", {"scope": "region", "region": "경기", "kind": "date", "date": "2026-11-11"})
     assert reg.status == "ok" and reg.summary["sections"]["overview"]["n_stacks"] == 3
     one = run(pgdb, "report", {"scope": "stack_named", "name": "가나에너지 1번", "kind": "date", "date": "2026-11-11"})

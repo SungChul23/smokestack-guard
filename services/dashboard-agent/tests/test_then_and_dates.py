@@ -77,7 +77,7 @@ def test_date_table_on_a_monday_has_only_today_in_this_week():
     from app.tools.core import date_table
 
     tbl = date_table(datetime(2026, 11, 23, 9, 0))
-    assert "이번 주(월~오늘): 2026-11-23(월)\n" in tbl and "지난주(월~일): 2026-11-16(월)" in tbl and tbl.endswith("2026-11-22(일)")
+    assert "이번 주(월~오늘): 2026-11-23(월)\n" in tbl and "지난주(월~일): 2026-11-16(월)" in tbl and "2026-11-22(일)\n  지지난주(월~일): 2026-11-09(월)" in tbl and tbl.endswith("2026-11-15(일)")
 
 
 def test_future_or_malformed_date_is_refused():
@@ -86,7 +86,7 @@ def test_future_or_malformed_date_is_refused():
         resolve_period("date", now, None, "2026-11-13")
     with pytest.raises(PeriodError, match="YYYY-MM-DD"):
         resolve_period("date", now, None, "11월 3일")
-    assert resolve_period("date", now, None, "2026-11-03").label == "2026-11-03 하루"
+    assert resolve_period("date", now, None, "2026-11-03").label == "2026-11-03(화) 하루"
 
 
 # ── 연결 요약: 법령은 첫 문단만, 조건은 통째로 ───────────────────
