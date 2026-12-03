@@ -67,7 +67,7 @@ DATASETS: dict[str, tuple[str, dict[str, str]]] = {
 
 # 계산 필드: (데이터셋, 이름, 식). 집계 식(sum 등)은 차트에서 다시 집계하지 않는다(AGGREGATED_CALCS).
 # 기간 지표는 합계로 계산한다(날짜별 비율을 평균내지 않는다). 분모가 0이면 빈 값(nullIf).
-NOX = "{item} = 'nox'"
+ITEMS = ("nox", "sox")  # E KPI 카드는 항목마다 한 줄
 CALCS: list[tuple[str, str, str]] = [
     # A
     ("sfn", "sfn_ok_rate", "sumIf(1, {status} = 'SUCCEEDED') / nullIf(sumIf(1, {status} <> 'RUNNING'), 0)"),
@@ -93,10 +93,17 @@ CALCS: list[tuple[str, str, str]] = [
     ("score", "recall", "sum({tp}) / nullIf(sum({tp}) + sum({fn}), 0)"),
     ("score", "precision", "sum({tp}) / nullIf(sum({tp}) + sum({fp}), 0)"),
     ("score", "fp_per_run", "sum({fp}) / nullIf(distinct_count({measured_at}), 0)"),
-    ("score", "recall_nox", f"sumIf({{tp}}, {NOX}) / nullIf(sumIf({{tp}} + {{fn}}, {NOX}), 0)"),
-    ("score", "precision_nox", f"sumIf({{tp}}, {NOX}) / nullIf(sumIf({{tp}} + {{fp}}, {NOX}), 0)"),
-    ("score", "fp_per_run_nox", f"sumIf({{fp}}, {NOX}) / nullIf(distinct_countIf({{measured_at}}, {NOX}), 0)"),
-    ("coverage", "seen_ratio", "sumIf({n_entered}, {reason} = '모델이 봄') / nullIf(sum({n_entered}), 0)"),
+    *[c for it in ITEMS for c in (
+        ("score", f"recall_{it}",
+         f"sumIf({{tp}}, {{item}} = '{it}') / nullIf(sumIf({{tp}} + {{fn}}, {{item}} = '{it}'), 0)"),
+        ("score", f"precision_{it}",
+         f"sumIf({{tp}}, {{item}} = '{it}') / nullIf(sumIf({{tp}} + {{fp}}, {{item}} = '{it}'), 0)"),
+        ("score", f"fp_per_run_{it}",
+         f"sumIf({{fp}}, {{item}} = '{it}') / nullIf(distinct_countIf({{measured_at}}, {{item}} = '{it}'), 0)"),
+        ("coverage", f"seen_ratio_{it}",
+         (f"sumIf({{n_entered}}, {{reason}} = '모델이 봄' AND {{item}} = '{it}') "
+          f"/ nullIf(sumIf({{n_entered}}, {{item}} = '{it}'), 0)")),
+    )],
 ]
 CALC_EXPR = {name: expr for _, name, expr in CALCS}
 AGGREGATED_CALCS = {name for _, name, expr in CALCS if re.match(r"^(sum|max|count|distinct|avg)", expr, re.IGNORECASE)
@@ -456,14 +463,21 @@ def d_agent() -> dict:
 
 def e_model() -> dict:
     s = "score"
-    k_rec = kpi("e-k-rec", "NOx 재현율", num("e-k-rec-v", s, "recall_nox", fmt="pct", places=1),
-                sub="잡음 / 실제 진입 · 목표(안) ≥ 70%")
-    k_pre = kpi("e-k-pre", "NOx 정밀도", num("e-k-pre-v", s, "precision_nox", fmt="pct", places=1),
-                sub="잡음 / 경고 · 목표(안) ≥ 20%")
-    k_fp = kpi("e-k-fp", "NOx 회차당 헛경보", num("e-k-fp-v", s, "fp_per_run_nox", places=1),
-               sub="목표(안) ≤ 20")
-    k_cov = kpi("e-k-cov", "모델이 본 진입 비율", num("e-k-cov-v", "coverage", "seen_ratio", fmt="pct", places=0),
-                sub="참고 · 나머지는 상태 이상·이력 부족")
+    def cards(it: str) -> list[tuple[dict, int]]:
+        name = it.upper().replace("X", "x")  # NOx·SOx
+        return [
+            (kpi(f"e-k-rec-{it}", f"{name} 재현율", num(f"e-k-rec-{it}-v", s, f"recall_{it}", fmt="pct", places=1),
+                 sub="잡음 / 실제 진입 · 목표(안) ≥ 70%"), 9),
+            (kpi(f"e-k-pre-{it}", f"{name} 정밀도",
+                 num(f"e-k-pre-{it}-v", s, f"precision_{it}", fmt="pct", places=1),
+                 sub="잡음 / 경고 · 목표(안) ≥ 20%"), 9),
+            (kpi(f"e-k-fp-{it}", f"{name} 회차당 헛경보", num(f"e-k-fp-{it}-v", s, f"fp_per_run_{it}", places=1),
+                 sub="목표(안) ≤ 20"), 9),
+            (kpi(f"e-k-cov-{it}", f"{name} 모델이 본 진입 비율",
+                 num(f"e-k-cov-{it}-v", "coverage", f"seen_ratio_{it}", fmt="pct", places=0),
+                 sub="참고 · 나머지는 상태 이상·이력 부족"), 9),
+        ]
+
     summary = table(
         "e-summary", "항목별 채점 (기간 합계)",
         [dim("e-sum-item", s, "item")],
@@ -515,12 +529,12 @@ def e_model() -> dict:
         [("재현율", "실제로 60분 안에 진입한 굴뚝 중 미리 경고한 비율 (+30·+60분 칸 중 하나라도 ≥ 90%)", "(안) ≥ 70%"),
          ("정밀도", "경고 중 실제로 진입한 비율", "(안) ≥ 20%"),
          ("회차당 헛경보", "30분 회차 하나에 울린 틀린 경고 수", "(안) ≤ 20")],
-        note="(안)은 E가 확정하기 전 제안값. 답지(+30·+60분 값)가 아직 없는 행은 채점 불가로 따로 센다. KPI 카드는 NOx, 표는 항목별.",
+        note="(안)은 E가 확정하기 전 제안값. 답지(+30·+60분 값)가 아직 없는 행은 채점 불가로 따로 센다. KPI 카드는 윗줄 NOx, 아랫줄 SOx. SOx는 진입이 드물어 한두 건에도 크게 흔들린다.",
     )
     return sheet("e", "E · 모델", head,
-                 [[(k_rec, 9), (k_pre, 9), (k_fp, 9), (k_cov, 9)], [(summary, 36)], [(per_run, 24), (trend, 12)],
+                 [cards("nox"), cards("sox"), [(summary, 36)], [(per_run, 24), (trend, 12)],
                   [(coverage, 36)], [(cases, 36)]],
-                 [4, 6, 10, 7, 12])
+                 [4, 4, 6, 10, 7, 12])
 
 
 def definition() -> dict:
