@@ -65,6 +65,21 @@ class CardRequest(BaseModel):
     summary: str | None = None  # 사용자에게 보인 요청 요약(대화 기록의 질문 칸). 두 후보 중 고른 것이면 고른 후보 이름
 
 
+class SignalRequest(BaseModel):
+    conversation_id: str
+    kind: str  # rephrase(다르게 묻기 버튼) | new_chat(새 대화 버튼)
+
+
+@app.post("/agent/signal")
+def agent_signal(req: SignalRequest, user: CurrentUser, conn: Annotated[object, Depends(get_conn)]) -> dict:
+    """화면만 아는 반응을 그 대화의 마지막 답에 '검토 후보' 신호로 붙인다(spec 323 계약 6절). 저장이 꺼졌거나 남의 대화면 아무것도 하지 않는다."""
+    from app.conversation_store import mark_last_answer, store_enabled
+
+    sub = user.get("sub")
+    ok = store_enabled(sub) and mark_last_answer(conn, req.conversation_id, sub, req.kind)
+    return {"ok": bool(ok)}
+
+
 def _now_kst() -> datetime:
     fixed = os.environ.get("AGENT_FIXED_NOW")  # 로컬 시험: 보관 자료로 확인할 때 '지금'을 고정한다 (YYYY-MM-DDTHH:MM, KST)
     if fixed:

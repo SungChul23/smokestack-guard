@@ -76,3 +76,20 @@
 - `tokens`는 모델 호출(도구 고르기·연결 요약·법령 요약)의 합이다. 가드레일·Retrieve는 토큰이 없어 줄 수로 센다.
 - 법령 카드 중 고정 답(원문을 미리 정리한 답)은 호출이 없어 아무것도 남지 않는다. 카드 턴에서 법령 검색을 탄 경우만 `kb_retrieve`·`law_summary`·`guardrail_output`이 남는다.
 - 예: 연결 요약이 코드 틀로 떨어진 비율 = `interpretation`에서 `purpose=compose`인 줄의 `by` 비율. 질문당 Bedrock 모델 호출 수 = `tool_choice`+`compose`+`law_summary` 줄 수.
+
+## 6. 반응 신호(검토 후보, `app.message.evidence.signals`, 2026-12-03)
+
+답이 원한 것이 아니었을 수 있다는 표시를 **그 답 행**에 붙인다. 말을 해석하지 않고(정규식으로 '이게 아닌데'를 잡지 않는다) 다음 행동의 구조만 본다. 실패로 단정하지 않는 검토 후보다(만족해서 이어 묻는 '값 → 추이'도 `refined`에 잡힌다). 표 구조는 바뀌지 않는다(evidence jsonb).
+
+| kind | 언제 붙나 | 누가 |
+|---|---|---|
+| `refined` | 다음 턴이 **같은 대상**(`target_id`)인데 도구가 바뀜(같은 도구로 칸만 바꾼 것은 아님) | 서버(턴 저장 때) |
+| `card_after` | 자유 입력 답 바로 뒤에 같은 대상으로 카드를 직접 실행 | 서버 |
+| `abandoned` | 폼·두 후보를 띄웠는데 채우거나 고르지 않고 다른 질문 | 서버 |
+| `rephrase` | 폼 답의 '다르게 묻기' 버튼 | 화면 → `POST /agent/signal` |
+| `new_chat` | '새 대화' 버튼 | 화면 → `POST /agent/signal` |
+
+- 우리가 권한 길을 따른 턴(출처 `pick`·`model`(폼 채움)·`next`(꼬리물기))은 신호가 아니다.
+- 대상 비교를 위해 답 근거에 `target_id`(이 턴이 실행한 대상 '사업장id:굴뚝번호' 또는 사업장id)를 남긴다.
+- `POST /agent/signal {conversation_id, kind}`: 본인 대화의 마지막 답에만 붙인다. 저장이 꺼졌거나(로컬) 남의 대화·모르는 kind면 `{"ok": false}`.
+- 쓰는 법(주 1회): `SELECT c.conversation_id, m.seq, u.body_masked AS question, m.evidence->'signals' FROM app.message m JOIN app.message u ON u.conversation_id = m.conversation_id AND u.seq = m.seq - 1 JOIN app.conversation c USING (conversation_id) WHERE m.evidence ? 'signals'` → 사람이 보고 진짜 실패만 `scripts/eval_toolcall/hard/`로 옮긴다(보존 1달 전에).

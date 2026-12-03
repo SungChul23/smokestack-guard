@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import secrets
+from datetime import UTC
 from typing import Any
 
 from app.guard import mask_pii
@@ -232,6 +233,65 @@ def next_state(state: dict, ev: dict, target: dict | None) -> dict:
     return new
 
 
+# ── 반응 신호(직전 답이 원한 것이 아니었을 수 있다는 표시) ──────────
+# 말을 해석하지 않고 다음 행동의 구조만 본다(정규식으로 '이게 아닌데'를 잡지 않는다). 실패로 단정하지 않고 '검토 후보'로만 쓴다:
+# 만족해서 이어 묻는 경우(값 → 추이)도 '고쳐 물음'에 잡힌다. 사람이 주 1회 뽑아 보고 진짜 실패만 평가 세트(hard/)로 옮긴다.
+SIGNAL_KINDS = ("refined", "card_after", "abandoned", "rephrase", "new_chat")
+_ANSWERED_SOURCES = ("pick", "model")  # 직전에 띄운 후보·폼에 답한 것
+_ACCEPTED_SOURCES = ("pick", "model", "next")  # 우리가 권한 길(후보·폼·꼬리물기 카드)을 따른 것
+
+
+def turn_signals(prev: dict, cur: dict, source: str) -> list[dict]:
+    """직전 답 근거(prev)와 이번 턴 근거(cur)·출처로 직전 답에 붙일 신호. 대상 비교는 저장해 둔 target_id로 한다."""
+    if not prev:
+        return []
+    asked_form = bool(prev.get("form"))
+    asked_pick = bool((prev.get("pick") or {}).get("options")) and not (prev.get("pick") or {}).get("chosen")
+    if asked_form or asked_pick:
+        return [] if source in _ANSWERED_SOURCES else [{"kind": "abandoned", "asked": "form" if asked_form else "pick"}]
+    if source in _ACCEPTED_SOURCES:
+        return []
+    same = prev.get("target_id") and prev.get("target_id") == cur.get("target_id")
+    if not same or (prev.get("result") or {}).get("status") not in ("ok", "empty"):
+        return []
+    prev_tool, cur_tool = (prev.get("plan") or {}).get("card"), (cur.get("plan") or {}).get("card")
+    if prev.get("route") == "ask" and cur.get("route") == "card":
+        return [{"kind": "card_after", "from": prev_tool, "to": cur_tool}]
+    if prev_tool and cur_tool and prev_tool != cur_tool:
+        return [{"kind": "refined", "from": prev_tool, "to": cur_tool}]
+    return []
+
+
+def _add_signals(conn: Any, conversation_id: str, seq: int, signals: list[dict]) -> None:
+    from psycopg.types.json import Jsonb
+
+    _rows(conn, "UPDATE app.message SET evidence = COALESCE(evidence, '{}'::jsonb) || jsonb_build_object('signals', COALESCE(evidence->'signals', '[]'::jsonb) || %s::jsonb) "
+          "WHERE conversation_id = %s AND seq = %s AND role = 'assistant' RETURNING seq", [Jsonb(signals), conversation_id, seq])
+
+
+def mark_last_answer(conn: Any, conversation_id: str, sub: str, kind: str) -> bool:
+    """화면만 아는 반응(다르게 묻기·새 대화)을 그 대화의 마지막 답에 붙인다. 본인 대화가 아니거나 답이 없으면 False."""
+    if kind not in ("rephrase", "new_chat"):
+        return False
+    try:
+        got = _rows(conn, "SELECT next_seq FROM app.conversation WHERE conversation_id = %s AND user_sub = %s", [conversation_id, sub])
+        if not got or int(got[0]["next_seq"]) < 2:
+            _commit(conn)
+            return False
+        _add_signals(conn, conversation_id, int(got[0]["next_seq"]) - 1, [{"kind": kind, "at": _now_iso()}])
+        _commit(conn)
+        return True
+    except Exception:  # noqa: BLE001
+        _rollback(conn)
+        return False
+
+
+def _now_iso() -> str:
+    from datetime import datetime
+
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
 # ── 턴 쓰기 ───────────────────────────────────────────────────
 def write_turn(
     conn: Any,
@@ -262,11 +322,18 @@ def write_turn(
             if not got:
                 raise LookupError("대화 없음")
             n = int(got[0]["next_seq"])
+            target = _target_of(conn, evidence, want)
+            evidence = {**evidence, "target_id": (target or {}).get("id")}  # 다음 턴이 '같은 대상인가'를 이름 해석 없이 비교하려고 남긴다
+            if n >= 4:  # 직전 답에 반응 신호(같은 트랜잭션: 턴이 저장될 때만 붙는다)
+                prev = _rows(conn, "SELECT evidence FROM app.message WHERE conversation_id = %s AND seq = %s AND role = 'assistant'", [conversation_id, n - 3])
+                sig = turn_signals((prev[0]["evidence"] or {}) if prev else {}, evidence, source)
+                if sig:
+                    _add_signals(conn, conversation_id, n - 3, [{**s, "at": _now_iso()} for s in sig])
             _rows(conn, "INSERT INTO app.message (conversation_id, seq, role, body_masked, evidence, status) VALUES (%s, %s, 'user', %s, %s, NULL)",
                   [conversation_id, n - 2, q_masked, Jsonb({"selected": selected, "source": source})])
             _rows(conn, "INSERT INTO app.message (conversation_id, seq, role, body_masked, evidence, status) VALUES (%s, %s, 'assistant', %s, %s, %s)",
                   [conversation_id, n - 1, mask_pii(answer_text or "")[:4000], Jsonb(evidence), status])
-            new_state = next_state(state, evidence, _target_of(conn, evidence, want))
+            new_state = next_state(state, evidence, target)
             _rows(conn, "UPDATE app.conversation SET state = %s, title = COALESCE(title, %s) WHERE conversation_id = %s",
                   [Jsonb(new_state), q_masked[:TITLE_CHARS], conversation_id])
             _rows(conn, "INSERT INTO app.query_log (request_id, user_sub_hash, question_masked, interpretation, route, latency_ms, tokens, conversation_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (request_id) DO NOTHING",

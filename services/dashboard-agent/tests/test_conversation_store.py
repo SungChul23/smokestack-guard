@@ -191,3 +191,49 @@ def test_card_turn_records_law_summary_tokens(api, monkeypatch):
     body = api[0].post("/agent/card", json={"plan": {"card": "value", "args": {"scope": "stack_selected", "target": "S1:1"}}, "summary": "가나에너지 지금 값"}).json()
     row = api[2].execute("SELECT tokens, interpretation FROM app.query_log WHERE conversation_id = %s AND route = 'card'", (body["conversation_id"],)).fetchone()
     assert row["tokens"] == {"in": 1200, "cache_read": 0, "out": 150} and [c["purpose"] for c in row["interpretation"]] == ["kb_retrieve", "law_summary", "guardrail_output"]
+
+
+# ── 반응 신호(검토 후보): 말 해석 없이 다음 행동의 구조만 본다 ─────────
+def _signals(conn, cid):
+    rows = conn.execute("SELECT seq, evidence->'signals' AS s FROM app.message WHERE conversation_id = %s AND role = 'assistant' ORDER BY seq", (cid,)).fetchall()
+    return [[x["kind"] for x in (r["s"] or [])] for r in rows]
+
+
+def test_same_target_with_a_different_tool_marks_the_previous_answer_refined(api):
+    cid = ask(api, FakeBedrock(use(VALUE_SEL)), "지금 NOx 값", sel="S1:1")["conversation_id"]
+    ask(api, FakeBedrock(use(("trend", {"scope": "stack_selected", "period": "h24"}))), "이게 아니라 추이", sel="S1:1", cid=cid)
+    ask(api, FakeBedrock(use(("trend", {"scope": "stack_selected", "period": "h72"}))), "3일로", sel="S1:1", cid=cid)  # 같은 도구로 칸만 바꿈 → 신호 없음
+    assert _signals(api[2], cid) == [["refined"], [], []]
+
+
+def test_other_target_is_not_a_signal(api):
+    cid = ask(api, FakeBedrock(use(VALUE_SEL)), "지금 값", sel="S1:1")["conversation_id"]
+    ask(api, FakeBedrock(use(("trend", {"scope": "stack_named", "name": "다라화학 1번"}))), "다라화학 1번 추이", sel="S1:1", cid=cid)
+    assert _signals(api[2], cid) == [[], []]
+
+
+def test_card_right_after_a_free_answer_on_the_same_target(api):
+    client, _, conn = api
+    cid = ask(api, FakeBedrock(use(VALUE_SEL)), "지금 값", sel="S1:1")["conversation_id"]
+    client.post("/agent/card", json={"plan": {"card": "trend", "args": {"scope": "stack_selected", "target": "S1:1", "period": "h24"}}, "source": "help", "summary": "추이", "conversation_id": cid})
+    client.post("/agent/card", json={"plan": {"card": "margin", "args": {"scope": "stack_selected", "target": "S1:1"}}, "source": "next", "summary": "여유", "conversation_id": cid})  # 꼬리물기를 따름 → 신호 없음
+    assert _signals(conn, cid) == [["card_after"], [], []]
+
+
+def test_form_left_unanswered_is_abandoned_but_answering_it_is_not(api):
+    client, _, conn = api
+    form = use(("request_form", {"card": "trend", "missing": ["name"]}))
+    cid = ask(api, FakeBedrock(form), "그 굴뚝 추이")["conversation_id"]
+    ask(api, FakeBedrock(form), "그 굴뚝 추이 다시", cid=cid)  # 폼을 채우지 않고 다른 질문 → 직전 답에 abandoned
+    client.post("/agent/card", json={"plan": {"card": "trend", "args": {"scope": "stack_selected", "target": "S1:1"}}, "source": "model", "summary": "폼으로 채움", "conversation_id": cid})
+    assert _signals(conn, cid)[:2] == [["abandoned"], []]
+
+
+def test_screen_signals_mark_only_the_owners_last_answer(api):
+    client, who, conn = api
+    cid = ask(api, FakeBedrock(use(VALUE_SEL)), "지금 값", sel="S1:1")["conversation_id"]
+    assert client.post("/agent/signal", json={"conversation_id": cid, "kind": "rephrase"}).json() == {"ok": True}
+    assert client.post("/agent/signal", json={"conversation_id": cid, "kind": "아무거나"}).json() == {"ok": False}
+    who["sub"] = "user-B"
+    assert client.post("/agent/signal", json={"conversation_id": cid, "kind": "new_chat"}).json() == {"ok": False}
+    assert _signals(conn, cid) == [["rephrase"]]
