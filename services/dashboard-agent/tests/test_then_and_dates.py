@@ -106,3 +106,23 @@ def test_slow_lead_falls_back_to_template(monkeypatch):
     monkeypatch.setattr(cp, "material", lambda q, rs: ("질문", "", "", [], ""))
     c = cp.compose(Slow(), "m", "질문", [SimpleNamespace(title="가", tool="x"), SimpleNamespace(title="나", tool="y")])
     assert c.by == "template" and c.errors == ["시간 초과"]
+
+
+# ── 질의 기록: 이 질문의 Bedrock 호출 전부(purpose) ─────────────
+def test_ledger_lists_every_bedrock_call_by_purpose(pgdb):
+    from tests.test_chat import FakeGuardrail
+
+    two = use(("value", {"scope": "stack_named", "name": "가나에너지 1번", "pollutant": "nox"}), ("value", {"scope": "stack_named", "name": "가나에너지 1번", "pollutant": "sox"}))
+    out = run(pgdb, FakeBedrock(two, say("가나에너지(주) 굴뚝 1의 값은 아래와 같습니다. 자세한 것은 아래 표에서 확인하세요.")), "NOx랑 SOx", guardrail=FakeGuardrail())
+    purposes = [c["purpose"] for c in out["_ledger"]["calls"]]
+    assert purposes == ["tool_choice", "compose", "guardrail_input", "guardrail_output"]
+    assert out["_ledger"]["tokens"]["in"] == 200  # 도구 고르기 100 + 연결 요약 100(가짜 모델)
+
+
+def test_law_usage_counts_retrieve_summary_and_guardrail():
+    from app.chat import bedrock_usage
+
+    law = {"tool": "search_law", "summary": {"retrieved": True, "status": "ok", "model": "m", "tokens_in": 900, "tokens_out": 80, "guarded": True}}
+    fixed = {"tool": "search_law", "summary": {"fixed": True, "status": "ok", "model": None}}  # 고정 답: 호출 없음
+    calls, tin, tout = bedrock_usage([law, fixed, {"tool": "rank_stacks", "summary": {}}])
+    assert [c["purpose"] for c in calls] == ["kb_retrieve", "law_summary", "guardrail_output"] and (tin, tout) == (900, 80)

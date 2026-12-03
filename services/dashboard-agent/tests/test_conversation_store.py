@@ -183,10 +183,11 @@ def test_card_turn_records_law_summary_tokens(api, monkeypatch):
 
     def with_model(plan, **kw):
         res, prep = real(plan, **kw)
-        res.summary = {**(res.summary or {}), "model": "haiku-test", "tokens_in": 1200, "tokens_out": 150}
+        res.tool = "search_law"  # 법령 카드가 검색·요약을 탄 결과 모양(시험 DB에는 지식 기반이 없다)
+        res.summary = {**(res.summary or {}), "model": "haiku-test", "tokens_in": 1200, "tokens_out": 150, "retrieved": True, "guarded": True}
         return res, prep
 
     monkeypatch.setattr(card_runner, "run_card", with_model)
     body = api[0].post("/agent/card", json={"plan": {"card": "value", "args": {"scope": "stack_selected", "target": "S1:1"}}, "summary": "가나에너지 지금 값"}).json()
     row = api[2].execute("SELECT tokens, interpretation FROM app.query_log WHERE conversation_id = %s AND route = 'card'", (body["conversation_id"],)).fetchone()
-    assert row["tokens"] == {"in": 1200, "cache_read": 0, "out": 150} and row["interpretation"][0]["purpose"] == "law_summary"
+    assert row["tokens"] == {"in": 1200, "cache_read": 0, "out": 150} and [c["purpose"] for c in row["interpretation"]] == ["kb_retrieve", "law_summary", "guardrail_output"]

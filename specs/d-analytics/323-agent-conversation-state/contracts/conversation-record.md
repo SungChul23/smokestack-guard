@@ -59,3 +59,20 @@
 | `AUTH_DISABLED=1` 또는 sub=`local-dev` | 안 함 | 요청의 `history` |
 | `AGENT_CONVERSATION_STORE=0` | 안 함 | 요청의 `history` |
 | 저장·읽기 실패 | 그 턴 안 함 | 읽기 실패면 직전 대화 없음 |
+
+## 5. 질의 기록의 Bedrock 호출 (`app.query_log.interpretation`·`tokens`, 2026-12-03)
+
+한 턴에서 Bedrock을 부른 일을 모두 `interpretation` 배열에 `purpose`로 남긴다. 자유 입력과 카드가 같은 형식이다(`chat.bedrock_usage`).
+
+| purpose | 언제 | 칸 |
+|---|---|---|
+| `tool_choice` | 자유 입력에서 모델이 도구를 고를 때(재시도 포함, 호출마다 한 줄) | n, tools, text |
+| `compose` | 결과가 2개 이상 모두 정상일 때 연결 요약(시간 초과·실패도 남김) | by(model·template), tokens_in, tokens_out |
+| `kb_retrieve` | 법령 검색에서 지식 기반 Retrieve(실패 포함) | status |
+| `law_summary` | 법령 검색에서 찾은 조각을 모델이 요약 | model, tokens_in, tokens_out |
+| `guardrail_input` | 가드레일 입력 검사 | action(NONE·DETECTED·BLOCKED·ERROR), ms |
+| `guardrail_output` | 가드레일 출력 검사(on: model_text·compose·law_summary) | on, action |
+
+- `tokens`는 모델 호출(도구 고르기·연결 요약·법령 요약)의 합이다. 가드레일·Retrieve는 토큰이 없어 줄 수로 센다.
+- 법령 카드 중 고정 답(원문을 미리 정리한 답)은 호출이 없어 아무것도 남지 않는다. 카드 턴에서 법령 검색을 탄 경우만 `kb_retrieve`·`law_summary`·`guardrail_output`이 남는다.
+- 예: 연결 요약이 코드 틀로 떨어진 비율 = `interpretation`에서 `purpose=compose`인 줄의 `by` 비율. 질문당 Bedrock 모델 호출 수 = `tool_choice`+`compose`+`law_summary` 줄 수.

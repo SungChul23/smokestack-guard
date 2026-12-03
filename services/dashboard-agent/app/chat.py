@@ -77,6 +77,25 @@ class _Ledger:
     tokens_in: int = 0
     tokens_cache: int = 0
     tokens_out: int = 0
+    extra: list[dict[str, Any]] = field(default_factory=list)  # 모델이 아닌 Bedrock 호출(가드레일)
+
+
+def bedrock_usage(results: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int, int]:
+    """도구 결과 안의 Bedrock 사용(법령 검색: 지식 기반 Retrieve·요약 모델·근거 가드레일). (기록 줄, 입력 토큰, 출력 토큰).
+    자유 입력(ask)과 카드(main._card_usage)가 같은 형식으로 질의 기록에 남기려고 한곳에 둔다. 고정 답(fixed)은 호출이 없다."""
+    rows, tin, tout = [], 0, 0
+    for r in results:
+        s = r.get("summary") or {}
+        if r.get("tool") != "search_law" or not s.get("retrieved"):
+            continue
+        rows.append({"purpose": "kb_retrieve", "status": s.get("status")})
+        if s.get("model"):
+            a, b = int(s.get("tokens_in") or 0), int(s.get("tokens_out") or 0)
+            tin, tout = tin + a, tout + b
+            rows.append({"purpose": "law_summary", "model": s["model"], "tokens_in": a, "tokens_out": b})
+        if s.get("guarded"):
+            rows.append({"purpose": "guardrail_output", "on": "law_summary"})
+    return rows, tin, tout
 
 
 def selected_label(db: Any, target: str | None) -> str | None:
@@ -208,7 +227,10 @@ def ask(inp: AskInput, **kw: Any) -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         pass
     # 대화 기록(spec 323)이 쓸 요약: 서버 응답 직전에 main.py가 떼어 낸다(화면으로 보내지 않는다)
-    out["_ledger"] = {"request_id": rid, "ms": ms, "tokens": {"in": led.tokens_in, "cache_read": led.tokens_cache, "out": led.tokens_out}, "calls": led.calls}
+    law, law_in, law_out = bedrock_usage(out.get("results") or [])
+    # calls = 이 질문의 Bedrock 호출 전부(purpose: tool_choice·compose·kb_retrieve·law_summary·guardrail_input·guardrail_output). 토큰은 모델 호출 합
+    out["_ledger"] = {"request_id": rid, "ms": ms, "tokens": {"in": led.tokens_in + law_in, "cache_read": led.tokens_cache, "out": led.tokens_out + law_out},
+                      "calls": [*led.calls, *law, *led.extra]}
     return out
 
 
@@ -247,6 +269,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     else:
         try:
             r = guardrail.check("INPUT", g.text)
+            led.extra.append({"purpose": "guardrail_input", "action": "BLOCKED" if r.blocked else ("DETECTED" if r.hits else "NONE"), "ms": round(r.latency_ms)})
             if r.hits:
                 guard_log("guardrail", "INPUT", "BLOCKED" if r.blocked else "DETECTED", ",".join(r.reasons), None, inp.sub, g.text, guardrail.version, r.latency_ms)
             tr.add("guardrail", "가드레일 입력", (f"차단: {', '.join(r.reasons)}" if r.blocked else (f"감지만: {', '.join(r.reasons)}" if r.hits else "통과")) + f" · {r.latency_ms:.0f}ms")
@@ -254,6 +277,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
                 return {**out, "status": "blocked", "text": r.text_out}
         except Exception as e:  # noqa: BLE001 시간 초과·권한·네트워크: 읽기 답은 계속한다
             guard_log("guardrail", "INPUT", "ERROR", type(e).__name__, None, inp.sub, g.text)
+            led.extra.append({"purpose": "guardrail_input", "action": "ERROR"})
             tr.add("guardrail", "가드레일 입력", f"호출 실패({type(e).__name__}) → 1차만으로 계속")
 
     # 로컬 가드 시험 모드(AGENT_GUARD_ONLY=1): 입력 검사(정규식·가드레일)까지만 돌고 모델을 부르지 않는다. 막히지 않았다는 사실만 보인다.
@@ -283,7 +307,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         ms = int((time.perf_counter() - t1) * 1000)
         usage = resp.get("usage", {})
         shown = "; ".join(f"{c['tool']}({', '.join(f'{k}={v}' for k, v in c['args'].items())})" for c in public) or "도구 없이 글 답"
-        led.calls.append({"n": model_calls, "tools": [{"tool": c["tool"], "args": _args_for_log(c["args"])} for c in public], "text": _cut(mask_pii(text), 300)})
+        led.calls.append({"n": model_calls, "purpose": "tool_choice", "tools": [{"tool": c["tool"], "args": _args_for_log(c["args"])} for c in public], "text": _cut(mask_pii(text), 300)})
         led.tokens_in += int(usage.get("inputTokens", 0))
         led.tokens_cache += int(usage.get("cacheReadInputTokens", 0))
         led.tokens_out += int(usage.get("outputTokens", 0))
@@ -375,10 +399,12 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         texts = [model_text or APOLOGY]
     if out["status"] == "ok" and compose_eligible(list(done.values())):  # 여러 결과가 모두 정상이면 맨 위에 연결 요약(검사 탈락·실패면 코드 틀 한 줄)
         c = compose(bedrock, model_id, g.text, list(done.values()), db=db, guardrail=guardrail)
-        if c.by == "model" or c.tokens_in:
-            led.calls.append({"n": model_calls + 1, "tools": [], "text": _cut(mask_pii(c.text), 300), "purpose": "compose"})
+        if c.called:  # 시간 초과·실패로 코드 틀이 됐어도 호출은 했으므로 남긴다
+            led.calls.append({"n": model_calls + 1, "purpose": "compose", "by": c.by, "tools": [], "text": _cut(mask_pii(c.text), 300), "tokens_in": c.tokens_in, "tokens_out": c.tokens_out})
             led.tokens_in += c.tokens_in
             led.tokens_out += c.tokens_out
+        if c.guarded:
+            led.extra.append({"purpose": "guardrail_output", "on": "compose"})
         tr.add("bedrock" if c.by == "model" or c.tokens_in else "code", "연결 요약", ("모델 요약 · " if c.by == "model" else "") + c.detail)
         out["lead"] = {"by": c.by, "text": c.text, "ms": c.ms, "errors": c.errors}  # 기록용(모델 요약 비율·탈락 이유·지연). 화면은 text만 쓴다
         texts = [c.text, *texts]
@@ -401,6 +427,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     else:
         try:
             r3 = guardrail.check("OUTPUT", final)
+            led.extra.append({"purpose": "guardrail_output", "on": "model_text", "action": "BLOCKED" if r3.blocked else ("DETECTED" if r3.hits else "NONE")})
             if r3.hits:
                 action = "BLOCKED" if r3.blocked else ("MASKED" if r3.masked_only else "DETECTED")
                 guard_log("guardrail", "OUTPUT", action, ",".join(r3.reasons), None, inp.sub, final, guardrail.version, r3.latency_ms)
@@ -587,12 +614,14 @@ def _search_law(args: dict[str, Any], tr: Trace, docs: DocSearch | None, guardra
         ans = docs.search(q, pol, question)
     except Exception as e:  # noqa: BLE001 권한·시간 초과·지식 기반 오류
         tr.add("db", "문서 검색", f"실패({type(e).__name__})")
-        return ToolResult("search_law", "error", title="법령 검색", notices=["법령 검색에 실패했습니다. 잠시 뒤 다시 시도해 주십시오."])
+        return ToolResult("search_law", "error", title="법령 검색", summary={"retrieved": True, "status": "error"}, notices=["법령 검색에 실패했습니다. 잠시 뒤 다시 시도해 주십시오."])
     tr.add("db", "문서 검색", f"지식 기반(Titan V2 임베딩 · OpenSearch HYBRID) · 현행만 · {ans.n_hits}조각 · {ans.ms}ms")
     if ans.model:
         tr.add("bedrock", "문서 요약", f"{ans.model.rsplit('.', 1)[-1]} · 입력 {ans.tokens_in}토큰 · 출력 {ans.tokens_out}토큰")
         tr.add("code", "숫자·인용 확인", "통과" if ans.status == "ok" else "실패 → 요약을 버리고 근거만 보여 줌")
+    guarded = False
     if ans.summary and guardrail is not None:  # 모델이 쓴 글이므로 출력 가드레일을, 찾은 조각을 근거로 걸어 확인한다
+        guarded = True  # 호출을 시도했다(실패해도 기록용으로 센다)
         try:
             r3 = guardrail.check("OUTPUT", ans.summary, grounding=ans.context, query=question)
             if r3.hits:
@@ -609,7 +638,8 @@ def _search_law(args: dict[str, Any], tr: Trace, docs: DocSearch | None, guardra
     elif ans.summary:
         tr.add("guardrail", "가드레일 출력(근거 확인)", "건너뜀(꺼져 있음)")
     cols = [col("n", "번호"), col("source", "근거"), col("pages", "쪽"), col("excerpt", "내용")]
-    return ToolResult("search_law", "empty" if ans.status == "empty" else "ok", title=f"법령 검색: {q}", columns=cols, rows=ans.rows, summary={"text": compose_text(ans, q), "status": ans.status, "model": ans.model, "tokens_in": ans.tokens_in, "tokens_out": ans.tokens_out}, notices=ans.notes)
+    return ToolResult("search_law", "empty" if ans.status == "empty" else "ok", title=f"법령 검색: {q}", columns=cols, rows=ans.rows, summary={"text": compose_text(ans, q), "status": ans.status, "model": ans.model, "tokens_in": ans.tokens_in, "tokens_out": ans.tokens_out,
+                                                                                                                         "retrieved": True, "guarded": guarded}, notices=ans.notes)  # retrieved·guarded: 질의 기록용(bedrock_usage)
 
 
 __all__ = ["AskInput", "ask"]

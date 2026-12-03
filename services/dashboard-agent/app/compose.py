@@ -58,6 +58,8 @@ class Composed:
     tokens_out: int = 0
     errors: list[str] = field(default_factory=list)
     ms: int = 0
+    called: bool = False  # 모델 호출을 했나(시간 초과·실패도 포함, 기록용)
+    guarded: bool = False  # 출력 가드레일을 불렀나(기록용)
 
 
 def enabled() -> bool:
@@ -256,15 +258,17 @@ def compose(client: Any, model_id: str, question: str, results: list[ToolResult]
         resp = _POOL.submit(call).result(timeout=limit)
     except FutureTimeout:
         ms = int((time.perf_counter() - t0) * 1000)
-        return Composed(template(results), "template", f"{limit:g}초 안에 답이 없어 기다리지 않음 → 코드 틀 한 줄", errors=["시간 초과"], ms=ms)
+        return Composed(template(results), "template", f"{limit:g}초 안에 답이 없어 기다리지 않음 → 코드 틀 한 줄", errors=["시간 초과"], ms=ms, called=True)
     except Exception as e:  # noqa: BLE001
-        return Composed(template(results), "template", f"모델 호출 실패({type(e).__name__}) → 코드 틀 한 줄", errors=[f"호출 실패 {type(e).__name__}"], ms=int((time.perf_counter() - t0) * 1000))
+        return Composed(template(results), "template", f"모델 호출 실패({type(e).__name__}) → 코드 틀 한 줄", errors=[f"호출 실패 {type(e).__name__}"], ms=int((time.perf_counter() - t0) * 1000), called=True)
     ms = int((time.perf_counter() - t0) * 1000)
     usage = resp.get("usage", {})
     tin, tout = int(usage.get("inputTokens", 0)), int(usage.get("outputTokens", 0))
     lead = " ".join(p.get("text", "") for p in resp["output"]["message"]["content"] if "text" in p).strip()
     errs = verify(lead, question, texts, rows, _site_names(db) if db is not None else [], heads, laws)
+    guarded = False
     if not errs and guardrail is not None:
+        guarded = True
         try:
             r3 = guardrail.check("OUTPUT", lead, grounding=user, query=question)
             if r3.blocked:
@@ -275,8 +279,8 @@ def compose(client: Any, model_id: str, question: str, results: list[ToolResult]
             pass
     head = f"{ms}ms · 입력 {tin}토큰 · 출력 {tout}토큰"
     if errs:
-        return Composed(template(results), "template", f"{head} · 검사 실패({'; '.join(errs)[:200]}) → 코드 틀 한 줄", tin, tout, errs, ms)
-    return Composed(lead, "model", f"{head} · 검사 통과", tin, tout, ms=ms)
+        return Composed(template(results), "template", f"{head} · 검사 실패({'; '.join(errs)[:200]}) → 코드 틀 한 줄", tin, tout, errs, ms, called=True, guarded=guarded)
+    return Composed(lead, "model", f"{head} · 검사 통과", tin, tout, ms=ms, called=True, guarded=guarded)
 
 
 __all__ = ["Composed", "compose", "eligible", "enabled", "material", "rows_text", "template", "verify"]

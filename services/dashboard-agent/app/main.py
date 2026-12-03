@@ -172,14 +172,12 @@ def _record_card_turn(conn, user: dict, req: CardRequest, prep, out: dict, ms: i
 
 
 def _card_usage(result: dict) -> dict:
-    """카드 턴의 Bedrock 사용(질의 기록용). 카드는 모델 없이 돌지만, 법령 카드 중 고정 답이 없는 것은 검색 뒤 모델이 요약한다.
-    그 토큰을 남겨야 질의 기록으로 비용·흐름을 볼 때 카드 길이 빠지지 않는다."""
-    s = result.get("summary") or {}
-    if not s.get("model"):
-        return {"tokens": {}, "interpretation": []}
-    tin, tout = int(s.get("tokens_in") or 0), int(s.get("tokens_out") or 0)
-    return {"tokens": {"in": tin, "cache_read": 0, "out": tout},
-            "interpretation": [{"n": 1, "purpose": "law_summary", "model": s["model"], "tools": [], "text": ""}]}
+    """카드 턴의 Bedrock 사용(질의 기록용). 카드는 모델 없이 돌지만, 법령 카드 중 고정 답이 없는 것은 지식 기반 검색 → 요약 모델 → 근거 가드레일을 탄다.
+    자유 입력과 같은 형식(chat.bedrock_usage)으로 남겨, 질의 기록으로 비용·흐름을 볼 때 카드 길이 빠지지 않게 한다."""
+    from app.chat import bedrock_usage
+
+    calls, tin, tout = bedrock_usage([result])
+    return {"tokens": {"in": tin, "cache_read": 0, "out": tout} if calls else {}, "interpretation": calls}
 
 
 @app.get("/agent/report/daily")
