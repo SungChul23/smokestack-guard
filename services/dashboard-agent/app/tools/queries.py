@@ -642,7 +642,8 @@ def trend(db: Db, scope: Scope, item: str, period: Period, grain: str, as_of: da
         "trend", "ok" if rows else "empty", f"{stack_label(db, scope.stack_key or '')} {ITEM_LABEL[item]} {names[grain]} 추이",
         # 1시간·하루 단위: 값은 평균, 기준 대비는 그 단위 안 30분 값의 최대다(평균 40 ppm 옆에 120%가 보여 어긋나 보이던 표시. 12-03 브릿지 요약 시험에서 발견)
         [col("t", "시각"), col("value", "값" if grain == "slot" else "평균값", "ppm"), col("ratio_pct", "기준 대비" if grain == "slot" else "기준 대비(그 안 최대)", "%"), col("status", "상태")],
-        rows, {"grain": grain, "n_points": len(rows)}, _meta(item, period, as_of),
+        rows, {"grain": grain, "n_points": len(rows), "max_ratio_pct": max((r["ratio_pct"] for r in rows if r.get("ratio_pct") is not None), default=None)},  # max_ratio_pct: 꼬리물기가 '넘은 적 있나'를 본다
+        _meta(item, period, as_of),
     )
     if not rows:
         res.notices.append("이 기간에는 그릴 관측이 없습니다.")

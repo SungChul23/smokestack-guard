@@ -264,23 +264,33 @@ def _path(obj: Any, path: list[str]) -> Any:
 
 
 def _holds(op: str, v: Any) -> bool:
-    """조건 한 개: gte:N · gt:N · eq:값 · in:a|b · null · notnull."""
+    """조건 한 개: gte:N · gt:N · lte:N · lt:N · eq:값 · in:a|b · null · notnull. 숫자 비교는 값이 없으면 거짓."""
     if op == "null":
         return v is None
     if op == "notnull":
         return v is not None
     kind, _, want = op.partition(":")
-    if kind in ("gte", "gt"):
+    if kind in ("gte", "gt", "lte", "lt"):
         try:
             n = float(v)
         except (TypeError, ValueError):
             return False
-        return n >= float(want) if kind == "gte" else n > float(want)
+        w = float(want)
+        return {"gte": n >= w, "gt": n > w, "lte": n <= w, "lt": n < w}[kind]
     if kind == "eq":
         return str(v) == want
     if kind == "in":
         return str(v) in want.split("|")
     raise ValueError(f"모르는 조건: {op}")
+
+
+_PERIOD_WORD = {"latest": "지금", "today": "오늘", "yesterday": "어제", "h24": "24시간", "h72": "3일", "week": "지난 7일", "month": "이번 달", "last_month": "지난달"}
+
+
+def _period_word(args: dict) -> str:
+    """꼬리물기 제목의 {period}: 다음 카드가 볼 기간을 말로(날짜 지정이면 그 날짜)."""
+    p = str(args.get("period") or "")
+    return str(args.get("date") or "") if p == "date" else _PERIOD_WORD.get(p, "")
 
 
 def _matches(cond: dict, prep: Prepared, rows: list[dict], summary: dict) -> bool:
@@ -323,21 +333,30 @@ def pick_next(
         args = {k: prep.card_args[k] for k in rule.get("keep", []) if k in prep.card_args}
         subject = ""
         how = rule.get("target")
-        if how in ("row0", "rowWhere"):
-            row = rows[0] if how == "row0" and rows else next((r for r in rows if all(str(r.get(k)) == str(v) for k, v in rule.get("rowWhere", {}).items())), None)
+        if how in ("row0", "rowWhere", "rowMax"):
+            if how == "row0":
+                row = rows[0] if rows else None
+            elif how == "rowMax":  # 그 칸 값이 가장 큰 행(값이 없는 행은 뺀다). 예: 사업장 굴뚝 중 기준 대비가 가장 높은 굴뚝
+                field = rule.get("rowMax", "")
+                cands = [r for r in rows if isinstance(r.get(field), (int, float)) and not isinstance(r.get(field), bool)]
+                row = max(cands, key=lambda r: r[field]) if cands else None
+            else:
+                row = next((r for r in rows if all(str(r.get(k)) == str(v) for k, v in rule.get("rowWhere", {}).items())), None)
             target = row_target(row) if row else None
             if not target:
                 continue
             args.update({"scope": "stack_selected", "target": target})
             args.pop("name", None)
-            subject = str(row.get("subject") or "")
+            # 행의 이름이 '굴뚝 1'처럼 사업장 없이 짧을 수 있어(사업장 굴뚝 목록) 대상으로 다시 이름을 만든다
+            subject = same_subject({"target": target}) or str(row.get("subject") or "")
         elif how == "same":
             subject = same_subject(prep.card_args)
         args.update(rule.get("args", {}))
         nxt = prepare({"card": rule["card"], "args": args}, cat)
         if nxt.status != "ok" or nxt.key in skip:
             continue
-        title = rule["title"].replace("{subject}", subject).strip() if subject else rule["title"].replace("{subject}", "").strip()
+        title = rule["title"].replace("{subject}", subject).replace("{period}", _period_word(nxt.card_args))
+        title = " ".join(title.split())
         return {"title": title, "reason": rule.get("reason", ""), "plan": {"card": nxt.card, "args": nxt.card_args, "version": cat.version}, "key": nxt.key}
     return None
 

@@ -1,6 +1,6 @@
 {
   "$comment": "카드 카탈로그(유일한 원본). 화면(web-v2 agent/cards/cards.json은 이 파일의 복사본)·서버 검증(app/tools/catalog.py)·문서(scripts/gen_card_doc.py)가 모두 이 파일만 읽는다. 고친 뒤에는 version을 올리고 scripts/sync_catalog.sh로 화면에 복사한다.",
-  "version": "2026-12-03.1",
+  "version": "2026-12-03.2",
 
   "slots": {
     "scope": {
@@ -541,23 +541,28 @@
   },
 
   "next": {
-    "$comment": "꼬리물기(카드노출_추천방향 4장): 카드 결과 → 다음 카드 1장. 서버(catalog.pick_next)가 위에서부터 처음 맞는 규칙 하나를 쓴다. if: rows(결과 행 수)·arg.칸(이번 카드의 칸 값)·summary.경로·rows.0.칸 에 대한 조건(gte:N, gt:N, eq:값, in:a|b, null, notnull). target: row0(첫 행의 굴뚝) | rowWhere(조건에 맞는 첫 행) | same(이번 계획의 대상 그대로). keep: 이번 카드에서 물려줄 칸. 이미 실행한 계획(seen)과 같으면 다음 규칙으로 넘어간다. 만든 계획은 prepare로 다시 검사한 것만 보낸다.",
+    "$comment": "꼬리물기(카드노출_추천방향 4장): 카드 결과 → 다음 카드 1장. 서버(catalog.pick_next)가 위에서부터 처음 맞는 규칙 하나를 쓴다. if: rows(결과 행 수)·arg.칸(이번 카드의 칸 값)·summary.경로·rows.0.칸 에 대한 조건(gte:N, gt:N, eq:값, in:a|b, null, notnull). target: row0(첫 행의 굴뚝) | rowWhere(조건에 맞는 첫 행) | rowMax(rowMax 칸 값이 가장 큰 행) | same(이번 계획의 대상 그대로). 조건 lt:N·lte:N도 쓴다. 제목의 {period}는 다음 카드의 기간을 말로(어제·오늘·24시간…). 기간을 물려주는 규칙 뒤에는 기간이 맞지 않을 때(예: 지금)를 받는 24시간·오늘 규칙을 둔다. keep: 이번 카드에서 물려줄 칸. 이미 실행한 계획(seen)과 같으면 다음 규칙으로 넘어간다. 만든 계획은 prepare로 다시 검사한 것만 보낸다.",
     "attention": [
-      { "if": { "rows": "gte:1" }, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 24시간 추이", "reason": "언제부터 올랐는지" },
+      { "if": { "rows": "gte:1", "arg.period": "in:today|yesterday|h24" }, "card": "trend", "args": { "grain": "hour" }, "keep": ["pollutant", "period"], "target": "row0", "title": "{subject} {period} 추이", "reason": "같은 기간에 언제부터 올랐는지" },
+      { "if": { "rows": "gte:1", "arg.period": "eq:latest" }, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 24시간 추이", "reason": "언제부터 올랐는지" },
       { "if": { "rows": "eq:0", "arg.condition": "eq:exceed" }, "card": "attention", "args": { "condition": "near", "threshold": 90 }, "keep": ["scope", "name", "region", "pollutant", "period", "target"], "title": "기준 90% 이상인 곳", "reason": "넘은 곳은 없습니다. 가까운 곳은?" }
     ],
     "reception": [
-      { "if": { "rows": "gte:1", "arg.view": "eq:missing" }, "card": "gaps", "args": {}, "keep": ["pollutant", "period"], "target": "row0", "title": "{subject} 빈 구간과 원인", "reason": "왜 비었는지(점검·통신·미수신)" },
-      { "if": { "rows": "gte:1", "arg.view": "eq:missing" }, "card": "gaps", "args": { "period": "today" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 오늘 빈 구간과 원인", "reason": "왜 비었는지(점검·통신·미수신)" }
+      { "if": { "rows": "gte:1", "arg.view": "eq:missing", "arg.period": "in:today|yesterday" }, "card": "gaps", "args": {}, "keep": ["pollutant", "period"], "target": "row0", "title": "{subject} {period} 빈 구간과 원인", "reason": "왜 비었는지(점검·통신·미수신)" },
+      { "if": { "rows": "gte:1", "arg.view": "eq:missing", "arg.period": "eq:latest" }, "card": "gaps", "args": { "period": "today" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 오늘 빈 구간과 원인", "reason": "왜 비었는지(점검·통신·미수신)" },
+      { "if": { "rows": "gte:1", "arg.view": "eq:rate", "rows.0.rate_pct": "lt:100", "arg.period": "in:today|yesterday" }, "card": "gaps", "args": {}, "keep": ["pollutant", "period"], "target": "row0", "title": "{subject} {period} 빈 구간과 원인", "reason": "수신률이 가장 낮은 곳이 왜 비었는지" },
+      { "if": { "rows": "gte:1", "arg.view": "eq:rate", "rows.0.rate_pct": "lt:100", "arg.period": "eq:latest" }, "card": "gaps", "args": { "period": "today" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 오늘 빈 구간과 원인", "reason": "수신률이 가장 낮은 곳이 왜 비었는지" }
     ],
     "overnight": [
       { "if": { "summary.counts.새로 초과": "gt:0" }, "card": "stack_summary", "args": {}, "keep": ["pollutant"], "target": "rowWhere", "rowWhere": { "event": "새로 초과" }, "title": "{subject} 한 장 요약", "reason": "새로 넘은 곳의 지금 상태" }
     ],
     "rank": [
-      { "if": { "rows": "gte:1" }, "card": "stack_summary", "args": {}, "keep": ["pollutant"], "target": "row0", "title": "{subject} 한 장 요약", "reason": "1위 굴뚝 자세히" }
+      { "if": { "rows": "gte:1", "arg.direction": "eq:high" }, "card": "stack_summary", "args": {}, "keep": ["pollutant"], "target": "row0", "title": "{subject} 한 장 요약", "reason": "1위 굴뚝 자세히" },
+      { "if": { "rows": "gte:1", "arg.direction": "eq:low" }, "card": "stack_summary", "args": {}, "keep": ["pollutant"], "target": "row0", "title": "{subject} 한 장 요약", "reason": "가장 낮은 굴뚝 자세히" }
     ],
     "signal": [
-      { "if": { "rows": "gte:1" }, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 24시간 추이", "reason": "가장 나쁜 곳이 언제부터 그랬는지" }
+      { "if": { "rows": "gte:1", "arg.period": "in:today|yesterday" }, "card": "trend", "args": { "grain": "hour" }, "keep": ["pollutant", "period"], "target": "row0", "title": "{subject} {period} 추이", "reason": "가장 나쁜 곳이 언제부터 그랬는지" },
+      { "if": { "rows": "gte:1", "arg.period": "eq:latest" }, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 24시간 추이", "reason": "가장 나쁜 곳이 언제부터 그랬는지" }
     ],
     "stack_summary": [
       { "if": { "rows.0.ratio_pct": "gte:90" }, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 24시간 추이", "reason": "언제부터 올랐는지" },
@@ -565,13 +570,22 @@
       { "if": {}, "card": "compare", "args": { "compare_by": "period", "period_a": "yesterday", "period_b": "today", "measure": "mean" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 어제와 비교", "reason": "어제와 비교" }
     ],
     "trend": [
-      { "if": {}, "card": "exceed", "args": { "show": "count", "period": "month" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 이번 달 초과 이력", "reason": "처음인지, 반복인지" }
+      { "if": { "summary.max_ratio_pct": "gte:100" }, "card": "exceed", "args": { "show": "count", "period": "month" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 이번 달 초과 이력", "reason": "기준을 넘은 적이 있습니다. 처음인지, 반복인지" },
+      { "if": { "summary.max_ratio_pct": "gte:90" }, "card": "value", "args": { "measure": "margin", "period": "latest" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 지금 기준까지 여유", "reason": "기준에 가까웠습니다. 지금은 얼마나 남았는지" }
     ],
     "value": [
-      { "if": {}, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 24시간 추이", "reason": "흐름으로 보기" }
+      { "if": { "arg.period": "in:today|yesterday|h24|h72|date", "arg.measure": "in:mean|max|min|ratio|peak_time|margin" }, "card": "trend", "args": { "grain": "hour" }, "keep": ["scope", "name", "target", "pollutant", "period", "date"], "target": "same", "title": "{subject} {period} 추이", "reason": "같은 기간을 흐름으로 보기" },
+      { "if": { "arg.period": "eq:latest" }, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 24시간 추이", "reason": "흐름으로 보기" }
     ],
     "gaps": [
       { "if": { "summary.n_runs": "gt:0" }, "card": "device_suspect", "args": { "period": "h24" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 측정기 이상 의심", "reason": "측정기 문제일 수 있는지" }
+    ],
+    "last_ok": [
+      { "if": { "summary.minutes_ago": "gte:60" }, "card": "gaps", "args": { "period": "today" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 오늘 빈 구간과 원인", "reason": "마지막 정상 수신 뒤로 비어 있습니다. 왜 비었는지" },
+      { "if": { "summary.at": "null" }, "card": "gaps", "args": { "period": "h72" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 3일 빈 구간과 원인", "reason": "정상 값이 없습니다. 왜 비었는지" }
+    ],
+    "site": [
+      { "if": { "rows": "gte:1", "arg.show": "eq:stacks" }, "card": "stack_summary", "args": {}, "keep": ["pollutant"], "target": "rowMax", "rowMax": "max_ratio_pct", "title": "{subject} 한 장 요약", "reason": "이 사업장에서 기준 대비가 가장 높은 굴뚝" }
     ],
     "device_suspect": [
       { "if": { "summary.n_flags": "gt:0" }, "card": "rules_quick", "args": { "subject": "calibration" }, "keep": [], "title": "규정 바로 보기: 교정·점검 기준", "reason": "점검 기준 확인" }

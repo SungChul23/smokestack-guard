@@ -30,6 +30,10 @@ def _value_for(op: str):
         return float(want)
     if kind == "gt":
         return float(want) + 1
+    if kind == "lte":
+        return float(want)
+    if kind == "lt":
+        return float(want) - 1
     if kind == "eq":
         return want
     if kind == "in":
@@ -51,6 +55,8 @@ def _scene(card_id: str, rule: dict):
     prep = C.prepare({"card": card_id, "args": args})
     assert prep.status == "ok", (card_id, prep.notices)
     row = {"stack_key": "k1", "subject": "가나에너지(주) 굴뚝 1", **rule.get("rowWhere", {})}
+    if rule.get("rowMax"):
+        row[rule["rowMax"]] = 50.0
     summary: dict = {}
     n_rows = 1
     for k, op in cond.items():
@@ -76,7 +82,7 @@ def test_every_next_rule_builds_a_plan_that_passes_the_catalog_check(card_id, i,
     assert nxt["plan"]["card"] == rule["card"] and nxt["plan"]["version"] == CAT.version
     assert C.prepare(nxt["plan"]).status == "ok"
     assert "{subject}" not in nxt["title"] and nxt["reason"]
-    if rule.get("target") in ("row0", "rowWhere"):
+    if rule.get("target") in ("row0", "rowWhere", "rowMax"):
         assert nxt["plan"]["args"]["target"] == "S2:1" and nxt["plan"]["args"]["scope"] == "stack_selected"
 
 
@@ -140,13 +146,53 @@ def test_missing_list_puts_never_received_first_and_offers_why_it_is_empty(pgdb)
     assert result.rows[0]["subject"].startswith("사아정유")  # 관측이 하나도 없는 굴뚝이 맨 위(이름순이면 다라화학이 먼저였다)
     nxt = follow_up(result, prep, frozenset(), ctx.db)
     assert nxt["plan"]["card"] == "gaps" and nxt["plan"]["args"]["target"] == "S4:1" and nxt["plan"]["args"]["period"] == "yesterday"
-    assert nxt["title"] == "사아정유 굴뚝 1 빈 구간과 원인" and "왜 비었는지" in nxt["reason"]
+    assert nxt["title"] == "사아정유 굴뚝 1 어제 빈 구간과 원인" and "왜 비었는지" in nxt["reason"]
 
 
 def test_missing_list_for_now_falls_back_to_todays_gaps():
     prep = C.prepare({"card": "reception", "args": {"scope": "national", "view": "missing", "period": "latest"}})
     nxt = C.pick_next(prep, [{"stack_key": "k", "subject": "가 굴뚝 1"}], {}, row_target=lambda _r: "S1:1")
     assert nxt["plan"]["card"] == "gaps" and nxt["plan"]["args"]["period"] == "today"  # 빈 구간 카드에는 '지금'이 없어 오늘로
+
+
+# ── 2026-12-03 점검: 질문 맥락(기간·방향·결과)에 맞는 꼬리물기 ─────────────
+@pytest.mark.parametrize(
+    ("plan", "want_card", "want_args", "want_title"),
+    [
+        # 기간을 물려준다: '어제 초과한 곳' → 그 굴뚝 어제 추이(24시간이 아니라)
+        ({"card": "attention", "args": {"scope": "national", "condition": "exceed", "period": "yesterday"}}, "trend", {"target": "S1:1", "period": "yesterday"}, "가나에너지(주) 굴뚝 1 어제 추이"),
+        # '지금'은 추이 카드에 없어 24시간으로
+        ({"card": "attention", "args": {"scope": "national", "condition": "near", "period": "latest"}}, "trend", {"target": "S1:2", "period": "h24"}, "가나에너지(주) 굴뚝 2 24시간 추이"),
+        # 값 하나(어제 최댓값) → 같은 기간 추이
+        ({"card": "value", "args": {"scope": "stack_selected", "target": "S1:1", "period": "yesterday", "measure": "max"}}, "trend", {"period": "yesterday"}, "가나에너지(주) 굴뚝 1 어제 추이"),
+        # 추이에서 넘은 적이 있으면 초과 이력, 기준 가까이면 기준까지 여유
+        ({"card": "trend", "args": {"scope": "stack_selected", "target": "S1:1", "period": "yesterday"}}, "exceed", {"show": "count"}, "가나에너지(주) 굴뚝 1 이번 달 초과 이력"),
+        ({"card": "trend", "args": {"scope": "stack_selected", "target": "S1:2", "period": "h24"}}, "value", {"measure": "margin"}, "가나에너지(주) 굴뚝 2 지금 기준까지 여유"),
+        # 정상 값이 한 번도 없는 굴뚝의 마지막 정상 수신 → 3일 빈 구간
+        ({"card": "last_ok", "args": {"scope": "stack_selected", "target": "S4:1"}}, "gaps", {"period": "h72"}, "사아정유 굴뚝 1 3일 빈 구간과 원인"),
+        # 사업장 굴뚝 전체 → 기준 대비가 가장 높은 굴뚝(목록은 굴뚝 번호순이라 첫 행이 아니다)
+        ({"card": "site", "args": {"scope": "site_selected", "target": "S1", "show": "stacks", "period": "yesterday", "measure": "mean"}}, "stack_summary", {"target": "S1:1"}, "가나에너지(주) 굴뚝 1 한 장 요약"),
+    ],
+)
+def test_next_follows_the_question_context(pgdb, plan, want_card, want_args, want_title):
+    ctx = Ctx(pgdb, NOW, [])
+    result, prep = run_card(plan, ctx=lambda: ctx)
+    nxt = follow_up(result, prep, frozenset(), ctx.db)
+    assert nxt, (plan, result.status, result.summary)
+    assert nxt["plan"]["card"] == want_card and want_args.items() <= nxt["plan"]["args"].items(), nxt["plan"]
+    assert nxt["title"] == want_title
+
+
+def test_trend_with_no_exceed_and_far_from_limit_offers_nothing(pgdb):
+    ctx = Ctx(pgdb, NOW, [])
+    result, prep = run_card({"card": "trend", "args": {"scope": "stack_selected", "target": "S1:1", "period": "today"}}, ctx=lambda: ctx)
+    assert result.summary["max_ratio_pct"] < 90 and follow_up(result, prep, frozenset(), ctx.db) is None  # 오늘 내내 기준의 40%: 초과 이력을 권하지 않는다
+
+
+def test_low_rank_is_not_called_first_place():
+    prep = C.prepare({"card": "rank", "args": {"direction": "low"}})
+    nxt = C.pick_next(prep, [{"stack_key": "k", "subject": "가 굴뚝 1"}], {}, row_target=lambda _r: "S1:1")
+    assert nxt["reason"] == "가장 낮은 굴뚝 자세히"
 
 @pytest.fixture
 def client(pgdb, monkeypatch):
