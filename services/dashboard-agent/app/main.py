@@ -104,6 +104,32 @@ def my_conversation(conversation_id: str, user: CurrentUser, conn: Annotated[obj
     return {"conversation_id": conversation_id, "messages": msgs}
 
 
+class ReplayRequest(BaseModel):
+    seq: int  # 답 말풍선 번호(불러온 대화의 seq)
+    i: int = 0  # 그 답의 몇 번째 결과
+
+
+@app.post("/agent/conversations/{conversation_id}/replay")
+def replay_table(conversation_id: str, req: ReplayRequest, user: CurrentUser, conn: Annotated[object, Depends(get_conn)]) -> dict:
+    """불러온 대화의 '표 다시 보기'. 저장해 둔 실행 계획을 서버가 꺼내(본인 대화만) 같은 조건으로 DB를 다시 조회한다.
+    모델·문서 검색을 부르지 않고, 대화 기록·꼬리물기도 남기지 않는다. 화면이 보낸 계획은 받지 않는다(번호만 받는다)."""
+    from app.conversation_store import replay_plan, store_enabled
+    from app.tools.core import PsycopgDb
+    from app.tools.plan_call import Ctx, PlanError, run_tool
+    from app.tools.render import render, render_details
+
+    sub = user.get("sub")
+    plan = replay_plan(conn, conversation_id, sub, req.seq, req.i) if store_enabled(sub) else None
+    if plan is None:
+        raise HTTPException(status_code=404, detail="다시 볼 표를 찾을 수 없습니다.")
+    db = PsycopgDb(conn)
+    try:
+        result = run_tool(plan["tool"], plan["args"], Ctx(db, _now_kst(), _favorites(db, user)))
+    except PlanError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return {"result": result.to_dict(), "text": render(result), "details": render_details(result), "note": plan["note"]}
+
+
 def _now_kst() -> datetime:
     fixed = os.environ.get("AGENT_FIXED_NOW")  # 로컬 시험: 보관 자료로 확인할 때 '지금'을 고정한다 (YYYY-MM-DDTHH:MM, KST)
     if fixed:
@@ -203,7 +229,8 @@ def _record_card_turn(conn, user: dict, req: CardRequest, prep, out: dict, ms: i
     cid, state, _ = opened
     args = (req.plan or {}).get("args") or {}
     chosen = {"id": args.get("target"), "label": req.summary} if req.source == "pick" else None
-    ev = summarize_answer({"result": out["result"], "plan": {"card": prep.tool or prep.card, "args": args}, "next": out.get("next")}, route="card", chosen=chosen)
+    ev = summarize_answer({"result": out["result"], "plan": {"card": prep.tool or prep.card, "args": args}, "next": out.get("next"),
+                           "plans": [{"tool": prep.tool, "args": dict(prep.args)}] if prep.engine == "db" else []}, route="card", chosen=chosen)
     write_turn(conn, cid, sub, state, question=(req.summary or prep.card or "")[:500], selected=args.get("target"), source=req.source or "card",
                answer_text=out.get("text") or "", evidence=ev, status=out["result"].get("status") or "ok", want=_want_of(prep.tool or prep.card),
                request_id=uuid.uuid4().hex[:12], route="card", latency_ms={"total": ms}, **_card_usage(out["result"]))

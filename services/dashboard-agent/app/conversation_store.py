@@ -93,7 +93,15 @@ def summarize_answer(out: dict, route: str = "ask", chosen: dict | None = None) 
     form = out.get("form")
     pick = out.get("pick")
     nxt = out.get("next")
+    plans = out.get("plans") or []
+    # 표 다시 보기(대화 불러오기): 표·그래프 자료는 저장하지 않고 결과마다 실행 계획(도구·칸)만 남긴다. 법령 결과는 근거 표를 짧게 남긴다(다시 부르지 않게)
+    replays = [{**pl, "title": r.get("title") or ""} for r, pl in zip(results, plans, strict=False)
+               if pl and r.get("status") in ("ok", "empty") and r.get("tool") != "search_law"] if plans else []
+    law = [{"title": r.get("title"), "rows": [{"n": x.get("n"), "source": x.get("source"), "excerpt": str(x.get("excerpt") or "")[:160]} for x in (r.get("rows") or [])[:5]],
+            "notices": list(r.get("notices") or [])[:3]} for r in results if r.get("tool") == "search_law" and r.get("status") == "ok"]
     return {
+        "replays": replays or None,
+        "law": law or None,
         "route": route,
         "plan": out.get("plan"),
         "result": {"status": (res or {}).get("status"), "title": (res or {}).get("title"), "n_rows": len((res or {}).get("rows") or [])} if res else None,
@@ -361,6 +369,61 @@ def write_turn(
 
 
 # ── 내 최근 대화 불러오기(spec 323 후속, 2026-12-03) ─────────────────
+PINNABLE = ("yesterday", "today")
+
+
+def pin_plan(pl: dict, answered_on: Any) -> dict | None:
+    """저장한 계획 → 다시 조회할 계획 + 안내. 어제·오늘은 답한 날 기준 날짜로 고정하고(도구가 날짜 칸을 받을 때),
+    지금·최근 N시간처럼 되돌릴 수 없는 기간은 '지금 기준'이라고 알린다. 모르는 도구면 None. answered_on: 답을 저장한 KST 날짜."""
+    from datetime import timedelta
+
+    from app.tools.plan_call import TOOLS
+
+    tool = str(pl.get("tool") or "")
+    h = TOOLS.get(tool)
+    if h is None or not isinstance(pl.get("args"), dict):
+        return None
+    args = dict(pl["args"])
+    period = str(args.get("period") or "")
+    if period in PINNABLE and "date" in h.args:
+        day = answered_on - timedelta(days=1) if period == "yesterday" else answered_on
+        args.update(period="date", date=day.isoformat())
+        note = f"그때 본 날({day.isoformat()}) 기준으로 다시 조회했습니다."
+    elif period in ("month", "last_month", "date"):
+        note = "같은 조건으로 다시 조회했습니다" + (" (이번 달은 지금까지의 값)." if period == "month" else ".")
+    else:
+        note = "지금 기준으로 다시 조회했습니다. 답할 때와 값이 다를 수 있습니다."
+    return {"tool": tool, "args": args, "note": note}
+
+
+def replay_list(ev: dict) -> list[dict]:
+    """답 근거 → 화면에 보일 '표 다시 보기' 목록(번호·제목만. 계획은 서버에 둔다)."""
+    return [{"i": i, "title": str(pl.get("title") or "")} for i, pl in enumerate((ev.get("replays") or [])[:5])]
+
+
+def replay_plan(conn: Any, conversation_id: str, user_sub: str, seq: int, i: int) -> dict | None:
+    """본인 대화의 답(seq) i번째 결과 계획을 꺼내 다시 조회할 계획으로. 없거나 남의 대화면 None."""
+    from zoneinfo import ZoneInfo
+
+    if not user_sub or not conversation_id:
+        return None
+    try:
+        rows = _rows(conn, "SELECT m.evidence, m.created_at FROM app.message m JOIN app.conversation c ON c.conversation_id = m.conversation_id "
+                           "WHERE m.conversation_id = %s AND c.user_sub = %s AND m.seq = %s AND m.role = 'assistant'",
+                     [conversation_id, user_sub, int(seq)])
+        _commit(conn)
+    except Exception:  # noqa: BLE001
+        _rollback(conn)
+        return None
+    if not rows:
+        return None
+    plans = (rows[0]["evidence"] or {}).get("replays") or []
+    if not 0 <= int(i) < min(len(plans), 5):
+        return None
+    return pin_plan(plans[int(i)], rows[0]["created_at"].astimezone(ZoneInfo("Asia/Seoul")).date())
+
+
+
 RECENT_LIST_MAX = 20
 LOAD_MESSAGES_MAX = 40  # 화면 탭 보관소와 같은 상한
 
@@ -386,14 +449,21 @@ def load_messages(conn: Any, conversation_id: str, sub: str, limit: int = LOAD_M
         if not own:
             _commit(conn)
             return None
-        rows = _rows(conn, "SELECT seq, role, body_masked, status, created_at FROM app.message WHERE conversation_id = %s ORDER BY seq DESC LIMIT %s",
+        rows = _rows(conn, "SELECT seq, role, body_masked, status, evidence, created_at FROM app.message WHERE conversation_id = %s ORDER BY seq DESC LIMIT %s",
                      [conversation_id, max(2, min(int(limit), LOAD_MESSAGES_MAX))])
         _commit(conn)
     except Exception:  # noqa: BLE001
         _rollback(conn)
         return None
-    return [{"seq": r["seq"], "who": "user" if r["role"] == "user" else "agent", "text": r["body_masked"], "status": r["status"],
-             "at": r["created_at"].isoformat(timespec="seconds")} for r in reversed(rows)]
+    out = []
+    for r in reversed(rows):
+        m = {"seq": r["seq"], "who": "user" if r["role"] == "user" else "agent", "text": r["body_masked"], "status": r["status"], "at": r["created_at"].isoformat(timespec="seconds")}
+        if r["role"] == "assistant":
+            ev = r["evidence"] or {}
+            m["replays"] = replay_list(ev)
+            m["law"] = ev.get("law") or []
+        out.append(m)
+    return out
 
 
 def history_json(history: list[dict]) -> str:

@@ -384,6 +384,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             done[key] = res
             batch.append(res)
             out["results"].append(res.to_dict())
+            out.setdefault("plans", []).append(getattr(res, "_plan", None))  # 결과마다 실행 계획(법령·폼은 None)
             if out["plan"] is None:
                 out["plan"] = _to_plan(c["tool"], c["args"])
             note = ""
@@ -398,6 +399,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
                         done[key + "|then"] = nxt
                         batch.append(nxt)
                         out["results"].append(nxt.to_dict())
+                        out.setdefault("plans", []).append(getattr(nxt, "_plan", None))
                         note = f"\n[이어 보기 {nxt.tool}: {nxt.status}] " + _result_for_model(nxt)[:1500]
             tool_msgs.append({"toolResult": {"toolUseId": c["id"], "content": [{"text": _result_for_model(res) + note}]}})
         if stop:
@@ -586,6 +588,7 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
         res = ToolResult(tool, "error", notices=[str(e)])
     n = len(res.rows or [])
     tr.add("db", f"도구 실행: {tool}", f"{res.status} · {n}행 · {int((time.perf_counter() - t) * 1000)}ms · 칸 {json.dumps(plan['args'], ensure_ascii=False)}")
+    res._plan = {"tool": tool, "args": dict(plan["args"])}  # 실제로 실행한 계획(화면 선택으로 채운 대상 포함). 대화 기록의 '표 다시 보기'가 쓴다
     return res
 
 
@@ -621,6 +624,7 @@ def _run_then(src_tool: str, src_args: dict[str, Any], then: dict[str, Any], res
         out = ToolResult(tool, "error", notices=[str(e)])
     label = row.get("subject") or row.get("display_name") or plan["args"]["target"]
     tr.add("db", f"이어 보기: {tool}", f"{src_tool}의 {pick}번째 {label} → {out.status} · {len(out.rows or [])}행 · {int((time.perf_counter() - t) * 1000)}ms")
+    out._plan = {"tool": tool, "args": dict(plan["args"])}
     return out
 
 

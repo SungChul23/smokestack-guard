@@ -301,3 +301,40 @@ def test_recent_conversations_are_off_locally(api, monkeypatch):
     monkeypatch.setenv("AUTH_DISABLED", "1")
     assert api[0].get("/agent/conversations").json() == {"enabled": False, "items": []}
     assert api[0].get("/agent/conversations/anything").status_code == 404
+
+
+# ── 표 다시 보기(불러온 대화, 2026-12-03) ─────────────────────────
+def test_pin_plan_fixes_yesterday_to_the_answer_day_and_marks_live_periods():
+    from datetime import date
+
+    day = date(2026, 11, 26)
+    pinned = store.pin_plan({"tool": "rank", "args": {"scope": "national", "pollutant": "nox", "period": "yesterday"}}, day)
+    assert pinned["args"]["period"] == "date" and pinned["args"]["date"] == "2026-11-25" and "2026-11-25" in pinned["note"]
+    live = store.pin_plan({"tool": "value", "args": {"scope": "stack_selected", "target": "S1:1", "pollutant": "nox", "period": "latest"}}, day)
+    assert live["args"]["period"] == "latest" and "지금 기준" in live["note"]
+    assert store.pin_plan({"tool": "없는도구", "args": {}}, day) is None
+
+
+def test_loaded_answer_offers_replay_and_runs_the_stored_plan_only_for_the_owner(api):
+    client, who, conn = api
+    who["sub"] = "user-replay"
+    cid = ask(api, FakeBedrock(use(("rank", {"scope": "national", "period": "yesterday", "pollutant": "nox"}))), "어제 NOx 제일 높은 곳")["conversation_id"]
+    msgs = client.get(f"/agent/conversations/{cid}").json()["messages"]
+    agent = msgs[1]
+    assert agent["replays"] and agent["replays"][0]["i"] == 0 and "args" not in agent["replays"][0]  # 계획은 서버에만 둔다
+    n_before = count(conn, "SELECT count(*) AS n FROM app.message WHERE conversation_id = %s", (cid,))
+    body = client.post(f"/agent/conversations/{cid}/replay", json={"seq": agent["seq"], "i": 0}).json()
+    assert body["result"]["tool"] == "rank" and "기준으로 다시 조회" in body["note"]
+    assert count(conn, "SELECT count(*) AS n FROM app.message WHERE conversation_id = %s", (cid,)) == n_before  # 다시 보기는 기록하지 않는다
+    assert client.post(f"/agent/conversations/{cid}/replay", json={"seq": agent["seq"], "i": 3}).status_code == 404
+    who["sub"] = "someone-else"
+    assert client.post(f"/agent/conversations/{cid}/replay", json={"seq": agent["seq"], "i": 0}).status_code == 404
+
+
+def test_law_card_turn_keeps_evidence_rows_without_replay(api):
+    client, who, _ = api
+    who["sub"] = "user-law"
+    out = client.post("/agent/card", json={"plan": {"card": "law_text", "args": {"law": "act", "ref": "16조", "view": "text"}}, "summary": "대기환경보전법 제16조"}).json()
+    msgs = client.get(f"/agent/conversations/{out['conversation_id']}").json()["messages"]
+    agent = msgs[-1]
+    assert agent["replays"] == [] and agent["law"][0]["rows"][0]["source"].startswith("대기환경보전법 제16조")

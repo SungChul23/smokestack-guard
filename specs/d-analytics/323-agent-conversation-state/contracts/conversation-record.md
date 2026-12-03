@@ -119,7 +119,24 @@ jsonb를 풀지 않고 바로 집계하도록 펼친 뷰 3개. 원본 표는 바
 | API | 응답 | 규칙 |
 |---|---|---|
 | `GET /agent/conversations` | `{enabled, items: [{conversation_id, title, started_at, last_at, turns}]}` | 본인 대화만, 최근 사용 순 최대 20개, 턴 없는 대화는 뺀다. 로컬·저장 꺼짐은 `enabled=false`, 빈 목록 |
-| `GET /agent/conversations/{id}` | `{conversation_id, messages: [{seq, who, text, status, at}]}` | 본인 대화가 아니거나 없거나 지워졌으면 **404**(있는지 여부도 알리지 않는다). 최근 40개 말풍선 |
+| `GET /agent/conversations/{id}` | `{conversation_id, messages: [{seq, who, text, status, at, replays?, law?}]}` | 본인 대화가 아니거나 없거나 지워졌으면 **404**(있는지 여부도 알리지 않는다). 최근 40개 말풍선 |
 
 - 제목은 첫 질문(가림, 60자). 말풍선 글은 저장한 가린 질문·답 문장이고, **표·그래프는 저장하지 않아 돌아오지 않는다**(다시 물으면 보인다). 화면은 불러온 뒤 그 대화 id로 이어 간다(직전 대화·[직전 대상]은 서버 기록에서 만든다).
 - 화면: 에이전트 창 머리의 '최근 대화'(시계) 버튼 → 목록 → 고르면 지금 화면 대화를 비우고 그 대화를 되살린다. 보존 정리(T033)는 발표 뒤.
+
+### 8.1 표 다시 보기(2026-12-03)
+
+표·그래프 자료는 계속 저장하지 않는다. 대신 답마다 **실행 계획**과 **법령 근거 요약**을 남겨 불러온 대화에서 내역을 이어 보게 한다.
+
+| 저장(답 행 `evidence`) | 내용 |
+|---|---|
+| `replays` | 조회 결과(ok·empty)마다 `{tool, args, title}`. 화면 선택으로 채운 대상 id까지 실제로 실행한 칸. 법령·폼·후보 턴은 없다. 최대 5개 |
+| `law` | 법령 결과마다 `{title, rows: [{n, source, excerpt(160자)}] ≤5, notices ≤3}`. 요약 문장은 이미 답 문장에 있다 |
+
+| API | 규칙 |
+|---|---|
+| `GET /agent/conversations/{id}` | 답 말풍선에 `replays: [{i, title}]`(번호·제목만, **계획은 화면에 보내지 않는다**), `law`(근거 표) |
+| `POST /agent/conversations/{id}/replay` `{seq, i}` | 본인 대화의 그 답에서 i번째 계획을 서버가 꺼내 DB만 다시 조회한다 → `{result, text, details, note}`. 남의 대화·없는 번호는 404. **모델·문서 검색 호출 없음, 대화 기록·꼬리물기 없음** |
+
+- 기간 고정: 계획의 기간이 `yesterday`·`today`이고 도구가 날짜 칸을 받으면 **답한 날(KST) 기준 날짜**(`period=date`)로 바꿔 그때와 같은 날을 본다. `month`·`last_month`·`date`는 같은 조건, `latest`·`h24`·`h72` 등 되돌릴 수 없는 기간은 지금 기준으로 조회하고 `note`로 알린다.
+- 화면: 불러온 조회 답 아래 '표 다시 보기' 버튼 → 누르면 그 말풍선 안에 표를 채우고 `note`를 작게 보인다. 법령 답은 불러오자마자 근거 표가 붙는다(다시 부르지 않음).
