@@ -27,6 +27,6 @@ cd smokestack-guard-web-v2 && npx vitest run src/agent
 - 대화 id가 sessionStorage에 남고 새로고침 뒤 말풍선이 되살아난다. 다른 sub면 지운다. "새 대화"·로그아웃에 지운다. 큰 시계열은 저장하지 않는다.
 
 ## 4. 운영 적용 순서 (사람)
-1. `python run_dashboard_load.py migrate --dry-run` → 011만 새로 적용되는지 확인 → `migrate`
+1. `python run_dashboard_load.py migrate --dry-run` → 013·014만 새로 적용되는지 확인 → `migrate`
 2. 에이전트 서버 배포(스위치 `AGENT_CONVERSATION_STORE` 기본 켜짐). 문제가 있으면 `0`으로 바꿔 예전 동작으로 되돌린다.
 3. 화면 배포. 로그인 후 두 턴 → 새로고침 → 이어지는지 확인. RDS에서 `SELECT count(*) FROM app.message`가 늘어나는지 본다.

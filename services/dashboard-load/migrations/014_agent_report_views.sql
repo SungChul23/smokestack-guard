@@ -1,4 +1,4 @@
--- 012: 에이전트 대화 보고 뷰 (spec 323 계약 7절, D 작성 2026-12-03)
+-- 014: 에이전트 대화 보고 뷰 (spec 323 계약 7절, D 작성 2026-12-03. A 020의 011·012 다음 번호)
 -- QuickSight 같은 BI 도구가 jsonb를 풀지 않고 바로 집계하게 한 줄 한 턴·한 줄 한 신호·한 줄 하루로 펼친다.
 -- 원본 표(app.message·app.query_log·app.conversation)는 바꾸지 않는다. 뷰라서 몇 번 실행해도 안전하다(CREATE OR REPLACE).
 -- 개인정보: 사용자는 해시(user_sub_hash)만, 질문은 가린 글(question_masked)만 보인다. Cognito sub 원문은 뷰에 없다.
@@ -98,3 +98,12 @@ $$;
 GRANT USAGE ON SCHEMA app TO tms_report;
 GRANT SELECT ON app.v_agent_turn, app.v_agent_signal, app.v_agent_daily TO tms_report;
 GRANT SELECT ON app.v_agent_turn, app.v_agent_signal, app.v_agent_daily TO tms_app;  -- 뷰는 004의 'ALL TABLES' GRANT 뒤에 생겨 따로 준다
+-- A의 팀 운영 현황판(spec 020) 읽기 계정이 있으면 같은 뷰를 읽게 한다(Quick RDS 데이터셋으로 붙일 수 있게). 없으면(로컬·020 적용 전) 건너뛴다
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'tms_ops_reader') THEN
+    GRANT USAGE ON SCHEMA app TO tms_ops_reader;
+    GRANT SELECT ON app.v_agent_turn, app.v_agent_signal, app.v_agent_daily TO tms_ops_reader;
+  END IF;
+END
+$$;

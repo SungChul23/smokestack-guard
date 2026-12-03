@@ -94,7 +94,7 @@
 - `POST /agent/signal {conversation_id, kind}`: 본인 대화의 마지막 답에만 붙인다. 저장이 꺼졌거나(로컬) 남의 대화·모르는 kind면 `{"ok": false}`.
 - 쓰는 법(주 1회): `SELECT c.conversation_id, m.seq, u.body_masked AS question, m.evidence->'signals' FROM app.message m JOIN app.message u ON u.conversation_id = m.conversation_id AND u.seq = m.seq - 1 JOIN app.conversation c USING (conversation_id) WHERE m.evidence ? 'signals'` → 사람이 보고 진짜 실패만 `scripts/eval_toolcall/hard/`로 옮긴다(보존 1달 전에).
 
-## 7. 보고 뷰(QuickSight 등 BI, 마이그레이션 012, 2026-12-03)
+## 7. 보고 뷰(QuickSight 등 BI, 마이그레이션 014, 2026-12-03)
 
 jsonb를 풀지 않고 바로 집계하도록 펼친 뷰 3개. 원본 표는 바꾸지 않는다. 읽기 전용 역할 `tms_report`(로그인 없음)에 이 뷰들의 SELECT만 준다.
 
@@ -108,4 +108,8 @@ jsonb를 풀지 않고 바로 집계하도록 펼친 뷰 3개. 원본 표는 바
 - 개인정보: 사용자는 해시만, 질문은 가린 글만. Cognito sub 원문·답 본문은 뷰에 없다.
 - 운영 로그인 대화만 저장되므로(로컬·스위치 꺼짐 제외) 뷰도 운영 사용만 센다. 활동 로그(`agent_ask`·`agent_card`, OpenSearch)는 모든 질문을 남기지만 반응 신호는 없다.
 - 보존: 대화 기록 정리(T033, 1달)를 켜면 뷰의 오래된 줄도 사라진다. 긴 추이가 필요하면 정리 전에 `v_agent_daily`를 날짜별로 따로 쌓는다(후속).
+- **A의 팀 운영 현황판(spec 020)과의 관계**: 020의 D 탭(`tms_ops.agent_daily`)은 RDS가 아니라 서버 활동 로그(`/tms/app/agent`, `log_type=activity`)를 event별로 센다(`n_error` = `status=error`). 그래서 활동 로그를 이렇게 맞춘다.
+  - 모델 실패로 답을 못 한 턴(`unavailable`)은 활동 로그 `status=error`(FR-13 전과 같은 값), 실제 답 상태는 `answer_status` 칸. `partial`은 일부라도 답했으므로 오류가 아니다.
+  - 반응 신호는 저장될 때 활동 로그 한 줄 `event=agent_signal`(kind·route·tool, 질문 글 없음)로도 낸다 → 020 수집이 고칠 것 없이 날짜별 건수로 잡는다(종류별은 020 쪽에서 kind로 나누면 된다).
+  - 이 뷰들은 020 읽기 계정 `tms_ops_reader`가 있으면 그 계정에도 SELECT를 준다(Quick RDS 데이터셋으로 붙일 때).
 - QuickSight 연결(사람·A): QuickSight VPC 연결 → RDS 보안그룹 5432 허용, 비밀번호 로그인 사용자 생성 후 `GRANT tms_report TO <사용자>`(비밀번호는 Secrets Manager, 저장소에 두지 않는다). QuickSight 요금은 연결 전에 따로 확인한다.

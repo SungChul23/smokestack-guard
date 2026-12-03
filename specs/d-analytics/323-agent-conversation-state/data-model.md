@@ -1,6 +1,6 @@
 # Data Model — Spec 323
 
-기존 표(마이그레이션 004)에 칸을 더한다. 새 마이그레이션 `services/dashboard-load/migrations/011_conversation_state.sql`(D 작성, 사람이 `run_dashboard_load.py migrate`로 적용). 권한은 004의 `GRANT … ON ALL TABLES IN SCHEMA app TO tms_app`가 이미 있다(새 표를 만들지 않으므로 GRANT 추가 없음).
+기존 표(마이그레이션 004)에 칸을 더한다. 새 마이그레이션 `services/dashboard-load/migrations/013_conversation_state.sql`(D 작성, 사람이 `run_dashboard_load.py migrate`로 적용). 권한은 004의 `GRANT … ON ALL TABLES IN SCHEMA app TO tms_app`가 이미 있다(새 표를 만들지 않으므로 GRANT 추가 없음).
 
 ## app.conversation (대화)
 

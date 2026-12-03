@@ -202,12 +202,15 @@ def _emit_ask_log(inp: AskInput, out: dict[str, Any] | None, led: _Ledger, ms: i
     law = next((r for r in results if r.get("tool") == "search_law" and (r.get("summary") or {}).get("model")), None)
     tokens_in = led.tokens_in + sum(int((r.get("summary") or {}).get("tokens_in") or 0) for r in results)
     tokens_out = led.tokens_out + sum(int((r.get("summary") or {}).get("tokens_out") or 0) for r in results)
-    status = "error" if error else out.get("status")
-    error = error or out.get("model_down")  # 모델 호출 실패·시간 상한(답은 안내 문장·부분 답으로 나갔다)
+    answer_status = out.get("status")
+    # A의 현황판(spec 020 agent_daily)은 status=error를 '답변 오류'로 센다. 모델 실패로 답을 못 한 unavailable은 오류로 남긴다(FR-13 전과 같은 값).
+    # 실제 답 상태는 answer_status 칸에 따로 둔다(partial은 일부라도 답했으므로 오류로 세지 않는다)
+    status = "error" if (error or answer_status == "unavailable") else answer_status
+    error = error or out.get("model_down")  # 모델 호출 실패·시간 상한 이유
     answer_by = "rag" if law else ("code" if results else ("model" if status in ("refused",) else "fixed"))
     emit(
         "agent_ask",
-        request_id=request_id, sub=inp.sub, user=inp.username, status=status, error=error,
+        request_id=request_id, sub=inp.sub, user=inp.username, status=status, answer_status=answer_status, error=error,
         blocked_by=_blocked_by((out.get("trace") or {}).get("steps", [])),
         question=_cut(mask_pii(normalize(inp.message)), 500),
         bedrock={"model": model_id, "calls": len(led.calls), "tokens_in": tokens_in, "tokens_cache_read": led.tokens_cache, "tokens_out": tokens_out,

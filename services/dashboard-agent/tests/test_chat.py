@@ -334,7 +334,8 @@ def test_agent_ask_record_on_model_failure_and_logging_failure_never_blocks_the_
     with caplog.at_level("INFO", logger="agent"):  # 2026-12-03부터 모델 실패는 예외 대신 안내 문장으로 답한다
         out = ask(AskInput(message="어제 순위", sub="s4"), db=PsycopgDb(pgdb.conn), bedrock=Boom(), now=NOW, favorites=[])
     (rec,) = _ask_records(caplog)
-    assert out["status"] == "unavailable" and rec["status"] == "unavailable" and rec["error"] == "TimeoutError" and rec["bedrock"]["calls"] == 1
+    # 활동 로그는 A의 현황판(020)이 status=error를 오류로 세므로 error로, 실제 답 상태는 answer_status로 남긴다
+    assert out["status"] == "unavailable" and rec["status"] == "error" and rec["answer_status"] == "unavailable" and rec["error"] == "TimeoutError" and rec["bedrock"]["calls"] == 1
 
     import app.chat as chat
 

@@ -280,10 +280,21 @@ def mark_last_answer(conn: Any, conversation_id: str, sub: str, kind: str) -> bo
             return False
         _add_signals(conn, conversation_id, int(got[0]["next_seq"]) - 1, [{"kind": kind, "at": _now_iso()}])
         _commit(conn)
+        emit_signal(kind, route="screen", tool=None)
         return True
     except Exception:  # noqa: BLE001
         _rollback(conn)
         return False
+
+
+def emit_signal(kind: str, *, route: str | None, tool: str | None) -> None:
+    """반응 신호 한 개를 활동 로그 한 줄(event=agent_signal)로. 서버 로그 → A의 현황판(spec 020)이 날짜별로 센다. 질문 글은 넣지 않는다. 실패해도 무시."""
+    try:
+        from app.activity_log import emit
+
+        emit("agent_signal", kind=kind, route=route, tool=tool)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _now_iso() -> str:
@@ -316,6 +327,7 @@ def write_turn(
     from psycopg.types.json import Jsonb
 
     q_masked = mask_pii(question or "")
+    sig: list[dict] = []
     try:
         with conn.transaction():
             got = _rows(conn, "UPDATE app.conversation SET next_seq = next_seq + 2, last_at = now() WHERE conversation_id = %s AND user_sub = %s RETURNING next_seq", [conversation_id, sub])
@@ -340,6 +352,8 @@ def write_turn(
             _rows(conn, "INSERT INTO app.query_log (request_id, user_sub_hash, question_masked, interpretation, route, latency_ms, tokens, conversation_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (request_id) DO NOTHING",
                   [request_id, hashlib.sha256(sub.encode()).hexdigest()[:32], q_masked, Jsonb(interpretation), route, Jsonb(latency_ms), Jsonb(tokens), conversation_id])
         _commit(conn)
+        for s in sig:  # 저장된 뒤에만 활동 로그로도 낸다(A의 현황판 agent_daily가 event별로 센다, spec 020)
+            emit_signal(s["kind"], route=route, tool=(evidence.get("plan") or {}).get("card"))
         return True
     except Exception:  # noqa: BLE001
         _rollback(conn)
