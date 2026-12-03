@@ -57,6 +57,8 @@ def _scene(card_id: str, rule: dict):
     row = {"stack_key": "k1", "subject": "가나에너지(주) 굴뚝 1", **rule.get("rowWhere", {})}
     if rule.get("rowMax"):
         row[rule["rowMax"]] = 50.0
+    for field in rule.get("rowArgs", {}).values():
+        row[field] = "경기도"
     summary: dict = {}
     n_rows = 1
     for k, op in cond.items():
@@ -193,6 +195,56 @@ def test_low_rank_is_not_called_first_place():
     prep = C.prepare({"card": "rank", "args": {"direction": "low"}})
     nxt = C.pick_next(prep, [{"stack_key": "k", "subject": "가 굴뚝 1"}], {}, row_target=lambda _r: "S1:1")
     assert nxt["reason"] == "가장 낮은 굴뚝 자세히"
+
+
+# ── 보는 사람 기준(2026-12-03): 전국은 지역으로 좁히고, 지역·사업장·즐겨찾기는 굴뚝으로 바로 ─────
+ROWS5 = [{"stack_key": f"k{i}", "subject": f"가 굴뚝 {i}", "sido": "경기도" if i == 1 else "충청북도"} for i in range(1, 6)]
+
+
+def test_national_viewer_with_many_rows_narrows_to_the_worst_region_first():
+    prep = C.prepare({"card": "attention", "args": {"scope": "national", "condition": "exceed", "period": "yesterday"}})
+    nxt = C.pick_next(prep, ROWS5, {}, row_target=lambda _r: "S1:1")
+    assert nxt["plan"]["card"] == "attention" and {"scope": "region", "region": "경기도", "condition": "exceed", "period": "yesterday"}.items() <= nxt["plan"]["args"].items()
+    assert nxt["title"] == "경기도만 보기" and "target" not in nxt["plan"]["args"]
+    # 지역을 이미 봤으면 굴뚝으로
+    again = C.pick_next(prep, ROWS5, {}, {nxt["key"]}, row_target=lambda _r: "S1:1")
+    assert again["plan"]["card"] == "trend" and again["plan"]["args"]["target"] == "S1:1"
+
+
+@pytest.mark.parametrize("scope_args", [{"scope": "region", "region": "경기"}, {"scope": "favorites"}])
+def test_region_and_favorites_viewers_go_straight_to_the_stack(scope_args):
+    prep = C.prepare({"card": "attention", "args": {**scope_args, "condition": "exceed", "period": "yesterday"}})
+    nxt = C.pick_next(prep, ROWS5, {}, row_target=lambda _r: "S1:1")
+    assert nxt["plan"]["card"] == "trend" and nxt["plan"]["args"]["target"] == "S1:1"
+
+
+def test_few_rows_nationally_go_straight_to_the_stack():
+    prep = C.prepare({"card": "attention", "args": {"scope": "national", "condition": "exceed", "period": "yesterday"}})
+    assert C.pick_next(prep, ROWS5[:2], {}, row_target=lambda _r: "S1:1")["plan"]["card"] == "trend"
+
+
+def test_missing_list_nationally_also_narrows_to_a_region():
+    prep = C.prepare({"card": "reception", "args": {"scope": "national", "view": "missing", "period": "today"}})
+    nxt = C.pick_next(prep, ROWS5, {}, row_target=lambda _r: "S1:1")
+    assert nxt["plan"]["card"] == "reception" and nxt["plan"]["args"]["region"] == "경기도" and nxt["plan"]["args"]["view"] == "missing"
+
+
+def test_region_plan_from_a_row_runs_on_real_data(pgdb):
+    """행의 시도 이름(경기도)으로 만든 지역 범위가 실제로 조회된다."""
+    ctx = Ctx(pgdb, NOW, [])
+    result, _ = run_card({"card": "attention", "args": {"scope": "region", "region": "경기도", "condition": "exceed", "period": "yesterday"}}, ctx=lambda: ctx)
+    assert result.status == "ok" and result.rows[0]["sido"] == "경기도"
+
+
+@pytest.mark.parametrize(("scope_args", "n_events", "want"), [
+    ({"scope": "stack_selected", "target": "S1:1"}, 1, "rules_quick"),  # 사업장 담당자: 한 번이라도 넘었으면 보고 규정
+    ({"scope": "national"}, 1, None),                                    # 전국은 한 번으로는 권하지 않음
+    ({"scope": "national"}, 2, "rules_quick"),                           # 반복이면 전국도
+])
+def test_report_rule_after_exceed_history_depends_on_the_viewer(scope_args, n_events, want):
+    prep = C.prepare({"card": "exceed", "args": {**scope_args, "show": "count", "period": "month"}})
+    nxt = C.pick_next(prep, [{"stack_key": "k", "subject": "가 굴뚝 1", "n_events": n_events}], {}, row_target=lambda _r: "S1:1")
+    assert (nxt["plan"]["card"] if nxt else None) == want
 
 @pytest.fixture
 def client(pgdb, monkeypatch):

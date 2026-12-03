@@ -349,13 +349,19 @@ def pick_next(
             args.pop("name", None)
             # 행의 이름이 '굴뚝 1'처럼 사업장 없이 짧을 수 있어(사업장 굴뚝 목록) 대상으로 다시 이름을 만든다
             subject = same_subject({"target": target}) or str(row.get("subject") or "")
+        elif how == "rowFields":  # 첫 행의 칸 값을 다음 카드의 칸으로(예: 가장 심한 굴뚝의 시도 → 지역 범위). 굴뚝을 고르지 않는다
+            row = rows[0] if rows else None
+            picked = {arg: row.get(field) for arg, field in rule.get("rowArgs", {}).items()} if row else {}
+            if not picked or any(v in (None, "") for v in picked.values()):
+                continue
+            args.update(picked)
         elif how == "same":
             subject = same_subject(prep.card_args)
         args.update(rule.get("args", {}))
         nxt = prepare({"card": rule["card"], "args": args}, cat)
         if nxt.status != "ok" or nxt.key in skip:
             continue
-        title = rule["title"].replace("{subject}", subject).replace("{period}", _period_word(nxt.card_args))
+        title = rule["title"].replace("{subject}", subject).replace("{period}", _period_word(nxt.card_args)).replace("{region}", str(nxt.card_args.get("region") or ""))
         title = " ".join(title.split())
         return {"title": title, "reason": rule.get("reason", ""), "plan": {"card": nxt.card, "args": nxt.card_args, "version": cat.version}, "key": nxt.key}
     return None

@@ -196,6 +196,7 @@ def list_by_condition(
             "site_id": r["site_id"],
             "stack_key": r["stack_key"],
             "region": " ".join(x for x in (r["region_sido"], r["region_sigungu"]) if x),
+            "sido": r["region_sido"],  # 꼬리물기가 '가장 심한 곳이 있는 지역'으로 좁힐 때 쓴다(지역 범위는 시도 이름으로 찾는다)
             "max_ratio_pct": _round(r["max_ratio"], 1),
             "max_value": _round(r["max_value"]),
             "limit_value": _round(r["limit_value"]),
@@ -574,18 +575,18 @@ def reception(db: Db, scope: Scope, item: str, period: Period, view: str, as_of:
     where, sp = scope.sql()
     rows = db.query(
         f"""
-        SELECT s.stack_key, s.stack_code, si.site_id, si.display_name,
+        SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido,
                count(m.*) AS n_rows, count(m.*) FILTER (WHERE m.status_code = 0) AS n_ok, max(m.measured_at) FILTER (WHERE m.status_code = 0) AS last_ok
         FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id
         LEFT JOIN obs.measurement_30m m ON m.stack_key = s.stack_key AND m.item = %s AND m.measured_at >= %s AND m.measured_at < %s
         WHERE {where}
-        GROUP BY s.stack_key, s.stack_code, si.site_id, si.display_name
+        GROUP BY s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido
         """,
         [item, period.start, period.end, *sp],
     )
     expected = max(period.slots, 1)
     items = [
-        {"subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack_key": r["stack_key"], "n_ok": int(r["n_ok"]), "n_rows": int(r["n_rows"]),
+        {"subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack_key": r["stack_key"], "sido": r["region_sido"], "n_ok": int(r["n_ok"]), "n_rows": int(r["n_rows"]),
          "rate_pct": round(100 * int(r["n_ok"]) / expected, 1), "last_ok": r["last_ok"]}
         for r in rows
     ]

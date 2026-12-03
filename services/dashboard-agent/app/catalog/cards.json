@@ -1,6 +1,6 @@
 {
   "$comment": "카드 카탈로그(유일한 원본). 화면(web-v2 agent/cards/cards.json은 이 파일의 복사본)·서버 검증(app/tools/catalog.py)·문서(scripts/gen_card_doc.py)가 모두 이 파일만 읽는다. 고친 뒤에는 version을 올리고 scripts/sync_catalog.sh로 화면에 복사한다.",
-  "version": "2026-12-03.2",
+  "version": "2026-12-03.3",
 
   "slots": {
     "scope": {
@@ -541,13 +541,15 @@
   },
 
   "next": {
-    "$comment": "꼬리물기(카드노출_추천방향 4장): 카드 결과 → 다음 카드 1장. 서버(catalog.pick_next)가 위에서부터 처음 맞는 규칙 하나를 쓴다. if: rows(결과 행 수)·arg.칸(이번 카드의 칸 값)·summary.경로·rows.0.칸 에 대한 조건(gte:N, gt:N, eq:값, in:a|b, null, notnull). target: row0(첫 행의 굴뚝) | rowWhere(조건에 맞는 첫 행) | rowMax(rowMax 칸 값이 가장 큰 행) | same(이번 계획의 대상 그대로). 조건 lt:N·lte:N도 쓴다. 제목의 {period}는 다음 카드의 기간을 말로(어제·오늘·24시간…). 기간을 물려주는 규칙 뒤에는 기간이 맞지 않을 때(예: 지금)를 받는 24시간·오늘 규칙을 둔다. keep: 이번 카드에서 물려줄 칸. 이미 실행한 계획(seen)과 같으면 다음 규칙으로 넘어간다. 만든 계획은 prepare로 다시 검사한 것만 보낸다.",
+    "$comment": "꼬리물기(카드노출_추천방향 4장): 카드 결과 → 다음 카드 1장. 서버(catalog.pick_next)가 위에서부터 처음 맞는 규칙 하나를 쓴다. if: rows(결과 행 수)·arg.칸(이번 카드의 칸 값)·summary.경로·rows.0.칸 에 대한 조건(gte:N, gt:N, eq:값, in:a|b, null, notnull). target: row0(첫 행의 굴뚝) | rowWhere(조건에 맞는 첫 행) | rowMax(rowMax 칸 값이 가장 큰 행) | rowFields(첫 행의 칸 값을 rowArgs로 다음 카드의 칸에, 굴뚝은 고르지 않음) | same(이번 계획의 대상 그대로). 조건 lt:N·lte:N도 쓴다. 제목의 {period}는 다음 카드의 기간을 말로(어제·오늘·24시간…), {region}은 다음 카드의 지역. 보는 사람 기준: 전국(범위 national)에서 여러 곳이면 가장 심한 곳의 지역으로 좁히고, 지역·사업장·즐겨찾기·굴뚝 범위는 굴뚝 단위로 바로 내려간다. 기간을 물려주는 규칙 뒤에는 기간이 맞지 않을 때(예: 지금)를 받는 24시간·오늘 규칙을 둔다. keep: 이번 카드에서 물려줄 칸. 이미 실행한 계획(seen)과 같으면 다음 규칙으로 넘어간다. 만든 계획은 prepare로 다시 검사한 것만 보낸다.",
     "attention": [
+      { "if": { "rows": "gte:5", "arg.scope": "eq:national" }, "card": "attention", "args": { "scope": "region" }, "keep": ["condition", "threshold", "pollutant", "period"], "target": "rowFields", "rowArgs": { "region": "sido" }, "title": "{region}만 보기", "reason": "전국에 여러 곳입니다. 가장 심한 곳이 있는 지역부터" },
       { "if": { "rows": "gte:1", "arg.period": "in:today|yesterday|h24" }, "card": "trend", "args": { "grain": "hour" }, "keep": ["pollutant", "period"], "target": "row0", "title": "{subject} {period} 추이", "reason": "같은 기간에 언제부터 올랐는지" },
       { "if": { "rows": "gte:1", "arg.period": "eq:latest" }, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 24시간 추이", "reason": "언제부터 올랐는지" },
       { "if": { "rows": "eq:0", "arg.condition": "eq:exceed" }, "card": "attention", "args": { "condition": "near", "threshold": 90 }, "keep": ["scope", "name", "region", "pollutant", "period", "target"], "title": "기준 90% 이상인 곳", "reason": "넘은 곳은 없습니다. 가까운 곳은?" }
     ],
     "reception": [
+      { "if": { "rows": "gte:5", "arg.scope": "eq:national", "arg.view": "eq:missing" }, "card": "reception", "args": { "scope": "region" }, "keep": ["view", "pollutant", "period"], "target": "rowFields", "rowArgs": { "region": "sido" }, "title": "{region}만 보기", "reason": "전국에 여러 곳입니다. 가장 심한 곳이 있는 지역부터" },
       { "if": { "rows": "gte:1", "arg.view": "eq:missing", "arg.period": "in:today|yesterday" }, "card": "gaps", "args": {}, "keep": ["pollutant", "period"], "target": "row0", "title": "{subject} {period} 빈 구간과 원인", "reason": "왜 비었는지(점검·통신·미수신)" },
       { "if": { "rows": "gte:1", "arg.view": "eq:missing", "arg.period": "eq:latest" }, "card": "gaps", "args": { "period": "today" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 오늘 빈 구간과 원인", "reason": "왜 비었는지(점검·통신·미수신)" },
       { "if": { "rows": "gte:1", "arg.view": "eq:rate", "rows.0.rate_pct": "lt:100", "arg.period": "in:today|yesterday" }, "card": "gaps", "args": {}, "keep": ["pollutant", "period"], "target": "row0", "title": "{subject} {period} 빈 구간과 원인", "reason": "수신률이 가장 낮은 곳이 왜 비었는지" },
@@ -591,7 +593,8 @@
       { "if": { "summary.n_flags": "gt:0" }, "card": "rules_quick", "args": { "subject": "calibration" }, "keep": [], "title": "규정 바로 보기: 교정·점검 기준", "reason": "점검 기준 확인" }
     ],
     "exceed": [
-      { "if": { "rows.0.n_events": "gte:2" }, "card": "rules_quick", "args": { "subject": "report" }, "keep": [], "title": "규정 바로 보기: 초과하면 보고해야 하나", "reason": "보고 의무 확인" }
+      { "if": { "rows.0.n_events": "gte:1", "arg.scope": "in:stack_selected|stack_named|site_selected|site_named|favorites" }, "card": "rules_quick", "args": { "subject": "report" }, "keep": [], "title": "규정 바로 보기: 초과하면 보고해야 하나", "reason": "초과가 있었습니다. 보고해야 하는지" },
+      { "if": { "rows.0.n_events": "gte:2" }, "card": "rules_quick", "args": { "subject": "report" }, "keep": [], "title": "규정 바로 보기: 초과하면 보고해야 하나", "reason": "반복된 초과가 있습니다. 보고 의무 확인" }
     ],
     "month_card": [
       { "if": { "arg.scope": "in:site_selected|site_named" }, "card": "complaint", "args": { "period": "yesterday" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 민원 대응 한 장", "reason": "기록으로 남기기" }
