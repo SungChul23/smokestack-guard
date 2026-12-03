@@ -239,7 +239,7 @@ def test_screen_signals_mark_only_the_owners_last_answer(api):
     assert _signals(conn, cid) == [["rephrase"]]
 
 
-# ── 보고 뷰(014, QuickSight용): 한 줄 한 턴·신호·하루 ─────────────
+# ── 보고 뷰(302, QuickSight용): 한 줄 한 턴·신호·하루 ─────────────
 def test_report_views_flatten_turns_signals_and_usage(api):
     client, _, conn = api
     cid = ask(api, FakeBedrock(use(VALUE_SEL)), "지금 NOx 값", sel="S1:1")["conversation_id"]

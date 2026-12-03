@@ -1,4 +1,4 @@
--- 014: 에이전트 대화 보고 뷰 (spec 323 계약 7절, D 작성 2026-12-03. A 020의 011·012 다음 번호)
+-- 302: 에이전트 대화 보고 뷰 (spec 323 계약 7절, D 작성 2026-12-03). D 대역(301~400). 301 다음에 적용된다(이름순)
 -- QuickSight 같은 BI 도구가 jsonb를 풀지 않고 바로 집계하게 한 줄 한 턴·한 줄 한 신호·한 줄 하루로 펼친다.
 -- 원본 표(app.message·app.query_log·app.conversation)는 바꾸지 않는다. 뷰라서 몇 번 실행해도 안전하다(CREATE OR REPLACE).
 -- 개인정보: 사용자는 해시(user_sub_hash)만, 질문은 가린 글(question_masked)만 보인다. Cognito sub 원문은 뷰에 없다.

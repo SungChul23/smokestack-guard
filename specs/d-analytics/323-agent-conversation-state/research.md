@@ -3,7 +3,7 @@
 모든 결정은 2026-12-02 사용자와의 논의와 저장소 코드 확인에 근거한다.
 
 ## R1. 저장 위치
-- **Decision**: 운영 DB(RDS PostgreSQL)의 기존 `app.conversation`·`app.message`·`app.query_log`(마이그레이션 004)를 쓰고, 칸은 마이그레이션 013으로 더한다.
+- **Decision**: 운영 DB(RDS PostgreSQL)의 기존 `app.conversation`·`app.message`·`app.query_log`(마이그레이션 004)를 쓰고, 칸은 마이그레이션 301(D 대역)로 더한다.
 - **Rationale**: 표가 이미 있고, 에이전트 서버 역할 `tms_app`에 `app` 스키마 전체 SELECT·INSERT·UPDATE·DELETE 권한이 있다(004:56). 즐겨찾기·리포트 스냅숏 같은 앱 데이터와 한곳에 있고, 나중 분석(사과율·폼으로 끝난 비율)이 SQL로 된다. 새 인프라·IAM이 없다.
 - **Alternatives**: 서버 메모리(서버 0~2대·재시작에서 깨짐, 부적합), Redis/ElastiCache(새 인프라, 휘발성이라 기록용 RDS가 또 필요, 월 약 $6~$40 추정), DynamoDB(서버리스·요금 거의 0이지만 새 표·IAM·VPC 엔드포인트, 분석은 S3·Athena 경유). 요금 차이가 거의 없어 "일이 적고 분석이 쉬운 곳"으로 정했다.
 

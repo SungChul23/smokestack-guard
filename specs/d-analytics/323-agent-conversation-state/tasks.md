@@ -11,8 +11,8 @@
 
 ## Phase 1: Setup
 
-- [X] T001 마이그레이션 `services/dashboard-load/migrations/013_conversation_state.sql` 작성(009 → 011 → 013: A의 009_ml·010_ml_shap(019)·011_ops_views·012_ops_reader_connections(020)과 겹쳐 바꿈): `app.conversation`에 `next_seq integer NOT NULL DEFAULT 0`·`state jsonb NOT NULL DEFAULT '{}'` 추가, 색인 `(user_sub, last_at DESC)`, `app.query_log`에 `conversation_id text NULL` 추가. `ADD COLUMN IF NOT EXISTS`·`CREATE INDEX IF NOT EXISTS`로 여러 번 실행해도 안전하게. 새 표를 만들지 않으므로 GRANT 추가 없음(004의 `GRANT … ON ALL TABLES IN SCHEMA app TO tms_app`이 이미 있음)
-- [X] T002 서버 시험 DB가 마이그레이션 001~014를 모두 적용하도록 `services/dashboard-agent/tests/conftest.py`의 `MIGRATIONS.glob("00[1-6]_*.sql")`를 넓힌다(007·008도 함께 적용됨을 확인)
+- [X] T001 마이그레이션 `services/dashboard-load/migrations/301_conversation_state.sql` 작성(009 → 011 → 013에서 A 번호와 계속 겹쳐 D 대역 301로 옮김): `app.conversation`에 `next_seq integer NOT NULL DEFAULT 0`·`state jsonb NOT NULL DEFAULT '{}'` 추가, 색인 `(user_sub, last_at DESC)`, `app.query_log`에 `conversation_id text NULL` 추가. `ADD COLUMN IF NOT EXISTS`·`CREATE INDEX IF NOT EXISTS`로 여러 번 실행해도 안전하게. 새 표를 만들지 않으므로 GRANT 추가 없음(004의 `GRANT … ON ALL TABLES IN SCHEMA app TO tms_app`이 이미 있음)
+- [X] T002 서버 시험 DB가 마이그레이션 전부(A의 0xx + D의 3xx)를 적용하도록 `services/dashboard-agent/tests/conftest.py`의 `MIGRATIONS.glob("00[1-6]_*.sql")`를 넓힌다(007·008도 함께 적용됨을 확인)
 
 ---
 

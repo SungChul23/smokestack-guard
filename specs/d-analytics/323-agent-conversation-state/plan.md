@@ -10,7 +10,7 @@
 
 **Language/Version**: 서버 Python 3.11(FastAPI, `services/dashboard-agent`) · 화면 TypeScript/React(`smokestack-guard-web-v2`, Vite·Vitest)
 **Primary Dependencies**: 기존만(psycopg, FastAPI, zustand). 새 외부 패키지 없음
-**Storage**: RDS PostgreSQL 기존 `app.conversation`·`app.message`·`app.query_log` + 마이그레이션 013([data-model.md](data-model.md))
+**Storage**: RDS PostgreSQL 기존 `app.conversation`·`app.message`·`app.query_log` + 마이그레이션 301([data-model.md](data-model.md))
 **Testing**: 서버 pytest(임시 DB 55433, 마이그레이션 적용), 화면 vitest, 로컬 브릿지 10턴 데모·선택/현상 평가 세트(Bedrock 호출 없음)
 **Target Platform**: 에이전트 서버(EC2 ASG 0~2대, ALB 뒤), 화면(CloudFront 정적)
 **Project Type**: 웹 서비스 + 웹 화면
@@ -24,7 +24,7 @@
 |---|---|
 | I. 수집 연속성 | 해당 없음(수집·원본 경로를 건드리지 않음) |
 | II. 비밀값 비공개 | 통과. 비밀값 없음. 저장 본문은 개인정보 가림을 거친 것만, 사용자는 Cognito `sub`(질의 기록은 해시) |
-| III. 코드로 만들고 적용은 사람이 | 통과. 새 AWS 리소스·IAM 없음. 마이그레이션 013은 사람이 `migrate`로 적용. 에이전트는 적용하지 않는다 |
+| III. 코드로 만들고 적용은 사람이 | 통과. 새 AWS 리소스·IAM 없음. 마이그레이션 301은 사람이 `migrate`로 적용. 에이전트는 적용하지 않는다 |
 | IV. 데이터 계약 우선 | 통과. `app` 스키마는 D의 공간(004 주석). 기록 형식은 [contracts/conversation-record.md](contracts/conversation-record.md)로 먼저 정한다. Bronze·Silver 계약 변경 없음(C 리뷰 불필요) |
 | V. 같은 조건의 비교 | 해당 없음(규칙·모델 비교 아님). 프롬프트 한 문장을 바꾸면 같은 로컬 평가 세트로 전후를 비교한다 |
 | VI. 설명 가능한 결과 | 통과. 답마다 실행 계획·대상 id·결과 상태를 기록해 근거를 따라갈 수 있다 |
@@ -48,7 +48,7 @@ specs/d-analytics/323-agent-conversation-state/
 
 ```text
 services/dashboard-load/migrations/
-└── 013_conversation_state.sql        # 새: conversation.next_seq·state, query_log.conversation_id, 색인
+└── 301_conversation_state.sql        # 새: conversation.next_seq·state, query_log.conversation_id, 색인
 
 services/dashboard-agent/
 ├── app/conversation_store.py         # 새: 저장 켜짐 판단, 대화 찾기/만들기(id+sub), 최근 3턴·상태 읽기,
@@ -58,7 +58,7 @@ services/dashboard-agent/
 ├── app/main.py                       # /agent/ask·/agent/card: conversation_id 받기·돌려주기, 저장 켜짐이면 history 무시
 ├── app/prompt.py                     # (필요 시) 규칙 3에 [직전 대상]·[앞서 본 대상] 한 문장
 └── tests/
-    ├── conftest.py                   # 마이그레이션 적용 범위를 001~014로
+    ├── conftest.py                   # 마이그레이션 적용 범위를 모든 NNN(A의 0xx + D의 3xx)으로
     └── test_conversation_store.py    # 새: 소유 확인·순서·실패 격리·로컬 미저장·요약 형식·history 무시
 
 smokestack-guard-web-v2/src/agent/
@@ -72,7 +72,7 @@ smokestack-guard-web-v2/src/agent/
 
 ## 구현 순서 (tasks의 뼈대)
 
-1. 마이그레이션 013 + 시험 DB 설정(001~014 적용)
+1. 마이그레이션 301 + 시험 DB 설정(모든 NNN 적용)
 2. `conversation_store`: 찾기/만들기·순서 잠금·쓰기·읽기·답 요약(계약 형식) + 시험
 3. `chat.py`·`main.py` 연결(ask·card), history 무시, 실패 격리, trace 줄 + 시험
 4. (필요 시) 프롬프트 한 문장 → 로컬 브릿지 선택·현상 세트로 퇴행 확인(비용 0)
@@ -84,5 +84,5 @@ smokestack-guard-web-v2/src/agent/
 ## 위험과 롤백
 
 - 저장 문제가 생기면 서버 환경 변수 `AGENT_CONVERSATION_STORE=0`으로 즉시 예전 동작(화면 3턴)으로 돌린다. 화면은 대화 id를 못 받으면 자동으로 `history`를 보낸다.
-- 마이그레이션 013은 칸 추가·색인만 해서 기존 기능을 깨지 않는다(되돌릴 때 칸을 남겨 둬도 무방).
+- 마이그레이션 301은 칸 추가·색인만 해서 기존 기능을 깨지 않는다(되돌릴 때 칸을 남겨 둬도 무방).
 - 프롬프트를 바꾸면 선택·현상 세트로 퇴행을 먼저 확인한다(12-02에 문장 하나로 퇴행이 난 사례가 있다).

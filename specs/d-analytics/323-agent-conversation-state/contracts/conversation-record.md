@@ -94,7 +94,7 @@
 - `POST /agent/signal {conversation_id, kind}`: 본인 대화의 마지막 답에만 붙인다. 저장이 꺼졌거나(로컬) 남의 대화·모르는 kind면 `{"ok": false}`.
 - 쓰는 법(주 1회): `SELECT c.conversation_id, m.seq, u.body_masked AS question, m.evidence->'signals' FROM app.message m JOIN app.message u ON u.conversation_id = m.conversation_id AND u.seq = m.seq - 1 JOIN app.conversation c USING (conversation_id) WHERE m.evidence ? 'signals'` → 사람이 보고 진짜 실패만 `scripts/eval_toolcall/hard/`로 옮긴다(보존 1달 전에).
 
-## 7. 보고 뷰(QuickSight 등 BI, 마이그레이션 014, 2026-12-03)
+## 7. 보고 뷰(QuickSight 등 BI, 마이그레이션 302, 2026-12-03)
 
 jsonb를 풀지 않고 바로 집계하도록 펼친 뷰 3개. 원본 표는 바꾸지 않는다. 읽기 전용 역할 `tms_report`(로그인 없음)에 이 뷰들의 SELECT만 준다.
 
