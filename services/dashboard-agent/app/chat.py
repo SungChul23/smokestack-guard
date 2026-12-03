@@ -121,9 +121,9 @@ def _context_block(inp: AskInput, db: Any, favorites: list[str], now: datetime) 
     if turns:
         lines.append("[직전 대화]")
         for h in turns:
-            q = str(h.get("q", ""))[:200]
+            q = mask_pii(str(h.get("q", "")))[:200]  # 저장을 끈 경우(로컬·스위치) 화면이 보낸 글이 그대로 온다: 모델에 보내기 전에 가린다(2026-12-03)
             call = f"(도구 {h['tool']} 호출 {json.dumps(h.get('args') or {}, ensure_ascii=False)[:300]}) " if h.get("tool") else ""
-            lines += [f"  사용자: {q}", f"  모키: {call}결과: {str(h.get('result', ''))[:700]}"]
+            lines += [f"  사용자: {q}", f"  모키: {call}결과: {mask_pii(str(h.get('result', '')))[:700]}"]
     else:
         lines.append("[직전 대화] 없음")
     return "\n".join(lines)

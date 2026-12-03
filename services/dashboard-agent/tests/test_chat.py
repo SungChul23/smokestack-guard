@@ -556,3 +556,12 @@ def test_selection_answer_keeps_target_so_the_next_turn_knows_which_stack(pgdb):
     assert out2["status"] == "needs_input"
     assert [o["id"] for o in out2["pick"]["options"]] == ["S1:1", "S2:1"]  # 아까 본 곳, 방금 고른 곳
     assert "가나에너지(주) 굴뚝 1" in out2["pick"]["options"][0]["label"]
+
+
+def test_screen_history_is_masked_before_the_model(pgdb):
+    """저장을 끈 경우(로컬·스위치) 화면이 보낸 직전 대화에 개인정보가 있어도 모델에는 가려서 보낸다(2026-12-03 점검)."""
+    bd = FakeBedrock(say("끝"))
+    hist = [{"q": "010-1234-5678로 알려줘 가나에너지 1번 값", "tool": "value", "args": {}, "result": "담당 kim@example.com"}]
+    run(pgdb, bd, "그럼 SOx는?", history=hist)
+    text = bd.calls[0]["messages"][0]["content"][0]["text"]
+    assert "010-1234-5678" not in text and "kim@example.com" not in text and "[전화번호]" in text

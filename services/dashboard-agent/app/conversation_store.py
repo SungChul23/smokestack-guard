@@ -99,9 +99,9 @@ def summarize_answer(out: dict, route: str = "ask", chosen: dict | None = None) 
         "result": {"status": (res or {}).get("status"), "title": (res or {}).get("title"), "n_rows": len((res or {}).get("rows") or [])} if res else None,
         "shown": shown,
         "parts": parts,  # 여러 도구를 함께 부른 턴: 결과마다(첫 결과만 남기면 뒤의 법령 등이 다음 턴 맥락에서 빠진다)
-        "lead": (out.get("lead") or {}).get("text"),
+        "lead": mask_pii((out.get("lead") or {}).get("text") or "") or None,  # 모델이 쓴 글이라 저장 전에 가린다
         "lead_by": (out.get("lead") or {}).get("by"),  # model | template — 연결 요약이 코드 틀로 떨어진 비율을 SQL로 본다
-        "form": {"card": form.get("card"), "missing": form.get("missing"), "known": form.get("args")} if form else None,
+        "form": {"card": form.get("card"), "missing": form.get("missing"), "known": {k: mask_pii(v) if isinstance(v, str) else v for k, v in (form.get("args") or {}).items()}} if form else None,
         "pick": {"options": pick.get("options"), "chosen": None} if pick else ({"options": None, "chosen": chosen} if chosen else None),
         "next": {"card": (nxt.get("plan") or {}).get("card"), "title": nxt.get("title")} if isinstance(nxt, dict) else None,
         "used_selection": out.get("used_selection"),

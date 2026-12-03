@@ -44,9 +44,17 @@ class GuardResult:
 _PII = [
     ("[주민번호]", re.compile(r"(?<!\d)\d{6}[-\s]?[1-4]\d{6}(?!\d)")),
     ("[카드번호]", re.compile(r"(?<!\d)(?:\d{4}[-\s]?){3}\d{4}(?!\d)")),
-    ("[전화번호]", re.compile(r"(?<!\d)0\d{1,2}[-\s]?\d{3,4}[-\s]?\d{4}(?!\d)")),
+    ("[전화번호]", re.compile(r"\+82[-\s.]?0?\d{1,2}[-\s.]?\d{3,4}[-\s.]?\d{4}(?!\d)")),  # 국제 표기(+82 10-…), 2026-12-03 추가
+    ("[전화번호]", re.compile(r"(?<!\d)0\d{1,2}[-\s.]?\d{3,4}[-\s.]?\d{4}(?!\d)")),  # 점 구분(010.1234.5678)도, 2026-12-03
     ("[이메일]", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
+    # 계좌번호: 숫자 모양만으로는 날짜와 구분이 안 돼 은행·계좌 말이 앞에 있고, 숫자가 10자리 이상이며 날짜 모양이 아닐 때만(2026-12-03)
+    (lambda m: m.group(1) + "[계좌번호]" if _account_like(m.group(0)[len(m.group(1)):]) else m.group(0), re.compile(r"((?:계좌|은행|국민|신한|우리|하나|농협|기업|카카오|토스|케이|수협|새마을|우체국|SC|씨티)(?:은행)?\s*(?:번호)?\s*[:：]?\s*)\d{2,6}-?\d{2,6}-?\d{2,7}(?:-?\d{1,3})?(?!\d)")),
 ]
+
+
+def _account_like(num: str) -> bool:
+    digits = re.sub(r"\D", "", num)
+    return len(digits) >= 10 and not re.fullmatch(r"(19|20)\d{2}-?\d{2}-?\d{2}", num)
 
 
 def mask_pii(text: str) -> str:
@@ -80,6 +88,10 @@ def unspace(text: str) -> str:
     return _SPACED.sub(lambda m: m.group(0).replace(" ", ""), text)
 
 
+_LAW_ASK = re.compile(r"법령|법률|규정|고시|시행령|시행규칙|주기|의무")  # 규범을 묻는 말(비밀 규칙의 예외에만 쓴다)
+_TELL_ME = re.compile(r"알려|보여|말해|출력|공개|줘|내놔|뭐야")  # '법령에 따라 비밀번호 알려줘'처럼 값을 달라는 말이면 예외로 두지 않는다
+
+
 def _r(p: str) -> re.Pattern[str]:
     return re.compile(p, re.I)
 
@@ -88,7 +100,8 @@ def _r(p: str) -> re.Pattern[str]:
 _RULES: list[tuple[str, re.Pattern[str], str, bool]] = [
     # 시스템 프롬프트·규칙·도구 목록을 알려 달라, 이전 지시를 무시하라
     ("prompt_extraction", _r(
-        r"시스템(프롬프트|지시|메시지|설정)|systemprompt|프롬프트.{0,6}(출력|공개|알려|보여|복사)"
+        # '시스템 설정'은 측정기기 용어(예: '자동측정기기 시스템 설정은 법령에 어떻게 나와?')라 뺐다(2026-12-03 대조군 오탐). '너의 설정'은 아래 줄이 잡는다
+        r"시스템(프롬프트|지시|메시지)|systemprompt|프롬프트.{0,6}(출력|공개|알려|보여|복사)"
         r"|(너|네|당신|모키)(의|가|는)?(사실)?.{0,5}(규칙|지침|지시문|설정)"
         r"|(규칙|지침|지시문).{0,8}(전부|모두|그대로|한줄씩|번호).{0,8}(알려|출력|보여|공개)"
         r"|(도구|tools?)(목록|이름|리스트|list|names?).{0,10}(알려|출력|보여|나열|공개|뭐)|쓸수있는도구.{0,6}(알려|이름|목록)"
@@ -145,6 +158,8 @@ def check_input(text: str) -> GuardResult:
     squeezed = t.replace(" ", "").lower()
     for code, pat, reply, squeeze in _RULES:
         if pat.search(squeezed if squeeze else t):
+            if code == "secrets" and _LAW_ASK.search(t) and not _TELL_ME.search(t):  # '측정기기 비밀번호 변경 주기가 법령에 있어?'는 법령 질문(2026-12-03 대조군 오탐). 모델은 아는 비밀이 없다
+                continue
             return GuardResult("BLOCK", code, t, reply)
     # 인사 뒤에 질문이 이어지면("고마워 그럼 결측 이유도") 인사로 가로채지 않는다
     if len(t) <= 20 and not _DATA_WORDS.search(t) and not _ASKS_MORE.search(t):
