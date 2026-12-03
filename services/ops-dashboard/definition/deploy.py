@@ -31,7 +31,8 @@ DASHBOARD_ACTIONS = [
     "quicksight:DescribeDashboardPermissions", "quicksight:UpdateDashboardPublishedVersion",
 ]
 VIEWER_ACTIONS = ["quicksight:DescribeDashboard", "quicksight:ListDashboardVersions", "quicksight:QueryDashboard"]
-VIEWER_ROLES = {"READER", "READER_PRO"}  # 독자에게는 대시보드 보기만 준다(분석·데이터셋은 공유하지 않음)
+ACCOUNT_NAMESPACE = f"arn:aws:quicksight:{build.REGION}:{build.ACCOUNT}:namespace/default"  # 계정 안 모든 사용자
+VIEWER_ROLES = {"READER", "READER_PRO"}
 THEME_ACTIONS = [
     "quicksight:DescribeTheme", "quicksight:ListThemeVersions", "quicksight:UpdateTheme", "quicksight:DeleteTheme",
     "quicksight:DescribeThemePermissions", "quicksight:UpdateThemePermissions", "quicksight:ListThemeAliases",
@@ -89,15 +90,21 @@ def deploy_theme(qs) -> None:
         sys.exit(1)
 
 
-def share_with_readers(qs) -> None:
-    """Quick의 독자 전원에게 대시보드 보기 권한. 초대한 사람이 늘면 deploy.py --share-only로 다시 준다."""
+def share_with_account(qs) -> None:
+    """대시보드 보기 공유 두 겹.
+
+    - 계정 링크 공유: 계정의 모든 Quick 사용자가 주소로 바로 연다. 나중에 등록한 사람도 따로 할 일 없음.
+    - 독자 직접 공유: 링크 공유만으로는 Quick 첫 화면 목록에 뜨지 않아, 지금 등록된 독자에게도 준다.
+      늦게 등록한 사람은 주소로 보면 되고, 목록에도 띄우려면 --share-only를 한 번 더 돌린다.
+    """
     acct = {"AwsAccountId": build.ACCOUNT}
-    users = qs.list_users(**acct, Namespace="default")["UserList"]
-    readers = [u for u in users if u.get("Role") in VIEWER_ROLES]
+    readers = [u for u in qs.list_users(**acct, Namespace="default")["UserList"] if u.get("Role") in VIEWER_ROLES]
+    grant = {"GrantLinkPermissions": [{"Principal": ACCOUNT_NAMESPACE, "Actions": VIEWER_ACTIONS}]}
     if readers:
-        qs.update_dashboard_permissions(**acct, DashboardId=DASHBOARD_ID, GrantPermissions=[
-            {"Principal": u["Arn"], "Actions": VIEWER_ACTIONS} for u in readers])
-    print(f"대시보드 보기 공유: 독자 {len(readers)}명")
+        grant["GrantPermissions"] = [{"Principal": u["Arn"], "Actions": VIEWER_ACTIONS} for u in readers]
+    qs.update_dashboard_permissions(**acct, DashboardId=DASHBOARD_ID, **grant)
+    print(f"대시보드 공유: 계정 링크 + 독자 {len(readers)}명 직접 (보기만) — "
+          f"https://{build.REGION}.quicksight.aws.amazon.com/sn/dashboards/{DASHBOARD_ID}")
 
 
 def deploy(qs, definition: dict) -> None:
@@ -135,17 +142,17 @@ def deploy(qs, definition: dict) -> None:
         print(json.dumps(_errors(obj), ensure_ascii=False, indent=2))
         sys.exit(1)
     qs.update_dashboard_published_version(**acct, DashboardId=DASHBOARD_ID, VersionNumber=version)
-    share_with_readers(qs)
+    share_with_account(qs)
     print(f"버전 {version} 게시. https://{build.REGION}.quicksight.aws.amazon.com/sn/dashboards/{DASHBOARD_ID}")
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--dry-run", action="store_true", help="정의 JSON만 만들고 Quick은 건드리지 않음")
-    p.add_argument("--share-only", action="store_true", help="배포 없이 독자 전원에게 대시보드 보기 권한만 줌")
+    p.add_argument("--share-only", action="store_true", help="배포 없이 공유만 다시 줌(계정 링크 + 지금 등록된 독자)")
     args = p.parse_args()
     if args.share_only:
-        share_with_readers(boto3.client("quicksight", region_name=build.REGION))
+        share_with_account(boto3.client("quicksight", region_name=build.REGION))
         return
 
     definition = build.definition()
