@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 CATALOG_PATH = Path(__file__).resolve().parents[1] / "catalog" / "cards.json"
-SYSTEM_ARGS = frozenset({"target"})  # 시스템이 넣는 칸(지도에서 고른 대상, 후보 중 고른 대상의 식별자)
+SYSTEM_ARGS = frozenset({"target", "target_b"})  # target_b: 비교 카드의 두 번째 대상을 후보에서 고른 것  # 시스템이 넣는 칸(지도에서 고른 대상, 후보 중 고른 대상의 식별자)
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _DATETIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
 

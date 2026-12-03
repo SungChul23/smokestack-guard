@@ -286,13 +286,17 @@ def _card_compare(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     if by != "target":
         raise PlanError("무엇을 비교할지 기간끼리 또는 대상끼리 중에서 골라 주십시오.")
     name_b = str(a.get("name_b") or "").strip()
-    if not name_b:
+    target_b = str(a.get("target_b") or "").strip()  # 두 번째 대상 후보에서 고른 것(시스템 칸: '사업장id:굴뚝번호' 또는 사업장id)
+    if not name_b and not target_b:
         return ToolResult("compare", "error", notices=["비교할 대상 이름을 입력해 주십시오."])
-    sb = resolve_scope(ctx, {"scope": "stack_named", "name": name_b}, "compare", want="stack")
+    if target_b:
+        sb = resolve_scope(ctx, {"scope": "stack_selected", "target": target_b}, "compare", want="stack")
+    else:
+        sb = resolve_scope(ctx, {"scope": "stack_named", "name": name_b}, "compare", want="stack")
     if isinstance(sb, ToolResult):
-        if sb.status == "needs_input":  # 두 번째 대상은 후보를 고르는 칸이 없어, 이름을 더 적게 안내한다
-            labels = ", ".join(o["label"] for o in (sb.needs or {}).get("options", [])[:6])
-            return ToolResult("compare", "error", notices=[f"비교할 두 번째 대상이 하나로 정해지지 않습니다. 사업장 이름과 굴뚝 번호를 함께 적어 주십시오. 후보: {labels}"])
+        if sb.status == "needs_input":  # 두 번째 대상도 후보를 고르게 한다(화면이 고른 값을 target_b 칸에 넣어 다시 보낸다, 2026-12-03)
+            nd = sb.needs or {}
+            return _needs("compare", "target_b", "비교할 두 번째 대상: " + str(nd.get("message") or "어느 굴뚝입니까?"), list(nd.get("options") or []))
         return sb
     p = _period(ctx, a, "yesterday")
     return qm.compare_values(ctx.db, item, measure, (scope, p), (sb, p), as_of)
@@ -401,7 +405,7 @@ CARD_ONLY: dict[str, Handler] = {
     "exceed_history": _h(_card_exceed_history, "any", "pollutant", "period", "date"),
     "exceed_duration": _h(_card_exceed_duration, "stack", "pollutant", "period", "date"),
     "excluded": _h(_card_excluded, "any", "pollutant", "period", "date"),
-    "compare": _h(_card_compare, "stack", "pollutant", "compare_by", "name_b", "period_a", "date_a", "period_b", "date_b", "period", "date", "measure"),
+    "compare": _h(_card_compare, "stack", "pollutant", "compare_by", "name_b", "target_b", "period_a", "date_a", "period_b", "date_b", "period", "date", "measure"),
     "overnight": _h(_card_overnight, "any", "pollutant", "since"),
     "region_compare": _h(_card_region_compare, "site", "pollutant", "period", "date"),
     "device_suspect": _h(_card_device_suspect, "stack", "pollutant", "period", "date"),

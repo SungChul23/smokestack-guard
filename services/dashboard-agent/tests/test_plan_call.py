@@ -349,8 +349,15 @@ def test_compare_two_stacks_for_the_same_period(pgdb):
 
 
 def test_compare_needs_a_clear_second_target_and_only_known_measures(pgdb):
-    ambiguous = run(pgdb, "compare", {"scope": "stack_named", "name": "가나에너지 1번", "compare_by": "target", "name_b": "가나", "period": "yesterday"})
-    assert ambiguous.status == "error" and "하나로 정해지지 않습니다" in ambiguous.notices[0]
+    # 두 번째 이름이 모호하면 오류가 아니라 후보를 고르게 한다(칸 target_b, 2026-12-03)
+    base = {"scope": "stack_named", "name": "가나에너지 1번", "compare_by": "target", "period": "yesterday"}
+    ambiguous = run(pgdb, "compare", {**base, "name_b": "가나"})
+    assert ambiguous.status == "needs_input" and ambiguous.needs["slot"] == "target_b" and ambiguous.needs["message"].startswith("비교할 두 번째 대상")
+    assert {o["id"] for o in ambiguous.needs["options"]} >= {"S1", "S5"}
+    site = run(pgdb, "compare", {**base, "name_b": "가나", "target_b": "S1"})  # 사업장을 고르면 굴뚝 번호를 다시 고르게 한다
+    assert site.status == "needs_input" and site.needs["slot"] == "target_b" and {o["id"] for o in site.needs["options"]} == {"S1:1", "S1:2"}
+    chosen = run(pgdb, "compare", {**base, "name_b": "가나", "target_b": "S1:2", "pollutant": "nox", "measure": "mean"})
+    assert chosen.status == "ok" and chosen.summary["value_b"] == 46.0
     assert run(pgdb, "compare", {"scope": "stack_named", "name": "가나에너지 1번", "compare_by": "target", "period": "yesterday"}).status == "error"  # 두 번째 이름이 없다
     assert run(pgdb, "compare", {"scope": "stack_named", "name": "가나에너지 1번", "measure": "median"}).status == "error"
     empty_side = run(pgdb, "compare", {"scope": "stack_named", "name": "다라화학", "pollutant": "nox", "compare_by": "period", "period_a": "yesterday", "period_b": "today"})
