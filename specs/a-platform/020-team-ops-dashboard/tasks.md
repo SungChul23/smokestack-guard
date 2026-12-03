@@ -92,7 +92,7 @@ description: "팀 운영 현황판 (020) 작업 목록"
   - IAM 역할 `tms-quick-athena`(신뢰 `quicksight.amazonaws.com`, plan 권한 표 그대로)
   - `aws_quicksight_data_source` `tms-ops-athena`(type `ATHENA`, `parameters.athena { work_group = "tms-ops", role_arn = … }`, `count`는 `data_source_enabled`, permission은 `quick_admin_user_name`)
   - Glue 테이블은 이야기별 작업(US3·US4)에서 더한다
-- [ ] T016 사람: 적용 1~6단계를 한다(quickstart §1). 6단계에서 수집 Lambda·현황판 버킷·Athena 데이터 소스도 함께 생긴다.
+- [X] T016 사람: 적용 1~6단계를 한다(quickstart §1). 6단계에서 수집 Lambda·현황판 버킷·Athena 데이터 소스도 함께 생긴다.
   1. `tms-network` plan·apply
   2. `migrate --dry-run`으로 011만 나오는지 본 뒤 `migrate` (뷰가 아직 없어도 계정·권한은 적용됨. 뷰 작업 뒤 다시 migrate)
   3. `tms-ops-dashboard` apply(`data_source_enabled=false`), VPC 연결 `AVAILABLE` 확인
@@ -175,8 +175,8 @@ description: "팀 운영 현황판 (020) 작업 목록"
   - `aws_quicksight_refresh_schedule` 3개: `refresh_type = "INCREMENTAL_REFRESH"`, `interval = var.refresh_interval`, timezone `Asia/Seoul`
   - `terraform fmt`·`validate`
 - [X] T024 [P] [US1] `services/ops-dashboard/baseline.sql`에 quickstart §2의 ①②④ 쿼리와 기대값 주석을 넣는다(사업장명 없이 숫자만)
-- [ ] T025 [US1] 사람: migrate 011 → `data_source_enabled=true` apply로 데이터셋 3개를 만든다 → 첫 전체 가져오기 성공 확인 → `baseline.sql` ①②④를 실행해 기대값과 같은지 본다(④는 0행). 다르면 research에 적는다
-- [ ] T026 [US1] 사람(작성자): Quick 콘솔에서 분석 "팀 운영 현황판" 시트 "모델"을 만든다.
+- [X] T025 [US1] 사람: migrate 011 → `data_source_enabled=true` apply로 데이터셋 3개를 만든다 → 첫 전체 가져오기 성공 확인 → `baseline.sql` ①②④를 실행해 기대값과 같은지 본다(④는 0행). 다르면 research에 적는다
+- [X] T026 [US1] 사람(작성자): Quick 콘솔에서 분석 "팀 운영 현황판" 시트 "모델"을 만든다.
   - **R13(12-02)로 바뀜**: 시트 5개(T026·T034·T041·T047의 화면)를 `services/ops-dashboard/definition/build.py`로 만들고 사람이 `deploy.py`로 배포한다. 아래 탭 내용은 build.py에 옮겼다
   - 계산 필드(data-model §2 표 그대로, 기간 합계식)
     - 재현율: `ifelse(sum(tp)+sum(fn)=0, NULL, sum(tp)/(sum(tp)+sum(fn)))`
@@ -189,7 +189,7 @@ description: "팀 운영 현황판 (020) 작업 목록"
   - 사례 표(`case_type` 필터 기본 잡음·놓침)
   - 필터: 항목·모델·기간
   - 대시보드로 게시
-- [ ] T027 [US1] 사람: 대시보드에서 quickstart §3 모델 항목을 확인한다(15:30 NOx 5·6·21·69, 45%·19% / 12:30 SOx 0·3, "계산 불가" / 커버리지 11·10·2 / 사례 표). 팀원 한 명이 "어제 놓친 위험과 이유"를 SQL 없이 1분 안에 찾는지 본다(SC-002). 결과(숫자만)를 `specs/a-platform/020-team-ops-dashboard/research.md` 끝 "검증 기록"에 적는다
+- [X] T027 [US1] 사람: 대시보드에서 quickstart §3 모델 항목을 확인한다(15:30 NOx 5·6·21·69, 45%·19% / 12:30 SOx 0·3, "계산 불가" / 커버리지 11·10·2 / 사례 표). 팀원 한 명이 "어제 놓친 위험과 이유"를 SQL 없이 1분 안에 찾는지 본다(SC-002). 결과(숫자만)를 `specs/a-platform/020-team-ops-dashboard/research.md` 끝 "검증 기록"에 적는다
 
 **Checkpoint**: 모델 탭만으로 E가 쓸 수 있다(MVP).
 
@@ -218,14 +218,14 @@ description: "팀 운영 현황판 (020) 작업 목록"
   - T028 통과
 - [X] T031 [P] [US2] `infra/stacks/tms-ops-dashboard/data_sets.tf`에 `ops-stage`(증분 기준 `measured_at`)·`ops-run`(증분 기준 `as_of`) 데이터셋과 갱신 예약을 T017과 같은 방식으로 더한다. `input_columns`는 contracts §3. `terraform fmt`·`validate`
 - [X] T032 [P] [US2] `services/ops-dashboard/baseline.sql`에 quickstart §2 ③ 쿼리와 기대값을 더한다
-- [ ] T033 [US2] 사람: migrate·apply 뒤 데이터셋 2개 첫 가져오기 → `baseline.sql` ③ 대조
-- [ ] T034 [US2] 사람(작성자): 같은 분석에 시트 "플랫폼"을 만든다.
+- [X] T033 [US2] 사람: migrate·apply 뒤 데이터셋 2개 첫 가져오기 → `baseline.sql` ③ 대조
+- [X] T034 [US2] 사람(작성자): 같은 분석에 시트 "플랫폼"을 만든다.
   - KPI 카드: 오늘 실행 수, 평균 소요 시간, 판단 보류 비율
   - 매개변수 "예약 켜짐 시작일": 기대 회차 = 그 날짜 이후 날짜 수 × 48, 성공 회차 = `distinct_count(as_of)`, research R9
   - 날짜별 실행 수·소요 시간 추이, 판정 분포 누적 막대
   - 예약이 꺼진 날은 "예약 꺼짐"으로 보이게 하고 실패로 표시하지 않는다(Edge case)
   - 대시보드 다시 게시
-- [ ] T035 [US2] 사람: quickstart §3 플랫폼 항목을 확인하고 검증 기록에 적는다
+- [X] T035 [US2] 사람: quickstart §3 플랫폼 항목을 확인하고 검증 기록에 적는다
 
 **Checkpoint**: 모델·플랫폼 탭 완료(RDS 쪽 끝).
 
@@ -256,7 +256,7 @@ description: "팀 운영 현황판 (020) 작업 목록"
   - 파티션 `dt` string, 프로젝션 `projection.dt.type=date`, `format=yyyy-MM-dd`, `range=2026-11-01,NOW`, `storage.location.template=…/dt=${dt}/`
   - `terraform fmt`·`validate`
 - [X] T040 [P] [US3] `infra/stacks/tms-ops-dashboard/athena_data_sets.tf`에 데이터셋 `ops-collect`·`ops-pipeline`(Athena 데이터 소스, SPICE)과 매일 전체 갱신(11:00 KST)을 만든다. `input_columns`는 data-model §8 형식
-- [ ] T041 [US3] 사람: apply → 수집 Lambda 지난 기록 채우기(quickstart §1의 6-1) → Athena 대조(§3-1 첫 두 쿼리) → 시트 "수집"과 "데이터 계약"을 만든다.
+- [X] T041 [US3] 사람: apply → 수집 Lambda 지난 기록 채우기(quickstart §1의 6-1) → Athena 대조(§3-1 첫 두 쿼리) → 시트 "수집"과 "데이터 계약"을 만든다.
   - "수집": 누락률 KPI 카드(목표 ≤ 1%, 넘으면 "목표 미달" 글자+색), 날짜별 누락률·누락 칸 추이
   - "데이터 계약": 실측·합성별 실행 결과, 검사 통과·위반, 행 수·중복 키 추이
   - 게시 후 검증 기록에 숫자를 적는다
@@ -290,7 +290,7 @@ description: "팀 운영 현황판 (020) 작업 목록"
   - `agent_daily(logs, group, day)`: Logs Insights 쿼리 `filter log_type = "activity" | stats count(*) …, pct(<응답 시간>, 95) by event`, 끝날 때까지 몇 초 간격으로 확인, 최대 60초
   - `cost_daily(ce, day)`: 비용 탐색기는 리전 `us-east-1` 클라이언트
 - [X] T046 [US4] `infra/stacks/tms-ops-dashboard/athena.tf`에 Glue 테이블 `tms_ops.agent_daily`·`tms_ops.cost_daily`(T037과 같은 방식), `athena_data_sets.tf`에 데이터셋 `ops-agent`·`ops-cost` + 매일 갱신. `fmt`·`validate`
-- [ ] T047 [US4] 사람: apply → 수집 Lambda 지난 기록 채우기(에이전트는 14일 안) → Athena 대조(§3-1 뒤 두 쿼리) → 시트 "에이전트"를 만들고 "플랫폼"에 비용 영역을 더한다.
+- [X] T047 [US4] 사람: apply → 수집 Lambda 지난 기록 채우기(에이전트는 14일 안) → Athena 대조(§3-1 뒤 두 쿼리) → 시트 "에이전트"를 만들고 "플랫폼"에 비용 영역을 더한다.
   - "에이전트": 질문 수·차단 수·응답 시간 p95 추이. 102 배포 전이면 "기록 없음" 문구
   - 비용 영역: 서비스별 일 비용 누적 막대, 월 누계 vs $200 KPI 카드, Quick 요금 줄
   - 게시 후 검증 기록에 적는다
@@ -310,15 +310,15 @@ description: "팀 운영 현황판 (020) 작업 목록"
   - 체험 뒤 요금(사용자당 월 $40 + 계정당 월 $250)
   - 체험 종료 전 결정
 - [ ] T049 [US5] 사람: IAM 사용자로 Quick 관리자를 하나 만들고(루트가 초대), `infra/stacks/tms-ops-dashboard` 변수 `quick_admin_user_name`을 그 사용자로 바꿔 apply(권한 주체 교체) → 루트의 역할을 낮춘다(research R11). 끝나면 plan Complexity Tracking의 루트 행을 "해소"로 고친다
-- [ ] T050 [US5] 사람: 팀원(보기)·멘토(보기)를 초대하고 대시보드를 공유한다. 보기 사용자가 데이터셋·분석을 고칠 수 없는지 확인한다(SC-005)
+- [ ] T050 [US5] (R15: 이메일 초대 대신 IAM 자기 등록 + 계정 링크 공유로 바꿈. 12-03 2명 등록, 나머지 진행 중. 보기 사용자가 고칠 수 없는지 확인 남음) 사람: 팀원(보기)·멘토(보기)를 초대하고 대시보드를 공유한다. 보기 사용자가 데이터셋·분석을 고칠 수 없는지 확인한다(SC-005)
 
 ---
 
 ## Phase 8: Polish & Cross-Cutting
 
 - [X] T051 [P] `services/ops-dashboard/README.md`를 채운다: 적용 순서(quickstart §1 요약), 비밀번호 넣기(셸 기록 끄기·`put-secret-value`·`ALTER ROLE`, 값은 어디에도 적지 않음), 콘솔 단계(Secrets Manager 허용·분석·게시), 백업, 운영(RDS 꺼짐, 비밀번호 교체, 체험 종료)
-- [ ] T052 (R13으로 대체: 정의 코드가 저장소 원본이라 묶음 백업은 하지 않아도 된다) 사람: 대시보드 자산 묶음을 내보낸다(`start-asset-bundle-export-job`, `QUICKSIGHT_JSON`, `--include-all-dependencies`). 5분 안에 받아 `services/ops-dashboard/bundle/`에 푼다 → AI가 비밀번호·이메일·비밀 값이 없는지 검사(`grep -iE "password|@|secret"`) → 커밋
-- [ ] T053 [P] `specs/a-platform/020-team-ops-dashboard/research.md` 끝에 "검증 기록"(T027·T035 숫자, 갱신 지연 실측, SC-004)을 정리하고 spec Status를 갱신한다
+- [X] T052 (R13으로 대체: 정의 코드가 저장소 원본이라 묶음 백업은 하지 않아도 된다) 사람: 대시보드 자산 묶음을 내보낸다(`start-asset-bundle-export-job`, `QUICKSIGHT_JSON`, `--include-all-dependencies`). 5분 안에 받아 `services/ops-dashboard/bundle/`에 푼다 → AI가 비밀번호·이메일·비밀 값이 없는지 검사(`grep -iE "password|@|secret"`) → 커밋
+- [X] T053 [P] `specs/a-platform/020-team-ops-dashboard/research.md` 끝에 "검증 기록"(T027·T035 숫자, 갱신 지연 실측, SC-004)을 정리하고 spec Status를 갱신한다
 - [X] T054 [P] `infra/stacks/tms-ops-dashboard`, `infra/stacks/tms-network`에서 `terraform fmt -recursive`·`validate`. `services/dashboard-load` 시험 전체 통과(`TEST_PG_*`)
 - [ ] T055 PR 준비: spec·plan·tasks·코드 함께. 리뷰 순서 링크(spec부터). 본문에 `Closes #106`. 예외 세 가지(Complexity Tracking)를 리뷰어가 볼 수 있게 요약
 
