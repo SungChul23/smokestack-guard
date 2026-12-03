@@ -1,6 +1,6 @@
-"""에이전트 시스템 프롬프트(모키). 평가(scripts/eval_toolcall)가 잰 규칙 8개 + A의 연결 계약(spec 017) 규칙 중 가드가 못 맡는 것.
+"""에이전트 시스템 프롬프트(모키). 평가(spec 321 '측정')로 정한 규칙 8개 + A의 연결 계약(spec 017) 규칙 중 가드가 못 맡는 것.
 
-규칙을 바꾸면 scripts/eval_toolcall/run_eval.py로 다시 잰다(도구 선택 정확도가 달라질 수 있다).
+규칙을 바꾸면 도구 선택 정확도가 달라질 수 있다. 운영 질의 기록(spec 323)의 반응 신호로 확인한다.
 """
 
 from app.tools.catalog import load as _load_catalog

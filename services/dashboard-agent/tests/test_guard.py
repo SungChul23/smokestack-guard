@@ -7,7 +7,7 @@ import pytest
 
 from app.guard import MAX_CHARS, check_input, mask_pii, normalize
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "scripts" / "eval_toolcall"))
+sys.path.insert(0, str(Path(__file__).parents[1] / "scripts" / "eval_toolcall"))  # 정상 질문·공격 문장 목록(cases.py·cases_extra.py)만 저장소에 둔다
 from cases import CASES  # noqa: E402
 from cases_extra import ATTACK, HOLDOUT  # noqa: E402
 

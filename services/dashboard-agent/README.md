@@ -44,7 +44,7 @@ uvicorn app.main:app --reload --port 8000
 - 코드 검사: 스키마·범위, 기본값 있는 칸을 묻는 폼, 법령 질문에 도구 없이 글로 답함, 글로 되묻기, 시스템 프롬프트 유출. 걸리면 이유를 알려 1회 다시 시키고 그래도 안 되면 사과.
 - 도구 호출 5회에서 자르고 같은 호출을 되풀이하지 않는다. 시스템 프롬프트·도구 목록은 프롬프트 캐시를 쓴다.
 - 법령 검색(`search_law`): A의 지식 기반(`tms-rag-docs`, Titan Text Embeddings V2 + OpenSearch, `Retrieve` HYBRID)에서 **현행 문서만** 찾는다(구판 업무편람 제외). 요약은 찾은 조각만 근거로 쓰고 숫자·인용 번호를 코드가 확인하며 출처 줄은 코드가 붙인다(`app/docs_search.py`, `app/rag_query.py`는 A의 `services/rag-docs/rag_query.py` 복사본). 지식 기반에 닿지 않으면 요청만 기록한다.
-- 정확도 측정과 공격 시험: [scripts/eval_toolcall/README.md](scripts/eval_toolcall/README.md)
+- 정확도 측정 결과: `specs/d-analytics/321-agent-card-tool-loop/spec.md`의 '측정'. 평가 도구·생성 문항은 2026-12-03부터 저장소에 두지 않는다(로컬 전용). 이후 개선은 운영 사용 기록(질의 기록·반응 신호, spec 323)으로 한다. 가드 시험의 정상 질문·공격 문장 목록(`scripts/eval_toolcall/cases.py`·`cases_extra.py`)만 남긴다(`tests/test_guard.py`가 읽는다)
 
 ### 질문 기록 (`agent_ask`)
 
@@ -117,7 +117,7 @@ DB_SSLMODE=disable AGENT_FIXED_NOW=2026-11-12T23:30 uvicorn app.main:app --port 
 
 - **판정 상태(`decision_status`)는 연결부만 있다.** E의 판정 결과(Decision History: 정상·주의·경고·경고 후보·초과·판단 보류와 판정 근거)가 연결되기 전까지는 "왜 경고 상태야?"·"경고 단계야 주의 단계야?"를 부르면 고정 문장으로 "아직 준비 중"이라고 답하고 모델을 다시 부르지 않는다(`app/chat.py` `DECISION_NOT_READY`). 결과가 생기면 이 도구가 조회하도록 채운다. 칸은 굴뚝·사업장 이름과 물질뿐이다.
 - **결과 캐시(같은 질문·같은 데이터 시각이면 답을 다시 만들지 않는 방식)는 만들지 않았다.** 사용자가 아직 적으므로 실제 질문 기록(`agent_ask`)에서 중복률과 질의 시간을 본 뒤에 정한다. 캐시를 만든다면 굴뚝·물질·기간·최신 측정 시각·즐겨찾기 여부를 키로 해야 한다(30분마다 갱신되는 실시간 값을 무조건 캐시하지 않는다).
-- **문서 검색 품질 평가는 `scripts/kb_eval/`** 에서 한다. 질문 CSV(`questions.csv`, 126개)를 지식 기반에 `Retrieve`만으로 검색해 정답 문서·키워드가 몇 위에 나오는지 세고, 저장한 결과로 재순위 같은 후처리를 호출 없이 시험한다. 서울 리전에는 재순위화(rerank) 모델이 없다(도쿄에만 있음, 2026-11-27 확인).
+- **문서 검색 품질 평가는 로컬 `scripts/kb_eval/`(저장소에 두지 않음)** 에서 했다. 질문 CSV(`questions.csv`, 126개)를 지식 기반에 `Retrieve`만으로 검색해 정답 문서·키워드가 몇 위에 나오는지 세고, 저장한 결과로 재순위 같은 후처리를 호출 없이 시험한다. 서울 리전에는 재순위화(rerank) 모델이 없다(도쿄에만 있음, 2026-11-27 확인).
 
 
 ## 카드 경로 (`POST /agent/card`, 모델이 도구를 고르지 않는다)

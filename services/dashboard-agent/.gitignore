@@ -5,3 +5,11 @@ scripts/kb_eval/results/
 
 # 가드 시험 문장(욕설 포함)과 결과는 저장소에 올리지 않는다
 scripts/guard_cases/
+
+# 평가 도구·생성 문항·로컬 브릿지 도우미는 로컬 전용(2026-12-03). 가드 시험이 읽는 목록 2개만 둔다
+scripts/eval_toolcall/*
+!scripts/eval_toolcall/cases.py
+!scripts/eval_toolcall/cases_extra.py
+scripts/kb_eval/
+scripts/bridge_agent.py
+scripts/bridge_pending.py
