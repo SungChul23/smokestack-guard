@@ -173,3 +173,20 @@ def test_recent_targets_use_stack_ids_and_names_not_result_titles(api):
     ask(api, FakeBedrock(use(VALUE_SEL)), "이 굴뚝 지금 값", sel="S1:1", cid=cid)
     state = conn.execute("SELECT state FROM app.conversation WHERE conversation_id = %s", (cid,)).fetchone()["state"]
     assert state["recent_targets"] == [{"id": "S1:1", "label": "가나에너지(주) 굴뚝 1"}, {"id": "S2:1", "label": "다라화학㈜ 굴뚝 1"}]
+
+
+def test_card_turn_records_law_summary_tokens(api, monkeypatch):
+    """법령 카드가 검색 뒤 모델로 요약하면 그 토큰을 질의 기록에 남긴다(카드 길도 비용·흐름이 보이게)."""
+    from app.tools import card_runner
+
+    real = card_runner.run_card
+
+    def with_model(plan, **kw):
+        res, prep = real(plan, **kw)
+        res.summary = {**(res.summary or {}), "model": "haiku-test", "tokens_in": 1200, "tokens_out": 150}
+        return res, prep
+
+    monkeypatch.setattr(card_runner, "run_card", with_model)
+    body = api[0].post("/agent/card", json={"plan": {"card": "value", "args": {"scope": "stack_selected", "target": "S1:1"}}, "summary": "가나에너지 지금 값"}).json()
+    row = api[2].execute("SELECT tokens, interpretation FROM app.query_log WHERE conversation_id = %s AND route = 'card'", (body["conversation_id"],)).fetchone()
+    assert row["tokens"] == {"in": 1200, "cache_read": 0, "out": 150} and row["interpretation"][0]["purpose"] == "law_summary"

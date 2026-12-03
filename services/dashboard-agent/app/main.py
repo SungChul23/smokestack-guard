@@ -167,8 +167,19 @@ def _record_card_turn(conn, user: dict, req: CardRequest, prep, out: dict, ms: i
     ev = summarize_answer({"result": out["result"], "plan": {"card": prep.tool or prep.card, "args": args}, "next": out.get("next")}, route="card", chosen=chosen)
     write_turn(conn, cid, sub, state, question=(req.summary or prep.card or "")[:500], selected=args.get("target"), source=req.source or "card",
                answer_text=out.get("text") or "", evidence=ev, status=out["result"].get("status") or "ok", want=_want_of(prep.tool or prep.card),
-               request_id=uuid.uuid4().hex[:12], route="card", latency_ms={"total": ms}, tokens={}, interpretation=[])
+               request_id=uuid.uuid4().hex[:12], route="card", latency_ms={"total": ms}, **_card_usage(out["result"]))
     out["conversation_id"] = cid
+
+
+def _card_usage(result: dict) -> dict:
+    """카드 턴의 Bedrock 사용(질의 기록용). 카드는 모델 없이 돌지만, 법령 카드 중 고정 답이 없는 것은 검색 뒤 모델이 요약한다.
+    그 토큰을 남겨야 질의 기록으로 비용·흐름을 볼 때 카드 길이 빠지지 않는다."""
+    s = result.get("summary") or {}
+    if not s.get("model"):
+        return {"tokens": {}, "interpretation": []}
+    tin, tout = int(s.get("tokens_in") or 0), int(s.get("tokens_out") or 0)
+    return {"tokens": {"in": tin, "cache_read": 0, "out": tout},
+            "interpretation": [{"n": 1, "purpose": "law_summary", "model": s["model"], "tools": [], "text": ""}]}
 
 
 @app.get("/agent/report/daily")
