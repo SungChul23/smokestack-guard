@@ -90,6 +90,8 @@ CALCS: list[tuple[str, str, str]] = [
     ("agent", "ask_error_rate", "sumIf({n_error}, {event} = 'agent_ask') / nullIf(sumIf({n}, {event} = 'agent_ask'), 0)"),
     ("agent", "ask_p95_max", "maxIf({latency_ms_p95}, {event} = 'agent_ask')"),
     # E (KPI는 NOx, 표는 항목별)
+    ("score", "positives", "sum({tp}) + sum({fn})"),  # 모델이 본 실제 진입 = 재현율 분모
+    ("score", "alerts", "sum({tp}) + sum({fp})"),  # 경고 = 정밀도 분모
     ("score", "recall", "sum({tp}) / nullIf(sum({tp}) + sum({fn}), 0)"),
     ("score", "precision", "sum({tp}) / nullIf(sum({tp}) + sum({fp}), 0)"),
     ("score", "fp_per_run", "sum({fp}) / nullIf(distinct_count({measured_at}), 0)"),
@@ -484,23 +486,26 @@ def e_model() -> dict:
         [num("e-sum-recall", s, "recall", fmt="pct", places=1),
          num("e-sum-precision", s, "precision", fmt="pct", places=1),
          num("e-sum-fprun", s, "fp_per_run", places=1),
-         num("e-sum-tp", s, "tp"), num("e-sum-fn", s, "fn"), num("e-sum-fp", s, "fp"),
-         num("e-sum-unscored", s, "unscored")],
+         num("e-sum-pos", s, "positives"), num("e-sum-tp", s, "tp"), num("e-sum-fn", s, "fn"),
+         num("e-sum-alert", s, "alerts"), num("e-sum-fp", s, "fp"), num("e-sum-unscored", s, "unscored")],
         {"e-sum-item": "항목", "e-sum-recall": "재현율", "e-sum-precision": "정밀도", "e-sum-fprun": "회차당 헛경보",
-         "e-sum-tp": "잡음", "e-sum-fn": "놓침", "e-sum-fp": "헛경보", "e-sum-unscored": "채점 불가"},
-        sub="실제 진입이 없으면 재현율은 빈 칸(계산 불가)",
+         "e-sum-pos": "실제 진입", "e-sum-tp": "잡음", "e-sum-fn": "놓침", "e-sum-alert": "경고",
+         "e-sum-fp": "헛경보", "e-sum-unscored": "채점 불가"},
+        sub="재현율 = 잡음 / 실제 진입(잡음+놓침), 정밀도 = 잡음 / 경고(잡음+헛경보). 실제 진입이 없으면 재현율은 빈 칸",
     )
     per_run = table(
         "e-runs", "회차별 채점",
         [dim("e-run-at", s, "measured_at", date="MINUTE"), dim("e-run-slot", s, "slot"),
          dim("e-run-model", s, "model_id")],
-        [num("e-run-tp", s, "tp"), num("e-run-fn", s, "fn"), num("e-run-fp", s, "fp"), num("e-run-tn", s, "tn"),
+        [num("e-run-pos", s, "positives"), num("e-run-tp", s, "tp"), num("e-run-fn", s, "fn"),
+         num("e-run-alert", s, "alerts"), num("e-run-fp", s, "fp"), num("e-run-tn", s, "tn"),
          num("e-run-unscored", s, "unscored"), num("e-run-recall", s, "recall", fmt="pct", places=1),
          num("e-run-precision", s, "precision", fmt="pct", places=1)],
-        {"e-run-at": "기준 시각", "e-run-slot": "슬롯", "e-run-model": "모델", "e-run-tp": "잡음", "e-run-fn": "놓침",
-         "e-run-fp": "헛경보", "e-run-tn": "정상 판단", "e-run-unscored": "채점 불가", "e-run-recall": "재현율",
-         "e-run-precision": "정밀도"},
+        {"e-run-at": "기준 시각", "e-run-slot": "슬롯", "e-run-model": "모델", "e-run-pos": "실제 진입",
+         "e-run-tp": "잡음", "e-run-fn": "놓침", "e-run-alert": "경고", "e-run-fp": "헛경보", "e-run-tn": "정상 판단",
+         "e-run-unscored": "채점 불가", "e-run-recall": "재현율", "e-run-precision": "정밀도"},
         sort=("e-run-at", "DESC"),
+        sub="실제 진입 = 모델이 본 굴뚝 중 60분 안에 90% 진입(잡음+놓침). 모델 밖(상태 이상·이력 부족) 진입은 아래 그래프",
     )
     trend = line("e-trend", "날짜별 재현율", dim("e-tr-date", s, "measured_date", date="DAY"),
                  [num("e-tr-recall", s, "recall", fmt="pct", places=0)], color=dim("e-tr-item", s, "item"),
