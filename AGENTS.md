@@ -40,6 +40,7 @@ Claude Code는 `.claude/CLAUDE.md`를 통해, Codex는 이 파일을 직접 읽�
 - **브랜치는 사람이 만든다.** Spec Kit의 git 확장은 설치하지 않았다. spec 폴더와 브랜치는 서로 독립이며, 브랜치는 PR 단위로 아래 Git 규칙대로 이슈에서 만든다. 작은 spec 여러 개를 한 브랜치에 넣어도 된다.
 - **PR에는 spec·plan·tasks와 코드를 함께 올린다.** 리뷰어는 `spec.md`부터 읽는다.
 - `/speckit-implement`를 포함한 모든 Spec Kit 명령은 이 파일의 금지 사항을 그대로 따른다. (예: `terraform apply` 금지)
+- `.specify/feature.json`(지금 작업 중인 spec 표시)은 각자 로컬 상태라 커밋하지 않는다(`.gitignore`). 브랜치마다 값이 달라 머지 때마다 충돌했다.
 - **Spec Kit이 설치한 파일은 직접 고치지 않는다:** `.specify/scripts/`, `.specify/templates/`, `.specify/workflows/`, `.specify/integrations/`, `.claude/skills/speckit-*`, `.agents/skills/speckit-*`. 업그레이드하면 덮어써진다. 바꿔야 하면 A에게 요청한다.
 - Spec Kit 스크립트는 `python3`로 실행된다 (Python 3.11 이상). Windows에서 Codex를 쓰면 WSL 안에서 실행하거나 `python3` 명령이 동작하는지 먼저 확인한다.
 
