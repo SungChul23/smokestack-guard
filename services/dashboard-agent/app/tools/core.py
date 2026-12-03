@@ -59,6 +59,21 @@ def _slots(start: datetime, end: datetime) -> int:
     return max(int((end - start) / SLOT), 0)
 
 
+WEEK_KO = "월화수목금토일"
+
+
+def date_table(now: datetime) -> str:
+    """상대 날짜를 모델이 계산하지 않고 고르게 하는 날짜표(2026-12-03). 실제 Haiku가 '지난주 화요일'을 이틀 틀렸다(11-19, 정답 11-17).
+    오늘·어제·그저께, 이번 주(월~오늘), 지난주(월~일)를 날짜(요일)로 적는다. 이보다 먼 날은 모델이 이 표에서 세거나 묻는다."""
+    today = now.date()
+    d = lambda x: f"{x.isoformat()}({WEEK_KO[x.weekday()]})"  # noqa: E731
+    mon = today - timedelta(days=today.weekday())
+    this_week = " ".join(d(mon + timedelta(days=i)) for i in range(today.weekday() + 1))
+    last_week = " ".join(d(mon - timedelta(days=7 - i)) for i in range(7))
+    return (f"[날짜표] 오늘 {d(today)} · 어제 {d(today - timedelta(days=1))} · 그저께 {d(today - timedelta(days=2))}\n"
+            f"  이번 주(월~오늘): {this_week}\n  지난주(월~일): {last_week}")
+
+
 def resolve_period(period_id: str, now: datetime, as_of: datetime | None, day: date | str | None = None) -> Period:
     """기간 id → 구간. 끝은 최신 자료 시각(as_of)을 넘지 않는다: 아직 오지 않은 칸을 빠진 칸으로 세지 않기 위해서다."""
     if period_id not in PERIOD_IDS and period_id not in CARD_ONLY_PERIODS:

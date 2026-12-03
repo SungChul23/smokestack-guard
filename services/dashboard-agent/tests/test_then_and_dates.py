@@ -64,6 +64,22 @@ def test_context_shows_the_weekday_for_relative_dates(pgdb):
     assert "[현재 시각] 2026-11-12(목) 11:40" in bd.calls[0]["messages"][0]["content"][0]["text"]
 
 
+def test_context_gives_a_date_table_so_the_model_does_not_count_weekdays(pgdb):
+    bd = FakeBedrock(say("끝"))
+    run(pgdb, bd, "지난주 화요일 값")
+    text = bd.calls[0]["messages"][0]["content"][0]["text"]
+    assert "[날짜표] 오늘 2026-11-12(목) · 어제 2026-11-11(수) · 그저께 2026-11-10(화)" in text
+    assert "이번 주(월~오늘): 2026-11-09(월) 2026-11-10(화) 2026-11-11(수) 2026-11-12(목)" in text
+    assert "지난주(월~일): 2026-11-02(월) 2026-11-03(화)" in text and "2026-11-08(일)" in text
+
+
+def test_date_table_on_a_monday_has_only_today_in_this_week():
+    from app.tools.core import date_table
+
+    tbl = date_table(datetime(2026, 11, 23, 9, 0))
+    assert "이번 주(월~오늘): 2026-11-23(월)\n" in tbl and "지난주(월~일): 2026-11-16(월)" in tbl and tbl.endswith("2026-11-22(일)")
+
+
 def test_future_or_malformed_date_is_refused():
     now = datetime(2026, 11, 12, 11, 40)
     with pytest.raises(PeriodError, match="아직 오지 않은"):

@@ -28,7 +28,7 @@ from app.guard import check_input, mask_pii, normalize
 from app.guard_result import BLOCKED_OUTPUT
 from app.guardrail import Guardrail, guard_log
 from app.prompt import SYSTEM
-from app.tools.core import ToolResult, col
+from app.tools.core import ToolResult, col, date_table
 from app.tools.guards import ASK_IN_TEXT_PROBLEM, LEAK_REPLY, check_calls, leaks_prompt
 from app.tools.llm_schema import ARG_SPECS, build_tools, effective_args
 from app.tools.plan_call import (
@@ -124,7 +124,7 @@ def selected_label(db: Any, target: str | None) -> str | None:
 def _context_block(inp: AskInput, db: Any, favorites: list[str], now: datetime) -> str:
     fav_ids = _favorite_site_ids(db, favorites) if favorites else []
     fav_names = [n for n in (_site_name(db, i) for i in fav_ids[:8]) if n]
-    lines = [f"[현재 시각] {now:%Y-%m-%d}({'월화수목금토일'[now.weekday()]}) {now:%H:%M} (KST)", f"[즐겨찾기 사업장] {', '.join(fav_names) or '없음'}"]
+    lines = [f"[현재 시각] {now:%Y-%m-%d}({'월화수목금토일'[now.weekday()]}) {now:%H:%M} (KST)", date_table(now), f"[즐겨찾기 사업장] {', '.join(fav_names) or '없음'}"]
     turns = [h for h in inp.history if isinstance(h, dict)][-MAX_HISTORY_TURNS:]
     label = selected_label(db, inp.selected)
     changed = " · 직전 질문 뒤에 새로 고름" if label and turns and inp.selection_changed else ""

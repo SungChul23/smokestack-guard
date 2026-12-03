@@ -49,7 +49,7 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
     "region": {"type": "string", "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북"},
     "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다."},
     "period": {"type": "string", "enum": list(PERIOD_IDS), "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요)."},
-    "date": {"type": "string", "description": "period=date일 때의 날짜 YYYY-MM-DD. 사용자가 말한 날짜만 넣는다(연도를 말하지 않았으면 [현재 시각]의 연도). '그저께'·'지난주 화요일'·'3일 전'처럼 상대 날짜는 [현재 시각]의 날짜와 요일로 계산한다. 오늘·어제는 date가 아니라 period=today·yesterday."},
+    "date": {"type": "string", "description": "period=date일 때의 날짜 YYYY-MM-DD. 사용자가 말한 날짜만 넣는다(연도를 말하지 않았으면 [현재 시각]의 연도). '그저께'·'지난주 화요일'·'3일 전'처럼 상대 날짜는 계산하지 말고 맥락의 [날짜표]에서 그 날을 골라 넣는다(표보다 먼 날은 표의 날짜에서 센다). 오늘·어제는 date가 아니라 period=today·yesterday."},
     "measure": {"type": "string", "enum": ["last", "mean", "max", "min"], "description": "집계: last 최신 값, mean 평균, max 최댓값, min 최솟값."},
     "direction": {"type": "string", "enum": ["high", "low"], "description": "high 높은 순, low 낮은 순."},
     "top_n": {"type": "integer", "minimum": 1, "maximum": 40, "description": "몇 곳. '하나만'·'가장 높은 곳 하나'는 1."},
