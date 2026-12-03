@@ -253,7 +253,9 @@ def get_bedrock():
         import boto3
         from botocore.config import Config
 
-        _bedrock_client = boto3.client("bedrock-runtime", region_name="ap-northeast-2", config=Config(read_timeout=40, connect_timeout=5, retries={"max_attempts": 2}))
+        # 도구 고르기 응답은 보통 수 초다. 한 번에 오래 매달리지 않고(15초), 요청 한도 초과는 adaptive로 기다렸다 한 번 더 시도한다.
+        # 실패하면 chat이 안내 문장(또는 받은 결과 + 사과)으로 답하고, 질문 전체는 AGENT_TIME_BUDGET 안에서 끝낸다(ALB 대기 한도 120초)
+        _bedrock_client = boto3.client("bedrock-runtime", region_name="ap-northeast-2", config=Config(read_timeout=15, connect_timeout=5, retries={"max_attempts": 2, "mode": "adaptive"}))
     return _bedrock_client
 
 

@@ -47,6 +47,17 @@ MAX_TOOL_CALLS = 5
 MAX_MODEL_CALLS = 7
 MAX_HISTORY_TURNS = 3
 APOLOGY = "죄송합니다. 질문을 정확히 처리하지 못했습니다. 대상이나 기간을 더 구체적으로 적어 다시 물어봐 주십시오."
+# 모델(Bedrock) 호출이 실패하거나 시간 상한을 넘었을 때. 카드는 모델 없이 동작하므로 카드를 안내한다.
+MODEL_DOWN = "죄송합니다. 지금 AI 응답이 원활하지 않아 답하지 못했습니다. 잠시 뒤 다시 물어봐 주시거나, 아래 '무엇을 물어볼 수 있나요'의 카드로 확인해 주십시오(카드는 AI 없이 바로 조회합니다)."
+PARTIAL_NOTE = "죄송합니다. AI 응답이 원활하지 않아 여기까지만 확인했습니다. 나머지는 잠시 뒤 다시 물어봐 주십시오."
+
+
+def time_budget_s() -> float:
+    """질문 하나의 모델 호출 시간 상한(초). 넘으면 새 모델 호출을 하지 않는다. AGENT_TIME_BUDGET(기본 25)."""
+    try:
+        return float(os.environ.get("AGENT_TIME_BUDGET", "25"))
+    except ValueError:
+        return 25.0
 
 
 @dataclass
@@ -192,6 +203,7 @@ def _emit_ask_log(inp: AskInput, out: dict[str, Any] | None, led: _Ledger, ms: i
     tokens_in = led.tokens_in + sum(int((r.get("summary") or {}).get("tokens_in") or 0) for r in results)
     tokens_out = led.tokens_out + sum(int((r.get("summary") or {}).get("tokens_out") or 0) for r in results)
     status = "error" if error else out.get("status")
+    error = error or out.get("model_down")  # 모델 호출 실패·시간 상한(답은 안내 문장·부분 답으로 나갔다)
     answer_by = "rag" if law else ("code" if results else ("model" if status in ("refused",) else "fixed"))
     emit(
         "agent_ask",
@@ -296,9 +308,20 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     apology = False
     first_round = True
 
+    model_down = ""  # 모델 호출 실패·시간 상한 이유(있으면 지금까지 받은 결과로 마친다)
     while model_calls < MAX_MODEL_CALLS:
+        if model_calls and time.perf_counter() - t0 > time_budget_s():  # 새 호출 전에 남은 시간을 본다(답이 ALB·화면 한도에 걸리지 않게)
+            model_down = f"시간 상한 {time_budget_s():g}초"
+            tr.add("code", "시간 상한", f"{int(time.perf_counter() - t0)}초가 지나 모델을 더 부르지 않고 지금까지의 결과로 답함")
+            break
         t1 = time.perf_counter()
-        resp = _converse(bedrock, model_id, SYSTEM, messages, tools)
+        try:
+            resp = _converse(bedrock, model_id, SYSTEM, messages, tools)
+        except Exception as e:  # noqa: BLE001 요청 한도·권한·연결·시간 초과: 날것의 500 대신 안내(부분 결과가 있으면 함께)
+            model_down = type(e).__name__
+            led.calls.append({"n": model_calls + 1, "purpose": "tool_choice", "error": model_down, "tools": [], "text": ""})
+            tr.add("bedrock", f"모델 호출 {model_calls + 1}", f"실패({model_down}) · {int((time.perf_counter() - t1) * 1000)}ms → " + ("받은 결과로 답함" if done else "안내 문장"))
+            break
         model_calls += 1
         parts = resp["output"]["message"]["content"]
         calls = [{"tool": p["toolUse"]["name"], "args": p["toolUse"].get("input") or {}, "id": p["toolUse"]["toolUseId"]} for p in parts if "toolUse" in p]
@@ -386,11 +409,19 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     # ── 출력 ────────────────────────────────────────────────
     texts = list(dict.fromkeys(render(r) for r in done.values()))  # 같은 문장(같은 오류 등)은 한 번만
     needs = next((r for r in done.values() if r.status == "needs_input" and r.needs), None)
+    if model_down:
+        out["model_down"] = model_down  # 활동 로그 error 칸·화면 안내용
     if out["form"]:
         out["status"] = "form"
         texts = [out["form"]["message"], *texts]
     elif needs:
         out["status"], out["pick"] = "needs_input", {"plan": out["plan"], "message": needs.needs["message"], "options": needs.needs["options"]}
+    elif model_down and not done:
+        out["status"] = "unavailable"
+        texts = [MODEL_DOWN]
+    elif model_down:
+        out["status"] = "partial"  # 부분 답변 + 사과(정책 1123)
+        texts = [*texts, PARTIAL_NOTE]
     elif apology:
         out["status"] = "apology"
         texts = texts or [APOLOGY]

@@ -331,10 +331,10 @@ def test_agent_ask_record_on_model_failure_and_logging_failure_never_blocks_the_
         def converse(self, **kw):
             raise TimeoutError("read timeout")
 
-    with caplog.at_level("INFO", logger="agent"), pytest.raises(TimeoutError):
-        ask(AskInput(message="어제 순위", sub="s4"), db=PsycopgDb(pgdb.conn), bedrock=Boom(), now=NOW, favorites=[])
+    with caplog.at_level("INFO", logger="agent"):  # 2026-12-03부터 모델 실패는 예외 대신 안내 문장으로 답한다
+        out = ask(AskInput(message="어제 순위", sub="s4"), db=PsycopgDb(pgdb.conn), bedrock=Boom(), now=NOW, favorites=[])
     (rec,) = _ask_records(caplog)
-    assert rec["status"] == "error" and rec["error"] == "TimeoutError" and rec["bedrock"]["calls"] == 0
+    assert out["status"] == "unavailable" and rec["status"] == "unavailable" and rec["error"] == "TimeoutError" and rec["bedrock"]["calls"] == 1
 
     import app.chat as chat
 
@@ -565,3 +565,44 @@ def test_screen_history_is_masked_before_the_model(pgdb):
     run(pgdb, bd, "그럼 SOx는?", history=hist)
     text = bd.calls[0]["messages"][0]["content"][0]["text"]
     assert "010-1234-5678" not in text and "kim@example.com" not in text and "[전화번호]" in text
+
+
+# ── 모델(Bedrock) 실패·지연(2026-12-03) ─────────────────────────
+class _Down(FakeBedrock):
+    """n번째 호출부터 예외(요청 한도 초과·시간 초과 흉내)."""
+
+    def __init__(self, *responses, fail_from=1):
+        super().__init__(*responses)
+        self.fail_from = fail_from
+
+    def converse(self, **kw):
+        if len(self.calls) + 1 >= self.fail_from:
+            self.calls.append(kw)
+            raise TimeoutError("read timeout")
+        return super().converse(**kw)
+
+
+def test_model_failure_on_the_first_call_gives_a_guided_message_not_500(pgdb):
+    from app.chat import MODEL_DOWN
+
+    out = run(pgdb, _Down(fail_from=1), "어제 초과한 굴뚝")
+    assert out["status"] == "unavailable" and out["text"] == MODEL_DOWN and out["results"] == []
+    assert any(s["stage"] == "모델 호출 1" and "실패(TimeoutError)" in s["detail"] for s in out["trace"]["steps"])
+    assert out["_ledger"]["calls"][0] == {"n": 1, "purpose": "tool_choice", "error": "TimeoutError", "tools": [], "text": ""}
+
+
+def test_model_failure_after_some_results_keeps_them_with_an_apology(pgdb):
+    from app.chat import PARTIAL_NOTE
+
+    bad = use(("attention", {**ATTENTION, "pollutant": "dust"}))  # 오류 결과라 모델을 다시 부르게 된다
+    out = run(pgdb, _Down(bad, fail_from=2), "먼지 초과")
+    assert out["status"] == "partial" and out["text"].endswith(PARTIAL_NOTE) and len(out["results"]) == 1
+
+
+def test_time_budget_stops_new_model_calls(pgdb, monkeypatch):
+    monkeypatch.setenv("AGENT_TIME_BUDGET", "0")
+    bad = use(("attention", {**ATTENTION, "pollutant": "dust"}))
+    bd = FakeBedrock(bad, bad)
+    out = run(pgdb, bd, "먼지 초과")
+    assert len(bd.calls) == 1 and out["status"] == "partial"
+    assert any(s["stage"] == "시간 상한" for s in out["trace"]["steps"])
