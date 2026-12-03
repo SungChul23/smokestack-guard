@@ -190,3 +190,10 @@
 - **KPI 목표**: A·B·C는 정했고, D·E는 제안값 (안)으로 표시하고 담당이 확정한다(contracts §5).
 - **챗봇**: 현황판 D 탭은 에이전트의 사용량·오류·응답 시간을 본다. Quick 안의 대화형 기능은 서울 리전에서 제공되지 않고, spec에서 만들지 않기로 했다(사용자용 챗봇은 D의 관제 화면).
 - **검사**: `tests/test_api_model.py`가 정의·테마를 botocore Quick API 모델로 검사(필수·형식·선택지 값). 식 문법은 배포 때 Quick이 검사한다.
+
+## R15. 팀원·멘토는 본인 IAM 사용자로 Quick 독자가 된다 (2026-12-03, 초대 방식 바꿈)
+
+- **결정**: 이메일 초대(Quick 전용 비밀번호) 대신, 팀원(tms-member 4명)과 멘토(tms_mentor)가 이미 쓰는 IAM 사용자로 Quick을 연다. Terraform 그룹 `tms-quick-readers`에 `quicksight:CreateReader`를 **자기 자신(`${aws:userid}`)에게만** 준다. 처음 열 때 나오는 "Welcome to Quick → Continue"로 독자가 된다. 대시보드 보기 공유는 deploy.py가 독자 전원에게 준다(`--share-only`).
+- **이유**: 이메일 초대는 AWS 콘솔에 IAM으로 로그인된 브라우저에서 IAM 등록 화면으로 넘어가 `quicksight:CreateUser` 권한 오류가 났다. 모두 IAM 사용자가 있어 비밀번호를 하나 더 만들 필요가 없다.
+- **권한 범위**: 독자 등록만. 작성자·관리자 등록(`CreateUser`·`CreateAdmin`)은 주지 않는다. 팀 그룹(콘솔에서 만든 tms-member·tms-mentor)은 건드리지 않고 그룹을 따로 둔다(tms-rag-users와 같은 방식).
+- 이메일로 먼저 만든 Quick 사용자 5명은 지운다(같은 사람이 두 번 등록되지 않게).

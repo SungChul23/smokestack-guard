@@ -75,3 +75,9 @@ variable "state_machine_names" {
   type        = list(string)
   default     = ["tms-inference", "tms-silver2-ktms", "tms-dashboard-load"]
 }
+
+variable "quick_reader_user_names" {
+  description = "Quick에 본인 IAM 사용자로 독자 등록할 수 있는 IAM 사용자 (팀원 tms-member + 멘토 tms-mentor)"
+  type        = list(string)
+  default     = ["de-ai-05", "de-ai-08", "de-ai-11", "de-ai-14", "tms_mentor"]
+}
