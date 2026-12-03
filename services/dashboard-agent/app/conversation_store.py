@@ -323,7 +323,8 @@ def write_turn(
                 raise LookupError("대화 없음")
             n = int(got[0]["next_seq"])
             target = _target_of(conn, evidence, want)
-            evidence = {**evidence, "target_id": (target or {}).get("id")}  # 다음 턴이 '같은 대상인가'를 이름 해석 없이 비교하려고 남긴다
+            # target_id: 다음 턴이 '같은 대상인가'를 이름 해석 없이 비교하려고. request_id: 답 행 ↔ 질의 기록(app.query_log)을 잇는 열쇠(보고 뷰 v_agent_turn)
+            evidence = {**evidence, "target_id": (target or {}).get("id"), "request_id": request_id}
             if n >= 4:  # 직전 답에 반응 신호(같은 트랜잭션: 턴이 저장될 때만 붙는다)
                 prev = _rows(conn, "SELECT evidence FROM app.message WHERE conversation_id = %s AND seq = %s AND role = 'assistant'", [conversation_id, n - 3])
                 sig = turn_signals((prev[0]["evidence"] or {}) if prev else {}, evidence, source)

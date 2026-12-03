@@ -237,3 +237,31 @@ def test_screen_signals_mark_only_the_owners_last_answer(api):
     who["sub"] = "user-B"
     assert client.post("/agent/signal", json={"conversation_id": cid, "kind": "new_chat"}).json() == {"ok": False}
     assert _signals(conn, cid) == [["rephrase"]]
+
+
+# ── 보고 뷰(012, QuickSight용): 한 줄 한 턴·신호·하루 ─────────────
+def test_report_views_flatten_turns_signals_and_usage(api):
+    client, _, conn = api
+    cid = ask(api, FakeBedrock(use(VALUE_SEL)), "지금 NOx 값", sel="S1:1")["conversation_id"]
+    ask(api, FakeBedrock(use(("trend", {"scope": "stack_selected", "period": "h24"}))), "이게 아니라 추이", sel="S1:1", cid=cid)
+    client.post("/agent/signal", json={"conversation_id": cid, "kind": "new_chat"})
+    rows = conn.execute("SELECT * FROM app.v_agent_turn WHERE conversation_id = %s ORDER BY answer_seq", (cid,)).fetchall()
+    assert [r["route"] for r in rows] == ["ask", "ask"] and [r["tool"] for r in rows] == ["value", "trend"]
+    assert rows[0]["problem"] == "signal" and rows[0]["signal_kinds"] == "refined"
+    assert rows[1]["signal_kinds"] == "new_chat"
+    assert rows[0]["request_id"] and rows[0]["user_sub_hash"] and rows[0]["bedrock_model_calls"] == 1 and rows[0]["tokens_in"] == 100
+    assert rows[0]["question_masked"] == "지금 NOx 값" and "user_sub" not in rows[0]  # Cognito sub 원문은 뷰에 없다
+    kinds = [r["kind"] for r in conn.execute("SELECT kind FROM app.v_agent_signal WHERE conversation_id = %s ORDER BY answer_seq", (cid,)).fetchall()]
+    assert kinds == ["refined", "new_chat"]
+    day = conn.execute("SELECT turns, signal_turns FROM app.v_agent_daily WHERE day_kst = %s", (rows[0]["day_kst"],)).fetchone()
+    assert day["turns"] >= 2 and day["signal_turns"] >= 2
+
+
+def test_model_down_turn_is_counted_as_a_problem(api):
+    class Down:
+        def converse(self, **kw):
+            raise TimeoutError("read timeout")
+
+    cid = ask(api, Down(), "어제 초과한 곳")["conversation_id"]
+    r = api[2].execute("SELECT status, problem, model_error FROM app.v_agent_turn WHERE conversation_id = %s", (cid,)).fetchone()
+    assert r == {"status": "unavailable", "problem": "model_down", "model_error": "TimeoutError"}

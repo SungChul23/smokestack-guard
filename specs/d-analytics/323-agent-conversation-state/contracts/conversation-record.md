@@ -93,3 +93,19 @@
 - 대상 비교를 위해 답 근거에 `target_id`(이 턴이 실행한 대상 '사업장id:굴뚝번호' 또는 사업장id)를 남긴다.
 - `POST /agent/signal {conversation_id, kind}`: 본인 대화의 마지막 답에만 붙인다. 저장이 꺼졌거나(로컬) 남의 대화·모르는 kind면 `{"ok": false}`.
 - 쓰는 법(주 1회): `SELECT c.conversation_id, m.seq, u.body_masked AS question, m.evidence->'signals' FROM app.message m JOIN app.message u ON u.conversation_id = m.conversation_id AND u.seq = m.seq - 1 JOIN app.conversation c USING (conversation_id) WHERE m.evidence ? 'signals'` → 사람이 보고 진짜 실패만 `scripts/eval_toolcall/hard/`로 옮긴다(보존 1달 전에).
+
+## 7. 보고 뷰(QuickSight 등 BI, 마이그레이션 012, 2026-12-03)
+
+jsonb를 풀지 않고 바로 집계하도록 펼친 뷰 3개. 원본 표는 바꾸지 않는다. 읽기 전용 역할 `tms_report`(로그인 없음)에 이 뷰들의 SELECT만 준다.
+
+| 뷰 | 한 줄 | 주요 칸 |
+|---|---|---|
+| `app.v_agent_turn` | 답 한 턴(자유 입력·카드·차단) | day_kst, user_sub_hash, route, source, status, tool, n_results, lead_by, asked_form·asked_pick, n_signals·signal_kinds, **problem**(model_down·apology·signal·none), latency_ms, tokens_in·out, bedrock_model_calls, guardrail_calls, model_error, question_masked |
+| `app.v_agent_signal` | 반응 신호 하나 | kind(refined·card_after·abandoned·rephrase·new_chat), from_tool→to_tool, at_kst, question_masked |
+| `app.v_agent_daily` | 하루 | turns, users, conversations, ask·card·blocked, model_down·apology·signal 턴, signal_rate_pct, form_turns, lead_model·template, avg·p95 latency, Bedrock 모델 호출·가드레일 호출·토큰 합 |
+
+- 답 행 ↔ 질의 기록은 답 근거의 `request_id`로 잇는다(2026-12-03부터 저장. 그 전 기록은 지연·토큰 칸이 비어 있다).
+- 개인정보: 사용자는 해시만, 질문은 가린 글만. Cognito sub 원문·답 본문은 뷰에 없다.
+- 운영 로그인 대화만 저장되므로(로컬·스위치 꺼짐 제외) 뷰도 운영 사용만 센다. 활동 로그(`agent_ask`·`agent_card`, OpenSearch)는 모든 질문을 남기지만 반응 신호는 없다.
+- 보존: 대화 기록 정리(T033, 1달)를 켜면 뷰의 오래된 줄도 사라진다. 긴 추이가 필요하면 정리 전에 `v_agent_daily`를 날짜별로 따로 쌓는다(후속).
+- QuickSight 연결(사람·A): QuickSight VPC 연결 → RDS 보안그룹 5432 허용, 비밀번호 로그인 사용자 생성 후 `GRANT tms_report TO <사용자>`(비밀번호는 Secrets Manager, 저장소에 두지 않는다). QuickSight 요금은 연결 전에 따로 확인한다.

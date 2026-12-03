@@ -108,7 +108,7 @@ DB_SSLMODE=disable AGENT_FIXED_NOW=2026-11-12T23:30 uvicorn app.main:app --port 
 - 보존 1달. 정리 SQL은 data-model.md에 있고 실행 방식은 2026-12-17 발표 뒤 정한다.
 
 **운영 적용 순서(사람이 실행)**
-1. `services/dashboard-load`에서 `python run_dashboard_load.py migrate --dry-run` → 011만 새로 적용되는지 확인 → `migrate`(베스천 터널, `tms_admin`)
+1. `services/dashboard-load`에서 `python run_dashboard_load.py migrate --dry-run` → 011(대화 상태 칸)·012(보고 뷰·`tms_report` 역할)만 새로 적용되는지 확인 → `migrate`(베스천 터널, `tms_admin`)
 2. 에이전트 서버 배포(환경 변수 추가 불필요, 기본 켜짐). 문제가 있으면 `AGENT_CONVERSATION_STORE=0`으로 되돌린다
 3. 화면 배포 → 로그인 후 두 턴 → 새로고침 → 이어지는지, `SELECT count(*) FROM app.message`가 늘어나는지 확인
 4. 운영에서 질문으로 확인하면 Bedrock 요금이 생긴다(질문 수 × 단가를 먼저 알리고 동의를 받는다)
