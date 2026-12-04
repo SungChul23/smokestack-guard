@@ -16,6 +16,9 @@ locals {
         ["model_id", "STRING"], ["threshold", "DECIMAL"], ["n_pred", "INTEGER"], ["tp", "INTEGER"],
         ["tn", "INTEGER"], ["fp", "INTEGER"], ["fn", "INTEGER"], ["unscored", "INTEGER"], ["reg_n", "INTEGER"],
         ["reg_abs_err_sum", "DECIMAL"],
+        # 013 회귀 채점 (2026-12-04)
+        ["reg_sq_err_sum", "DECIMAL"], ["reg_err_sum", "DECIMAL"], ["reg_naive_abs_err_sum", "DECIMAL"],
+        ["reg_entry_tp", "INTEGER"], ["reg_entry_fp", "INTEGER"], ["reg_entry_fn", "INTEGER"], ["reg_entry_tn", "INTEGER"],
       ]
     }
     "ops-coverage" = {

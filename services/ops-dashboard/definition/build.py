@@ -22,6 +22,8 @@ DATASETS: dict[str, tuple[str, dict[str, str]]] = {
         "measured_at": "DATETIME", "measured_date": "DATETIME", "item": "STRING", "slot": "STRING",
         "model_id": "STRING", "threshold": "DECIMAL", "n_pred": "INTEGER", "tp": "INTEGER", "tn": "INTEGER",
         "fp": "INTEGER", "fn": "INTEGER", "unscored": "INTEGER", "reg_n": "INTEGER", "reg_abs_err_sum": "DECIMAL",
+        "reg_sq_err_sum": "DECIMAL", "reg_err_sum": "DECIMAL", "reg_naive_abs_err_sum": "DECIMAL",
+        "reg_entry_tp": "INTEGER", "reg_entry_fp": "INTEGER", "reg_entry_fn": "INTEGER", "reg_entry_tn": "INTEGER",
     }),
     "coverage": ("ops-coverage", {
         "measured_at": "DATETIME", "measured_date": "DATETIME", "item": "STRING", "reason": "STRING",
@@ -129,6 +131,15 @@ CALCS: list[tuple[str, str, str]] = [
     ("score", "recall", "sum({tp}) / nullIf(sum({tp}) + sum({fn}), 0)"),
     ("score", "precision", "sum({tp}) / nullIf(sum({tp}) + sum({fp}), 0)"),
     ("score", "fp_per_run", "sum({fp}) / nullIf(distinct_count({measured_at}), 0)"),
+    # E 회귀 슬롯 (013): 오차는 %p(배출 허용 기준 대비 비율의 차이)
+    ("score", "reg_mae", "sum({reg_abs_err_sum}) / nullIf(sum({reg_n}), 0)"),
+    ("score", "reg_rmse", "sqrt(sum({reg_sq_err_sum}) / nullIf(sum({reg_n}), 0))"),
+    ("score", "reg_bias", "sum({reg_err_sum}) / nullIf(sum({reg_n}), 0)"),
+    ("score", "reg_naive_mae", "sum({reg_naive_abs_err_sum}) / nullIf(sum({reg_n}), 0)"),
+    ("score", "reg_gain", "1 - sum({reg_abs_err_sum}) / nullIf(sum({reg_naive_abs_err_sum}), 0)"),
+    ("score", "reg_entry_pos", "sum({reg_entry_tp}) + sum({reg_entry_fn})"),
+    ("score", "reg_entry_recall", "sum({reg_entry_tp}) / nullIf(sum({reg_entry_tp}) + sum({reg_entry_fn}), 0)"),
+    ("score", "reg_entry_precision", "sum({reg_entry_tp}) / nullIf(sum({reg_entry_tp}) + sum({reg_entry_fp}), 0)"),
     *[c for it in ITEMS for c in (
         ("score", f"recall_{it}",
          f"sumIf({{tp}}, {{item}} = '{it}') / nullIf(sumIf({{tp}} + {{fn}}, {{item}} = '{it}'), 0)"),
@@ -577,6 +588,23 @@ def e_model() -> dict:
         sort=("e-run-at", "DESC"),
         sub="실제 진입 = 모델이 본 굴뚝 중 60분 안에 90% 진입(잡음+놓침). 모델 밖(상태 이상·이력 부족) 진입은 아래 그래프",
     )
+    reg = table(
+        "e-reg", "회귀 슬롯 채점 (60분 뒤 비율 예측, 기간 합계)",
+        [dim("e-reg-slot", s, "slot"), dim("e-reg-model", s, "model_id")],
+        [num("e-reg-n", s, "reg_n"), num("e-reg-mae", s, "reg_mae", places=2),
+         num("e-reg-naive", s, "reg_naive_mae", places=2), num("e-reg-gain", s, "reg_gain", fmt="pct", places=1),
+         num("e-reg-rmse", s, "reg_rmse", places=2), num("e-reg-bias", s, "reg_bias", places=2),
+         num("e-reg-pos", s, "reg_entry_pos"), num("e-reg-tp", s, "reg_entry_tp"), num("e-reg-fp", s, "reg_entry_fp"),
+         num("e-reg-recall", s, "reg_entry_recall", fmt="pct", places=1),
+         num("e-reg-precision", s, "reg_entry_precision", fmt="pct", places=1)],
+        {"e-reg-slot": "슬롯", "e-reg-model": "모델", "e-reg-n": "채점 행", "e-reg-mae": "MAE (%p)",
+         "e-reg-naive": "기준선 MAE", "e-reg-gain": "기준선 대비 개선", "e-reg-rmse": "RMSE", "e-reg-bias": "편향",
+         "e-reg-pos": "실제 진입", "e-reg-tp": "잡음", "e-reg-fp": "헛경보", "e-reg-recall": "진입 재현율",
+         "e-reg-precision": "진입 정밀도"},
+        sort=("e-reg-slot", "ASC"),
+        sub=("기준선 = '60분 뒤에도 지금 비율 그대로'. 개선이 0% 이하면 모델이 쓸모없다. 편향 > 0이면 높게 예측. "
+             "진입 칸은 지금 90% 미만인 행에서 예측 ≥ 90을 경고로 본 값(분류와 같은 조건). *_reg = 직접, *_delta_reg = 변화량, 판정에는 직접만"),
+    )
     trend = line("e-trend", "날짜별 재현율", dim("e-tr-date", s, "measured_date", date="DAY"),
                  [num("e-tr-recall", s, "recall", fmt="pct", places=0)], color=dim("e-tr-item", s, "item"),
                  target=(0.7, "목표(안) 70%"))
@@ -608,8 +636,8 @@ def e_model() -> dict:
     )
     return sheet("e", "E · 모델", head,
                  [cards("nox"), cards("sox"), [(summary, 36)], [(per_run, 24), (trend, 12)],
-                  [(coverage, 36)], [(cases, 36)]],
-                 [4, 4, 6, 10, 7, 12])
+                  [(reg, 36)], [(coverage, 36)], [(cases, 36)]],
+                 [4, 4, 6, 10, 7, 7, 12])
 
 
 def definition() -> dict:
