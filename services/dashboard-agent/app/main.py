@@ -247,6 +247,8 @@ def _record_card_turn(conn, user: dict, req: CardRequest, prep, out: dict, ms: i
         return
     cid, state, _ = opened
     args = (req.plan or {}).get("args") or {}
+    if not isinstance(args, dict):  # 모양이 잘못된 요청(12-04 점검: 500)
+        args = {}
     chosen = {"id": args.get("target"), "label": req.summary} if req.source == "pick" else None
     ev = summarize_answer({"result": out["result"], "plan": {"card": prep.tool or prep.card, "args": args}, "next": out.get("next"),
                            "plans": [{"tool": prep.tool, "args": dict(prep.args)}] if prep.engine == "db" else []}, route="card", chosen=chosen)
@@ -327,6 +329,44 @@ def get_bedrock():
         # 실패하면 chat이 안내 문장(또는 받은 결과 + 사과)으로 답하고, 질문 전체는 AGENT_TIME_BUDGET 안에서 끝낸다(ALB 대기 한도 120초)
         _bedrock_client = boto3.client("bedrock-runtime", region_name="ap-northeast-2", config=Config(read_timeout=15, connect_timeout=5, retries={"max_attempts": 2, "mode": "adaptive"}))
     return _bedrock_client
+
+
+class ReportAiRequest(BaseModel):
+    """리포트 PDF의 AI 요약 재료: 화면이 이미 받은 리포트 숫자(굴뚝 행·수신률·전날 대비)."""
+
+    target: str | None = None
+    period_label: str | None = None
+    as_of: str | None = None
+    reception: dict = {}
+    change: dict = {}
+    rows: list[dict] = []
+
+
+def _model_id() -> str:
+    return "local-bridge" if os.environ.get("AGENT_LOCAL_BRIDGE_DIR") else (os.environ.get("AGENT_MODEL_ID") or "global.anthropic.claude-haiku-4-5-20251001-v1:0")
+
+
+@app.post("/agent/report/ai")
+def report_ai(req: ReportAiRequest, user: CurrentUser, conn: Annotated[object, Depends(get_conn)], bedrock: Annotated[object, Depends(get_bedrock)]) -> dict:
+    """PDF 'AI 요약' 상자(spec 322). 10초 안에 숫자 확인을 통과한 요약만 status=ok, 아니면 failed(PDF는 한 줄 상자). 예측은 판정 표에서."""
+    from app import ratelimit
+    from app.activity_log import emit
+    from app.conversation_store import store_enabled
+    from app.pricing import cost_usd_est
+    from app.report_ai import summarize
+    from app.tools.core import PsycopgDb
+
+    sub = user.get("sub")
+    limited = ratelimit.check(sub, conn, _now_kst(), use_db=store_enabled(sub))
+    if limited:
+        return {"status": "failed", "summary": "", "forecasts": {}, "error": "호출 상한"}
+    t0 = time.perf_counter()
+    out = summarize(req.model_dump(), PsycopgDb(conn), bedrock, _model_id(), _now_kst())
+    tok = out.get("_tokens") or {}
+    emit("agent_report_ai", sub=sub, status=out["status"], error=out.get("error") or None, n_stacks=len(req.rows), facts_chars=out.get("_facts_chars"),
+         tokens_in=tok.get("in"), tokens_out=tok.get("out"), cost_usd_est=cost_usd_est(tok.get("in", 0), tok.get("out", 0)), bad_numbers=out.get("_bad"),
+         ms=int((time.perf_counter() - t0) * 1000))
+    return {k: v for k, v in out.items() if not k.startswith("_")}
 
 
 @app.post("/agent/ask")
