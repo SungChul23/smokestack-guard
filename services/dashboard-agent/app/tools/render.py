@@ -75,7 +75,7 @@ def _value_lines(r: ToolResult) -> list[str]:
     if measure == "ratio":
         return [f"{item}의 {period} 허용기준 대비 최대 {_n(s['max_ratio_pct'], 1)}%, 평균 {_n(s['mean_ratio_pct'], 1)}%입니다. {_counts(s)}"]
     if measure == "peak_time":
-        same = f" 같은 값이 {s['n_same']}칸 있어 가장 이른 시각을 보여 드립니다." if s.get("n_same", 1) > 1 else ""
+        same = f" 같은 값이 {s['n_same']}칸 있어 가장 이른 시각을 보여 드립니다." if (s.get("n_same") or 1) > 1 else ""
         return [f"{item}의 {period} 가장 높은 값은 {_n(s['value'])} ppm이고 {_t(s.get('at'))}에 나왔습니다.{same} {_counts(s)}", _standard(s)]
     return [f"{item}의 {period} {_WORD.get(measure, '')}은 {_n(s['value'])} ppm입니다. {_counts(s)}", _standard(s)]
 
@@ -116,7 +116,7 @@ def _peak_line(name: str, p: dict, single: bool) -> str:
     if p["value"] is None:
         return f"{name}는 정상 값이 없어 최고값을 계산하지 못했습니다."
     where = "" if single else f" {p['subject']}에서"
-    same = f" 같은 값이 {p['n_same']}칸이라 가장 이른 시각을 적었습니다." if p.get("n_same", 1) > 1 else ""
+    same = f" 같은 값이 {p['n_same']}칸이라 가장 이른 시각을 적었습니다." if (p.get("n_same") or 1) > 1 else ""
     return f"{name} 최고값은 {_n(p['value'])} ppm이고{where} {_t(p['at'])}에 나왔습니다.{same}"
 
 
@@ -201,7 +201,7 @@ def _report_short(r: ToolResult) -> list[str]:
         if p["value"] is None:
             return f"{_NAMES[i]} 값 없음"
         where = f"{p['subject']}, " if with_subject else ""
-        same = f", 같은 값 {p['n_same']}칸" if p.get("n_same", 1) > 1 else ""
+        same = f", 같은 값 {p['n_same']}칸" if (p.get("n_same") or 1) > 1 else ""
         return f"{_NAMES[i]} {_n(p['value'])} ppm({where}{_t(p['at'])}{same})"
 
     def prev_rate() -> str:

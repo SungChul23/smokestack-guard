@@ -20,6 +20,12 @@ MIN_PEERS = 3  # 같은 지역 비교는 비교 대상(자기 포함)이 이 수
 
 
 # ── 비교 ──────────────────────────────────────────────────────
+def _cmp_title(sa: Scope, sb: Scope, item: str, measure: str) -> str:
+    """제목에 대상 이름(12-04 점검: 'NOx 평균 비교'만 나와 어느 굴뚝인지 몰랐다). 같은 굴뚝 두 기간이면 이름 하나, 두 굴뚝이면 'A vs B'."""
+    who = sa.label if sa.label == sb.label else f"{sa.label} vs {sb.label}"
+    return f"{who} {ITEM_LABEL[item]} {CMP_MEASURES[measure]} 비교"
+
+
 def compare_values(db: Db, item: str, measure: str, a: tuple[Scope, Period], b: tuple[Scope, Period], as_of: datetime | None) -> ToolResult:
     """A와 B 두 값(굴뚝·기간 조합)을 같은 집계로 나란히 보인다. 차이는 B − A다."""
     _check_item(item)
@@ -39,7 +45,7 @@ def compare_values(db: Db, item: str, measure: str, a: tuple[Scope, Period], b: 
     diff_pct = None if diff is None or not vals["A"] else round(100 * diff / vals["A"], 1)
     summary = {"measure": measure, "value_a": vals["A"], "value_b": vals["B"], "diff": diff, "diff_pct": diff_pct, "same_target": a[0].stack_key == b[0].stack_key}
     res = ToolResult(
-        "compare", "ok" if any(v is not None for v in vals.values()) else "empty", f"{ITEM_LABEL[item]} {CMP_MEASURES[measure]} 비교",
+        "compare", "ok" if any(v is not None for v in vals.values()) else "empty", _cmp_title(a[0], b[0], item, measure),
         [col("label", "구분"), col("subject", "굴뚝"), col("period", "기간"), col("value", CMP_MEASURES[measure], "ppm"), col("ratio_pct", "기준 대비", "%"), col("n_used", "사용"), col("n_excluded", "제외")],
         rows, summary, _meta(item, None, as_of), notices=notices,
     )

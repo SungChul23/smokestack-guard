@@ -61,4 +61,5 @@ def follow_up(result: ToolResult, prep: cat_.Prepared, seen: set[str] | frozense
                 return f"{name} 굴뚝 {code}" if code else name
         return str(args.get("name") or "")
 
-    return cat_.pick_next(prep, list(result.rows or []), dict(result.summary or {}), seen, row_target=row_target, same_subject=same_subject)
+    # summary._status: 결과 상태(비었는지)도 규칙 조건으로 쓸 수 있게 한다(12-04 점검: 빈 결과는 다음 카드가 없어 막다른 길)
+    return cat_.pick_next(prep, list(result.rows or []), {**dict(result.summary or {}), "_status": result.status}, seen, row_target=row_target, same_subject=same_subject)

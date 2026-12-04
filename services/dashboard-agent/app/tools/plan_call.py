@@ -84,6 +84,12 @@ def _favorite_site_ids(db: Db, favorites: list[str]) -> list[str]:
     return sorted(sites)
 
 
+def _short(text: str, n: int = 30) -> str:
+    """입력을 되돌려 보일 때 길이 제한(12-04 점검: 300자 이름이 그대로 화면에)."""
+    t = " ".join(str(text).split())
+    return t if len(t) <= n else t[: n - 1] + "…"
+
+
 def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | ToolResult:
     """want: stack(굴뚝 하나가 꼭 필요) | site(사업장 하나) | any(전국·지역·즐겨찾기 포함)"""
     kind = str(args.get("scope") or "")
@@ -92,10 +98,15 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
     if kind in ("stack_selected", "stack_named", "site_selected", "site_named", "") and target:
         # 화면이 고른 대상, 또는 카드로 후보 중 하나를 고른 뒤 다시 보낸 대상(식별자)
         t = str(target)
+        if ":" in t and kind == "site_selected" and want != "stack":  # 사업장 범위에 굴뚝 id가 온 경우(꼬리물기·후보): 그 굴뚝의 사업장으로(12-04 점검: 500)
+            t = t.split(":", 1)[0]
         if ":" in t:
             sid, code = t.split(":", 1)
             key = stack_key_of(db, sid, code)
             if key is None:
+                name = _site_name(db, sid)
+                if name:  # 사업장은 있는데 번호가 없다: 막다른 안내 대신 그 사업장의 굴뚝 후보(12-04 점검)
+                    return _stack_options(db, tool, sid, name, site_screen_codes(db, sid), f"{name}에 {code}번 굴뚝이 없습니다. 굴뚝을 골라 주십시오.")
                 return ToolResult(tool, "error", notices=["선택한 굴뚝을 찾을 수 없습니다. 다시 선택해 주십시오."])
             return Scope("stack", f"{_site_name(db, sid)} 굴뚝 {code}", stack_key=key)
         name = _site_name(db, t)
@@ -116,7 +127,7 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
         pick = exact if len(exact) == 1 else (found if len(found) == 1 else None)
         if pick is None:
             if not found:
-                return ToolResult(tool, "error", notices=[f"'{name}'에 맞는 사업장을 찾지 못했습니다. 이름의 일부만 입력해도 찾습니다."])
+                return ToolResult(tool, "error", notices=[f"'{_short(name)}'에 맞는 사업장을 찾지 못했습니다. 이름의 일부만 입력해도 찾습니다."])
             return _needs(tool, "target", "어느 사업장입니까?", [_site_option(s) for s in found])
         s = pick[0]
         if want == "stack" or kind == "stack_named":
@@ -137,7 +148,7 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
         _, sp = sc.sql()  # 지역 조건의 바인딩 값(별칭 적용: 충북 → 충청북도)
         n = db.query("SELECT count(*) AS n FROM ref.site si WHERE si.region_sido LIKE %s OR si.region_sigungu LIKE %s", sp)[0]["n"]
         if not n:
-            return ToolResult(tool, "error", notices=[f"'{region}' 지역의 사업장을 찾지 못했습니다. 시·도 또는 시·군·구 이름으로 입력해 주십시오."])
+            return ToolResult(tool, "error", notices=[f"'{_short(region)}' 지역의 사업장을 찾지 못했습니다. 시·도 또는 시·군·구 이름으로 입력해 주십시오."])
         return sc
     if kind == "national":
         return Scope("national", "전국")
@@ -149,21 +160,42 @@ def _site_name(db: Db, site_id: str) -> str:
     return rows[0]["display_name"] if rows else ""
 
 
+MAX_STACK_OPTIONS = 10  # 후보 버튼 상한(12-04 점검: 굴뚝이 많은 사업장은 버튼이 화면을 채웠다)
+
+
+def _stack_options(db: Db, tool: str, site_id: str, name: str, pairs: list[tuple[str, str]], lead: str) -> ToolResult:
+    """사업장의 굴뚝 후보. 많으면 지금 비율이 높은 순 상위 MAX_STACK_OPTIONS개만, 번호로 바로 묻는 법을 함께 알린다."""
+    if len(pairs) > MAX_STACK_OPTIONS:
+        ratio = {r["stack_key"]: r["ratio_pct"] for r in db.query(
+            """SELECT DISTINCT ON (stack_key) stack_key, ratio_pct FROM obs.measurement_30m
+               WHERE stack_key = ANY(%s) AND measured_at >= (SELECT max(measured_at) FROM obs.measurement_30m) - interval '2 hours'
+               ORDER BY stack_key, measured_at DESC""", [[k for _, k in pairs]])}
+        def natural(code: str) -> tuple:  # '2' < '10' < '15-2'
+            return tuple(int(x) if x.isdigit() else x for x in code.replace("-", " ").split())
+
+        top = sorted(pairs, key=lambda p: (ratio.get(p[1]) is None, -(ratio.get(p[1]) or 0), natural(p[0])))[:MAX_STACK_OPTIONS]
+        lead = (f"{lead} 굴뚝이 {len(pairs)}개라 지금 비율이 높은 {len(top)}개만 보여 드립니다. "
+                f"다른 굴뚝은 번호로 물어 주십시오(예: '{name} {pairs[0][0]}번').")
+        pairs = top
+    return _needs(tool, "target", lead, [{"id": f"{site_id}:{c}", "label": f"굴뚝 {c}"} for c, _ in pairs])
+
+
 def _stack_of_site(db: Db, tool: str, site_id: str, name: str, code: str | None, codes: list[str] | None = None) -> Scope | ToolResult:
-    codes = [c for c, _ in site_screen_codes(db, site_id)]  # 화면과 같은 번호(겹치면 '-2'). 넘겨받은 목록은 원래 번호라 겹침을 구분하지 못한다
+    pairs = site_screen_codes(db, site_id)  # 화면과 같은 번호(겹치면 '-2'). 넘겨받은 목록은 원래 번호라 겹침을 구분하지 못한다
+    codes = [c for c, _ in pairs]
     if code is None:
         if len(codes) == 1:
             code = codes[0]
         elif not codes:
             return ToolResult(tool, "error", notices=[f"{name}에 연결된 굴뚝이 없습니다."])
         else:
-            return _needs(tool, "target", f"{name}의 어느 굴뚝입니까?", [{"id": f"{site_id}:{c}", "label": f"굴뚝 {c}"} for c in codes])
+            return _stack_options(db, tool, site_id, name, pairs, f"{name}의 어느 굴뚝입니까?")
     twins = [c for c in codes if c == code or c.startswith(f"{code}-")]
     if len(twins) > 1 and "-" not in code:  # 같은 번호가 둘 이상(운영 4곳): 짐작하지 않고 고르게 한다. 정식 이름(맥락의 '굴뚝 1')은 대화 쪽이 id로 먼저 잇는다
         return _needs(tool, "target", f"{name}에는 {code}번 굴뚝이 {len(twins)}개 있습니다. 어느 굴뚝입니까?", [{"id": f"{site_id}:{c}", "label": f"굴뚝 {c}"} for c in twins])
     key = stack_key_of(db, site_id, code)
     if key is None:
-        return _needs(tool, "target", f"{name}에 {code}번 굴뚝이 없습니다. 굴뚝 번호를 선택해 주십시오.", [{"id": f"{site_id}:{c}", "label": f"굴뚝 {c}"} for c in codes])
+        return _stack_options(db, tool, site_id, name, pairs, f"{name}에 {code}번 굴뚝이 없습니다. 굴뚝 번호를 선택해 주십시오.")
     return Scope("stack", f"{name} 굴뚝 {code}", stack_key=key)
 
 
@@ -195,7 +227,8 @@ def _card_value(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_rank(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
-    return q.rank_stacks(ctx.db, scope, _item(a), _period(ctx, a, "yesterday"), str(a.get("measure") or "max"), "value", str(a.get("direction") or "high"), int(a.get("top_n") or 5), _asof(ctx))
+    metric = "ratio" if a.get("metric") == "ratio" else "value"  # '비율 높은 곳'은 기준 대비 % 순(12-04 운영: ppm 순으로 답함)
+    return q.rank_stacks(ctx.db, scope, _item(a), _period(ctx, a, "yesterday"), str(a.get("measure") or "max"), metric, str(a.get("direction") or "high"), int(a.get("top_n") or 5), _asof(ctx))
 
 
 def _card_site_view(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -402,7 +435,7 @@ def _h(fn: Callable[..., ToolResult], want: str | None, *extra: str) -> Handler:
 HANDLERS: dict[str, Handler] = {
     "attention": _h(_card_attention, "any", "pollutant", "condition", "threshold", "period", "date"),
     "value": _h(_card_value, "stack", "pollutant", "period", "date", "measure"),
-    "rank": _h(_card_rank, "any", "pollutant", "period", "date", "measure", "direction", "top_n"),
+    "rank": _h(_card_rank, "any", "pollutant", "period", "date", "measure", "direction", "top_n", "metric"),
     "site_view": _h(_card_site_view, "site", "pollutant", "period", "measure"),
     "gaps": _h(_card_gaps, "stack", "pollutant", "period", "date"),
     "reception": _h(_card_reception, "any", "pollutant", "period", "view"),
@@ -438,6 +471,9 @@ CARD_ONLY: dict[str, Handler] = {
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}
 
 
+SLOW_QUERY = "조회가 오래 걸려 멈췄습니다. 범위를 좁혀(굴뚝 하나·지역·짧은 기간) 다시 물어 주십시오."
+
+
 def run_tool(tool: str, args: dict[str, Any], ctx: Ctx) -> ToolResult:
     """도구 하나를 실행한다. 모르는 도구·칸은 PlanError, 범위·기간 문제는 사용자에게 보일 결과로 돌려준다."""
     if not isinstance(args, dict):
@@ -457,6 +493,13 @@ def run_tool(tool: str, args: dict[str, Any], ctx: Ctx) -> ToolResult:
         return h.fn(ctx, args, scope)
     except (PeriodError, PlanError) as e:
         return ToolResult(tool, "error", notices=[str(e)])
+    except ValueError as e:  # 도구가 사용자에게 보일 말로 거절한 것(예: '사업장 하나를 정해야 합니다'). 500 대신 안내로
+        msg = str(e)
+        return ToolResult(tool, "error", notices=[msg if re.search(r"[가-힣]", msg) else "이 조건으로는 조회할 수 없습니다. 범위·기간을 바꿔 주십시오."])
+    except Exception as e:
+        if type(e).__name__ == "QueryCanceled":  # DB 조회 시간 상한(app/db.py statement_timeout)
+            return ToolResult(tool, "error", notices=[SLOW_QUERY])
+        raise
 
 
 def run_plan(plan: dict[str, Any], ctx: Ctx) -> ToolResult:

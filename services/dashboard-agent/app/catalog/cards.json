@@ -1,6 +1,6 @@
 {
   "$comment": "카드 카탈로그(유일한 원본). 화면(web-v2 agent/cards/cards.json은 이 파일의 복사본)·서버 검증(app/tools/catalog.py)·문서(scripts/gen_card_doc.py)가 모두 이 파일만 읽는다. 고친 뒤에는 version을 올리고 scripts/sync_catalog.sh로 화면에 복사한다.",
-  "version": "2026-12-04.2",
+  "version": "2026-12-04.3",
 
   "slots": {
     "scope": {
@@ -592,6 +592,8 @@
       { "if": {}, "card": "compare", "args": { "compare_by": "period", "period_a": "yesterday", "period_b": "today", "measure": "mean" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 어제와 비교", "reason": "어제와 비교" }
     ],
     "trend": [
+      { "if": { "summary._status": "eq:empty", "arg.period": "in:today|yesterday|h24|h72|date" }, "card": "gaps", "args": {}, "keep": ["scope", "name", "target", "pollutant", "period", "date"], "target": "same", "title": "{subject} {period} 빈 구간과 원인", "reason": "그릴 관측이 없습니다. 왜 비었는지(점검·통신·미수신)" },
+      { "if": { "summary._status": "eq:empty" }, "card": "gaps", "args": { "period": "h72" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 최근 3일 빈 구간과 원인", "reason": "그릴 관측이 없습니다. 왜 비었는지(점검·통신·미수신)" },
       { "if": { "summary.max_ratio_pct": "gte:100" }, "card": "exceed", "args": { "show": "count", "period": "month" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 이번 달 초과 이력", "reason": "기준을 넘은 적이 있습니다. 처음인지, 반복인지" },
       { "if": { "summary.max_ratio_pct": "gte:90" }, "card": "value", "args": { "measure": "margin", "period": "latest" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 지금 기준까지 여유", "reason": "기준에 가까웠습니다. 지금은 얼마나 남았는지" }
     ],
@@ -610,6 +612,8 @@
       { "if": { "rows": "gte:1", "arg.show": "eq:stacks" }, "card": "stack_summary", "args": {}, "keep": ["pollutant"], "target": "rowMax", "rowMax": "max_ratio_pct", "title": "{subject} 한 장 요약", "reason": "이 사업장에서 기준 대비가 가장 높은 굴뚝" }
     ],
     "device_suspect": [
+      { "if": { "summary._status": "eq:empty", "arg.period": "in:today|yesterday|h24|h72|date" }, "card": "gaps", "args": {}, "keep": ["scope", "name", "target", "pollutant", "period", "date"], "target": "same", "title": "{subject} {period} 빈 구간과 원인", "reason": "점검할 정상 값이 없습니다. 왜 비었는지" },
+      { "if": { "summary._status": "eq:empty" }, "card": "gaps", "args": { "period": "h72" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 최근 3일 빈 구간과 원인", "reason": "점검할 정상 값이 없습니다. 왜 비었는지" },
       { "if": { "summary.n_flags": "gt:0" }, "card": "rules_quick", "args": { "subject": "calibration" }, "keep": [], "title": "규정 바로 보기: 교정·점검 기준", "reason": "점검 기준 확인" }
     ],
     "exceed": [

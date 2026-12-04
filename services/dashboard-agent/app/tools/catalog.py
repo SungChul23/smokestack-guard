@@ -140,15 +140,15 @@ def check(cat: Catalog, card: dict, args: dict) -> list[str]:
         v = args.get(cs["slot"])
         if _empty(v):
             if cs.get("required"):
-                problems.append(f"{d['label']}을(를) {'선택' if d['type'] in ('enum', 'time30') else '입력'}해 주십시오.")
+                problems.append(f"{d['label']}{josa(d['label'], '을를')} {'선택' if d['type'] in ('enum', 'time30') else '입력'}해 주십시오.")
             continue
         t = d["type"]
         if t in ("enum", "time30"):
             c = next((x for x in choices_of(cat, cs) if x["id"] == str(v)), None)
             if c is None:
-                problems.append(f"{d['label']}의 값이 올바르지 않습니다.")
+                problems.append(f"'{d['label']}' 값이 올바르지 않습니다.")
             elif c.get("ready") is False:
-                problems.append(f"{d['label']}: {c['label']}은(는) {c.get('whyNot') or '아직 쓸 수 없습니다'}.")
+                problems.append(f"{c['label']}{josa(c['label'], '은는')} 아직 볼 수 없습니다({c.get('whyNot') or '준비 중'}).")
         elif t == "number":
             try:
                 n = float(v)
@@ -157,11 +157,11 @@ def check(cat: Catalog, card: dict, args: dict) -> list[str]:
             lo, hi = d.get("min"), d.get("max")
             if n != n or (lo is not None and n < lo) or (hi is not None and n > hi):  # n != n: NaN
                 rng = f"{lo}~{hi} 사이" if lo is not None and hi is not None else (f"{lo} 이상" if lo is not None else "숫자")
-                problems.append(f"{d['label']}은(는) {rng}의 숫자여야 합니다.")
+                problems.append(f"{d['label']}{josa(d['label'], '은는')} {rng}의 숫자여야 합니다.")
         elif t == "date" and not _DATE.match(str(v)):
-            problems.append(f"{d['label']}은(는) YYYY-MM-DD 형식이어야 합니다.")
+            problems.append(f"{d['label']}{josa(d['label'], '은는')} YYYY-MM-DD 형식이어야 합니다.")
         elif t == "datetime" and not _DATETIME.match(str(v)):
-            problems.append(f"{d['label']}은(는) 날짜와 시각이어야 합니다.")
+            problems.append(f"{d['label']}{josa(d['label'], '은는')} 날짜와 시각이어야 합니다.")
     for rule in card.get("rules", []):
         if all(str(args.get(k, "")) in ids for k, ids in rule["if"].items()):
             if any(str(args.get(k, "")) not in ids for k, ids in rule["require"].items()):
@@ -193,6 +193,18 @@ def route(card: dict, args: dict) -> tuple[str | None, dict]:
             tool = hit["tool"]
             out.update(hit.get("args", {}))
     return tool, out
+
+
+def josa(word: str, pair: str) -> str:
+    """받침에 맞는 조사(을를·은는·이가). 마지막 글자가 한글이 아니면(괄호·영문) 앞의 한글로 본다. 12-04 점검: '날짜을(를)'."""
+    word = re.sub(r"\s*\([^)]*\)\s*$", "", str(word)) or str(word)  # '먼지(TSP)' → '먼지'
+    for ch in reversed(word):
+        code = ord(ch) - 0xAC00
+        if 0 <= code <= 11171:
+            return pair[0] if code % 28 else pair[1]
+        if ch.isalnum():
+            return pair[0] + "(" + pair[1] + ")"
+    return pair[0] + "(" + pair[1] + ")"
 
 
 def prepare(plan: dict, cat: Catalog | None = None) -> Prepared:
