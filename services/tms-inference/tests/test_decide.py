@@ -139,3 +139,20 @@ def test_partial_history_row_with_model_result_is_not_held():
     rows = decide.decide_rows(rules, [partial, no_model], p)
     assert (rows[0]["stage"], rows[0]["rule"], rows[0]["entry_prob_60m"]) == ("정상", "normal", 0.7)  # v1: 모델 결과가 있으면 보류 아님
     assert (rows[1]["stage"], rows[1]["rule"]) == ("판단 보류", "insufficient_history")           # 모델 결과 없으면 그대로 보류
+
+
+def test_delta_slot_is_recorded_but_does_not_set_pred():
+    """변화량 회귀(nox_delta_reg)는 model_ids에만 남고, 판정 행의 pred_ratio_60m은 직접 회귀(nox_reg) 값이다."""
+    p = {**preds("nox_reg", "N6.3-R", **{"1": 85.0}), **preds("nox_delta_reg", "N6.2-R", **{"1": 95.0})}
+    v = decide.model_values(p)[("서울|공장|1", "nox", T)]
+    assert v["pred_ratio_60m"] == 85.0
+    assert v["model_ids"] == {"nox_reg": "N6.3-R", "nox_delta_reg": "N6.2-R"}
+    only_delta = decide.model_values(preds("nox_delta_reg", "N6.2-R", **{"1": 95.0}))[("서울|공장|1", "nox", T)]
+    assert only_delta["pred_ratio_60m"] is None
+
+
+def test_slot_kind_uses_suffix():
+    assert common.slot_kind("nox_clf") == "clf"
+    assert common.slot_kind("sox_delta_reg") == "reg" and common.slot_kind("nox_reg") == "reg"
+    with pytest.raises(ValueError):
+        common.slot_kind("nox_delta")

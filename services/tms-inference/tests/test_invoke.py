@@ -197,3 +197,16 @@ def test_partial_batch_failure_keeps_complete_results(fake_s3, monkeypatch):
     info = out["slots"]["sox_clf"]
     assert info["status"] == "ok" and info["partial_status"] == "failed" and "history" in info["partial_error"]
     assert len(common.get_json(fake_s3, *common.split_uri(info["uri"]))["predictions"]) == 1
+
+
+def test_delta_reg_slot_sends_regression_rows_in_parallel(fake_s3, monkeypatch):
+    """변화량 슬롯도 회귀처럼 90% 이상 행까지 보낸다(분류만 90 미만). 6슬롯이 각자 엔드포인트로 호출된다."""
+    six = {s: {"item": common.SLOTS[s], "endpoint": "tms-inference-" + s.replace("_", "-")} for s in common.SLOTS}
+    monkeypatch.setenv("SLOTS", json.dumps(six))
+    rows = [row(1, ratio=95.0), row(2, ratio=50.0), row(3, item="sox")]
+    rt = FakeRuntime()
+    out = invoke.handler({"run_id": RUN, "features_uri": _features(fake_s3, rows)}, s3=fake_s3, runtime=rt,
+                         sleep=lambda s: None)
+    assert set(out["slots"]) == set(common.SLOTS) and out["result"] == "ok"
+    assert out["slots"]["nox_delta_reg"]["rows"] == 2 and out["slots"]["nox_clf"]["rows"] == 1
+    assert {e for e, _ in rt.calls} == {v["endpoint"] for v in six.values()}

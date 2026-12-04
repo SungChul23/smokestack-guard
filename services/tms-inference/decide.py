@@ -79,12 +79,16 @@ def model_values(predictions: dict[str, dict]) -> dict[tuple, dict]:
     분류 슬롯은 확률만, 회귀 슬롯은 예측값만 쓴다. 그 밖의 칸(단계 등)은 보지 않는다."""
     out: dict[tuple, dict] = {}
     for slot, body in predictions.items():
-        kind = slot.split("_")[1]
+        kind = common.slot_kind(slot)
         field = "entry_prob_60m" if kind == "clf" else "pred_ratio_60m"
+        # 판정 행에는 물질마다 값이 하나다: 분류는 {item}_clf, 회귀는 직접 회귀 {item}_reg만.
+        # 다른 회귀 슬롯(변화량 {item}_delta_reg 등)은 예측 기록(ml.prediction)과 채점에만 쓴다.
+        primary = slot == f"{common.SLOTS[slot]}_{kind}"
         for p in body.get("predictions", []):
             key = (p["stack_key"], p["item"], p["measured_at"])
             v = out.setdefault(key, {"entry_prob_60m": None, "pred_ratio_60m": None, "model_ids": {}})
-            v[field] = common.num(p.get(field))
+            if primary:
+                v[field] = common.num(p.get(field))
             v["model_ids"][slot] = body.get("model_id")
     return out
 
