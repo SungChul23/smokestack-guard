@@ -117,6 +117,15 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
         return Scope("site", name, site_ids=[t])
     if kind in ("stack_selected", "site_selected"):
         return ToolResult(tool, "error", notices=["지도에서 굴뚝(또는 사업장)을 먼저 선택해 주십시오."])
+    if kind == "sites_named" and want == "any":  # '모든 하이닉스'·'포스코 전부': 이름이 맞는 사업장 전부(최대 40곳, 2026-12-05)
+        raw = str(args.get("name") or "").replace("(사업장)", "").strip()
+        name, _code = split_name_code(raw)
+        found = find_sites(db, name, limit=40) if name else []
+        if not found:
+            return ToolResult(tool, "error", notices=[f"'{_short(name or raw)}'에 맞는 사업장을 찾지 못했습니다. 이름의 일부만 입력해도 찾습니다."])
+        return Scope("sites", f"'{_short(name)}' 사업장 {len(found)}곳", site_ids=[s["site_id"] for s in found])
+    if kind == "sites_named":
+        kind = "site_named"  # 사업장 하나가 필요한 도구: 보통 이름처럼(여럿이면 후보)
     if kind in ("stack_named", "site_named"):
         raw = str(args.get("name") or "").replace("(사업장)", "").strip()  # 맥락의 사업장 표시('○○(사업장)')를 그대로 쓴 경우
         if not raw:
@@ -295,7 +304,7 @@ def _card_status_help(ctx: Ctx, a: dict, _scope: Scope | None) -> ToolResult:
 
 
 def _card_signal(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
-    return q.signal(ctx.db, scope, _item(a), _period(ctx, a, "latest"), _asof(ctx))
+    return q.signal(ctx.db, scope, _item(a), _period(ctx, a, "latest"), _asof(ctx), group_by=str(a.get("group_by") or "status"))
 
 
 def _card_exceed_history(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -307,9 +316,8 @@ def _card_exceed_duration(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_excluded(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
-    if scope.kind not in ("stack", "site", "sites"):
-        return ToolResult("excluded", "error", notices=["이 카드는 굴뚝 하나 또는 사업장을 정해야 합니다."])
-    return q.excluded(ctx.db, scope, _item(a), _period(ctx, a, "yesterday"), _asof(ctx))
+    """상태 코드·값 없음 칸. 전국·지역도 된다(굴뚝별 칸 수 순, 2026-12-05)."""
+    return q.excluded(ctx.db, scope, _item(a), _period(ctx, a, "yesterday"), _asof(ctx), status=a.get("status") or None, group_by=a.get("group_by") or None)
 
 
 def _card_compare(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -455,10 +463,10 @@ HANDLERS: dict[str, Handler] = {
 # 카드 전용 도구: 화면 카드로만 실행하고 모델이 고르는 도구 목록(llm_schema)에는 넣지 않는다.
 # (목록에 넣으면 캐시된 프롬프트와 도구 선택 정확도가 바뀌어 평가를 다시 해야 한다. 자유 입력에 열 때 평가 후 옮긴다.)
 CARD_ONLY: dict[str, Handler] = {
-    "signal": _h(_card_signal, "any", "pollutant", "period", "date"),
+    "signal": _h(_card_signal, "any", "pollutant", "period", "date", "group_by"),
     "exceed_history": _h(_card_exceed_history, "any", "pollutant", "period", "date"),
     "exceed_duration": _h(_card_exceed_duration, "stack", "pollutant", "period", "date"),
-    "excluded": _h(_card_excluded, "any", "pollutant", "period", "date"),
+    "excluded": _h(_card_excluded, "any", "pollutant", "period", "date", "status", "group_by"),
     "compare": _h(_card_compare, "stack", "pollutant", "compare_by", "name_b", "target_b", "period_a", "date_a", "period_b", "date_b", "period", "date", "measure"),
     "overnight": _h(_card_overnight, "any", "pollutant", "since"),
     "region_compare": _h(_card_region_compare, "site", "pollutant", "period", "date"),

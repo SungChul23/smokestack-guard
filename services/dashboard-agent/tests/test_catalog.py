@@ -146,6 +146,7 @@ def test_llm_tool_list_unchanged():
     # 2026-12-03 갱신: date 설명을 '[날짜표]에서 고른다'로(실제 Haiku가 지난주 화요일을 틀림, 날짜표는 chat._context_block).
     # 2026-12-03 갱신: 카드 전용 목록(request_form 설명)에 AI 판정 카드(forecast·decision·alert_cause, spec 324)가 들어갔다.
     # 2026-12-04 갱신: period에 week(지난 7일), rank에 metric(value·ratio)을 더했다(운영 147턴: 일주일을 3일로 줄임, '비율'을 ppm 순으로 답함).
+    # 2026-12-05 갱신: scope에 sites_named(이름이 맞는 사업장 전부, '모든 하이닉스')를 더했다(범위가 any인 도구).
     # 도구 선택 정확도는 생성 문항으로 다시 재지 않는다 — 운영 질의 기록(spec 323)의 반응 신호로 본다.
     now = json.loads(json.dumps(build_tools(), ensure_ascii=False, sort_keys=True))
     before = json.loads((FIX / "llm_tools_snapshot.json").read_text(encoding="utf-8"))

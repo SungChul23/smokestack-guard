@@ -319,7 +319,8 @@ def test_excluded_counts_status_rows_but_not_missing_rows(pgdb):
     assert r.status == "ok" and r.summary["n_slots"] == 3 and r.rows[0]["minutes"] == 90  # 점검 3칸. 행이 없는 2칸은 gaps의 일이다
     site = run(pgdb, "excluded", {"scope": "site_named", "name": "다라화학", "pollutant": "nox", "period": "yesterday"})
     assert site.summary["n_slots"] == 48 and "48칸" in render(site)
-    assert run(pgdb, "excluded", {"scope": "national", "pollutant": "nox"}).status == "error"  # 전국은 받지 않는다
+    nat = run(pgdb, "excluded", {"scope": "national", "pollutant": "nox", "period": "yesterday"})  # 2026-12-05: 전국도 받는다(굴뚝별 칸 수 순)
+    assert nat.status == "ok" and nat.summary["group_by"] == "stack" and nat.rows[0]["slots"] == 48 and "다라화학" in nat.rows[0]["group"]
 
 
 # ── 2단계 뒷부분: 비교 · 밤새 변화 · 같은 지역 위치 · 측정기 이상 단서 ──────────────────

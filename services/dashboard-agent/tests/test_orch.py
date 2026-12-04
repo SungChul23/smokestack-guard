@@ -98,7 +98,7 @@ def test_fixed_plan_only_for_vague_whole_status():
 def test_every_call_is_at_most_about_a_tenth_of_the_single_prompt():
     sizes = size_report()
     assert sizes["supervisor"] < BASE * 0.02 and sizes["law"] < BASE * 0.03
-    assert max(sizes["data"], sizes["decision"]) < BASE * 0.13 and sizes["general"] < BASE * 0.15  # research 11 R2: 10~12% → 12-04 운영 보강(cannot·끊김·이름 규칙) 13~14%
+    assert max(sizes["data"], sizes["decision"]) < BASE * 0.18 and sizes["general"] < BASE * 0.20  # research 11 R2: 10~12% → 12-04 운영 보강 13~14% → 12-05 카드 전용 기능 10개 열기 17~19%
 
 
 def test_normalize_fills_scope_and_period_and_form_missing():

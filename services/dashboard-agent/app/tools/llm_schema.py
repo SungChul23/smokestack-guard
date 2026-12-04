@@ -20,7 +20,7 @@ from app.tools.plan_call import HANDLERS
 # 조회할 수 있는 물질 7종(자료가 있는 것은 nox·sox만, 나머지는 도구가 '준비 중'으로 돌려준다)
 POLLUTANTS = ("nox", "sox", "dust", "hcl", "hf", "nh3", "co")
 
-SCOPES = ("stack_named", "site_named", "favorites", "region", "national")  # 화면 선택(stack_selected·site_selected)은 모델이 쓰지 않는다(spec 325). 카드·이어 보기만 쓴다
+SCOPES = ("stack_named", "site_named", "sites_named", "favorites", "region", "national")  # 화면 선택(stack_selected·site_selected)은 모델이 쓰지 않는다(spec 325). 카드·이어 보기만 쓴다
 
 # 도구별 기본값: 모델이 비워 두면 이 값이 쓰인다. 모델에게 보내는 도구 목록(프롬프트 캐시·평가 대상)의 일부라 손으로 둔다.
 # 화면 카드의 기본값(app/catalog/cards.json)과 어긋나면 tests/test_catalog.py가 잡는다. 범위(scope)는 다르다: 카드는 '선택한 굴뚝'이 기본이지만 모델은 화면 선택을 보지 않는다.
@@ -53,6 +53,12 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
     "measure": {"type": "string", "enum": ["last", "mean", "max", "min"], "description": "집계: last 최신 값, mean 평균, max 최댓값, min 최솟값."},
     "direction": {"type": "string", "enum": ["high", "low"], "description": "high 높은 순, low 낮은 순."},
     "metric": {"type": "string", "enum": ["value", "ratio"], "description": "value 측정값 순, ratio 기준 대비 % 순."},
+    "group_by": {"type": "string", "enum": ["status", "sigungu", "site", "stack", "reason"], "description": "묶는 기준: status 상태별 개수, sigungu 시군구별, site 사업장별, stack 굴뚝별, reason 이유별."},
+    "status": {"type": "string", "enum": ["stopped", "checking", "no_signal", "maintenance", "inspection", "not_monitored", "ambiguous", "other", "null_value"],
+               "description": "상태 코드: stopped 가동중지, checking 확인중, no_signal 미수신, maintenance 보수중, inspection 점검중, not_monitored 미측정, null_value 상태는 정상인데 값이 비어 있음."},
+    "compare_by": {"type": "string", "enum": ["period", "target"], "description": "period 굴뚝 하나의 두 기간, target 두 굴뚝의 같은 기간."},
+    "name_b": {"type": "string", "description": "비교할 두 번째 굴뚝 이름(compare_by=target)."},
+    "since": {"type": "string", "enum": ["evening", "midnight", "h6"], "description": "밤사이 기준: evening 어제 저녁부터, midnight 자정부터, h6 최근 6시간."},
     "top_n": {"type": "integer", "minimum": 1, "maximum": 40, "description": "몇 곳. '하나만'·'가장 높은 곳 하나'는 1."},
     "condition": {"type": "string", "enum": ["exceed", "near"], "description": "exceed 허용기준 초과, near 기준에 가까움(threshold 이상, 초과 미만)."},
     "threshold": {"type": "number", "minimum": 50, "maximum": 100, "description": "condition=near일 때 기준 대비 몇 % 이상(기본 90)."},
@@ -81,7 +87,7 @@ _SCOPES_BY_TOOL = {"decision_status": ["stack_named", "site_named"]}
 _SCOPES_BY_WANT = {
     "stack": ["stack_named", "site_named"],  # 사업장 이름만 말해도 된다(서버가 굴뚝을 찾고, 번호가 없으면 번호를 되묻는다)
     "site": ["site_named"],
-    "any": ["national", "region", "favorites", "site_named"],
+    "any": ["national", "region", "favorites", "site_named", "sites_named"],  # sites_named: 이름이 맞는 사업장 전부('모든 하이닉스', 2026-12-05)
 }
 
 TOOL_DOCS: dict[str, str] = {
@@ -219,11 +225,29 @@ def _then_problems(v: Any) -> list[str]:
     return out
 
 
+def tool_schema(tool: str) -> dict[str, Any] | None:
+    """도구의 입력 스키마. 모델 도구(build_tools)에 없으면 카드 전용 도구에서 만든다(오케스트레이션 Agent가 부른다, 2026-12-05):
+    칸 이름과 아는 칸의 허용 값만 담는다."""
+    spec = next((t["toolSpec"] for t in build_tools() if t["toolSpec"]["name"] == tool), None)
+    if spec is not None:
+        return spec["inputSchema"]["json"]
+    from app.tools.plan_call import CARD_ONLY
+
+    h = CARD_ONLY.get(tool)
+    if h is None:
+        return None
+    props = {a: dict(ARG_SPECS.get(a) or {}) for a in h.args if a != "target"}
+    if "scope" in props and h.want in _SCOPES_BY_WANT:
+        props["scope"]["enum"] = _SCOPES_BY_WANT[h.want]
+    return {"type": "object", "properties": props}
+
+
 def validate_call(tool: str, args: dict[str, Any]) -> list[str]:
     """스키마를 어긴 호출의 문제 목록(빈 목록이면 통과). 실행 전 검증에 쓴다."""
-    spec = next((t["toolSpec"] for t in build_tools() if t["toolSpec"]["name"] == tool), None)
-    if spec is None:
+    schema = tool_schema(tool)
+    if schema is None:
         return [f"없는 도구: {tool}"]
+    spec = {"inputSchema": {"json": schema}}
     schema = spec["inputSchema"]["json"]
     props = schema["properties"]
     problems = [f"받지 않는 칸: {k}" for k in args if k not in props]

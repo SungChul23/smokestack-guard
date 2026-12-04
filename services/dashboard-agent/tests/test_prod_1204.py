@@ -47,7 +47,7 @@ def orch_on(monkeypatch):
     ("어제로", "data", (["data"], "follow")),
     ("합계로 바꿔", "data", (["data"], "follow")),
     ("오늘 말고 지금 시점으로", "data", (["data"], "follow")),
-    ("밤사이", "data", (["data"], "follow")),
+    ("밤사이", "data", (["data"], "code")),  # 12-05: 밤사이 변화는 데이터 말(overnight)
     ("B는요?", "data", (["data"], "follow")),
     ("gatsox", "data", ([], "")),
     ("https://smokestack-guard.store/", "law", ([], "")),
@@ -90,11 +90,28 @@ def test_one_named_stack_gap_question_stays_gaps():
     assert got["tool"] == "gaps"
 
 
-def test_region_list_becomes_a_region_table_not_the_screen_selection():
-    (got,), notes = fix_calls("강원도권에 속해있는 모든 굴뚝 리스트를 뽑아줘", [{"tool": "request_form", "args": {"card": "site_view", "known": {"region": "강원도권"}}}])
-    assert got == {"tool": "reception", "args": {"scope": "region", "region": "강원도", "view": "rate"}} and "목록" in notes[0]
-    (got,), _ = fix_calls("강원도 굴뚝 배출 현황을 보여줘", [{"tool": "request_form", "args": {"card": "region_compare", "known": {"region": "강원도"}}}])
-    assert got["tool"] == "rank" and got["args"]["scope"] == "region" and got["args"]["top_n"] == 40
+@pytest.mark.parametrize(("question", "call", "want"), [
+    # 나열은 안 되고 묶어서 준다(2026-12-05): 지역 → 시군구별, '사업장별' → 사업장별, '모든 ○○' → 이름이 맞는 사업장 전부
+    ("강원도권에 속해있는 모든 굴뚝 리스트를 뽑아줘", {"tool": "request_form", "args": {"card": "site_view", "known": {"region": "강원도권"}}},
+     ("signal", {"group_by": "sigungu", "scope": "region", "region": "강원도"})),
+    ("춘천에 있는 굴뚝은 몇개야?", {"tool": "reception", "args": {"scope": "region", "region": "춘천"}}, ("signal", {"group_by": "sigungu", "scope": "region", "region": "춘천"})),
+    ("경기도 내에 있는 사업장별 굴뚝을 보여줄 수 있어?", {"tool": "request_form", "args": {"card": "region_compare", "known": {"region": "경기도"}}},
+     ("signal", {"group_by": "site", "scope": "region", "region": "경기도"})),
+    ("내가 원한건 모든 하이닉스 사업장에 대한 표였어", {"tool": "request_form", "args": {"card": "site_view", "known": {"query": "하이닉스"}}},
+     ("signal", {"scope": "sites_named", "name": "하이닉스", "group_by": "site"})),
+    ("일주일동안 가동중지가 가장 많이 나온 굴뚝은?", {"tool": "rank", "args": {"scope": "national", "period": "h72", "measure": "max"}},
+     ("excluded", {"status": "stopped", "group_by": "stack", "scope": "national", "period": "week"})),
+    ("어제 점검 많았던 사업장별로", {"tool": "attention", "args": {"scope": "national"}}, ("excluded", {"status": "inspection", "group_by": "site", "scope": "national"})),
+    ("null 값 많은 굴뚝", {"tool": "reception", "args": {"scope": "national"}}, ("excluded", {"status": "null_value", "group_by": "stack", "scope": "national"})),
+])
+def test_lists_become_grouped_answers(question, call, want):
+    (got,), _ = fix_calls(question, [call])
+    assert (got["tool"], got["args"]) == want
+
+
+def test_a_ranking_in_a_region_stays_a_ranking():
+    (got,), _ = fix_calls("강원도에서 지금 가장 높은 굴뚝", [{"tool": "rank", "args": {"scope": "region", "region": "강원도", "period": "latest"}}])
+    assert got["tool"] == "rank"
 
 
 def test_ratio_question_ranks_by_ratio():
@@ -190,3 +207,45 @@ def test_ambiguous_short_name_asks_instead_of_guessing(pgdb, orch_on):
     bd = OrchBedrock(data=[[q("site_view", name="가나에너지(주)", scope="site_named")]])
     out = run(pgdb, bd, "가나 굴뚝들 보여줘")
     assert out["status"] == "needs_input" and len(out["pick"]["options"]) == 2  # 가나에너지·가나화학
+
+
+# ── 묶어서 답하기(DB, 2026-12-05) ─────────────────────────────
+def _tool(pgdb, tool, args):
+    from app.tools.plan_call import Ctx, run_tool
+
+    return run_tool(tool, args, Ctx(PsycopgDb(pgdb.conn), NOW))
+
+
+def test_signal_groups_by_sigungu_and_site(pgdb):
+    from app.tools.render import render
+
+    r = _tool(pgdb, "signal", {"scope": "region", "region": "경기도", "group_by": "sigungu"})
+    assert r.tool == "signal_groups" and r.status == "ok" and {x["group"] for x in r.rows} >= {"경기도 화성시"}
+    assert "묶었습니다" in render(r) and all("n_stacks" in x for x in r.rows)
+    s = _tool(pgdb, "signal", {"scope": "national", "group_by": "site"})
+    assert {x["group"] for x in s.rows} >= {"가나에너지(주)", "다라화학㈜"} and s.summary["n_stacks"] == sum(x["n_stacks"] for x in s.rows)
+
+
+def test_sites_named_takes_every_site_matching_the_name(pgdb):
+    r = _tool(pgdb, "signal", {"scope": "sites_named", "name": "가나", "group_by": "site"})
+    assert r.status == "ok" and "'가나' 사업장 2곳" in r.title  # 가나에너지·가나화학(굴뚝 없는 곳도 범위에는 든다)
+    assert _tool(pgdb, "value", {"scope": "sites_named", "name": "가나에너지 1번"}).status in ("ok", "empty", "needs_input")  # 굴뚝 하나 도구는 보통 이름처럼
+
+
+def test_excluded_by_status_and_null_values(pgdb):
+    st = _tool(pgdb, "excluded", {"scope": "national", "status": "inspection", "period": "yesterday"})
+    assert st.status == "ok" and st.summary["status"] == "inspection" and set(st.summary["by_reason"]) <= {"점검중"}
+    nv = _tool(pgdb, "excluded", {"scope": "national", "status": "null_value", "group_by": "sigungu", "period": "yesterday"})
+    assert nv.status == "ok" and "값 없음" in nv.title
+
+
+def test_stopped_question_end_to_end_is_a_status_count(pgdb, orch_on):
+    bd = OrchBedrock(data=[[q("rank", scope="national", period="h72", measure="max")]])
+    out = run(pgdb, bd, "일주일동안 가동중지가 가장 많이 나온 굴뚝은?")
+    assert out["plan"]["card"] == "excluded" and out["plan"]["args"]["status"] == "stopped" and "가동중지" in out["text"]
+
+
+def test_region_list_end_to_end_is_grouped(pgdb, orch_on):
+    bd = OrchBedrock(data=[[q("request_form", card="site_view", known={"region": "경기도"})]])
+    out = run(pgdb, bd, "그럼 경기도의 모든 굴뚝을 알려줘")
+    assert out["status"] == "ok" and out["plan"]["card"] == "signal" and "묶었습니다" in out["text"]

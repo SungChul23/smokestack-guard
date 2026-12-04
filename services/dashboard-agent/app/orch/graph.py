@@ -19,6 +19,7 @@ from typing import Annotated, Any, TypedDict
 
 from app.orch.prompts import AGENTS, INTERMEDIATE, R_SUP, ROUTE, SPECS
 from app.orch.route import code_route, fixed_plan
+from app.tools.llm_schema import tool_schema
 
 MAX_AGENTS = 3
 
@@ -39,7 +40,7 @@ def normalize(call: dict, now: datetime) -> dict:
         t = "decision_status"
         a = {k: v for k, v in a.items() if k in ("name", "pollutant")}
         call = {**call, "tool": t}
-    sch = (SPECS.get(t) or {}).get("properties", {})
+    sch = (SPECS.get(t) or tool_schema(t) or {}).get("properties", {})  # 카드 전용 도구도(2026-12-05)
     if not sch:
         return {**call, "args": a}
     if "scope" in sch and not a.get("scope"):

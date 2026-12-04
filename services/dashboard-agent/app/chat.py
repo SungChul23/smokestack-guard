@@ -37,6 +37,7 @@ from app.tools.guards import ASK_IN_TEXT_PROBLEM, LEAK_REPLY, check_calls, leaks
 from app.tools.llm_schema import ARG_SPECS, build_tools, effective_args
 from app.tools.plan_call import (
     HANDLERS,
+    TOOLS,
     Ctx,
     PlanError,
     _favorite_site_ids,
@@ -660,7 +661,7 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
         return None
     if tool == "search_law":
         return _search_law(args, tr, docs, guardrail, question)
-    if tool not in HANDLERS:
+    if tool not in TOOLS:  # 카드 전용 도구도 Agent가 부른다(2026-12-05)
         tr.add("code", "도구 실행", f"모르는 도구 {tool}")
         return ToolResult(tool, "error", notices=["지원하지 않는 도구입니다."])
     plan = _to_plan(tool, args)

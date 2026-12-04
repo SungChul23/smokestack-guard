@@ -60,7 +60,8 @@
         "national",
         "region",
         "favorites",
-        "site_named"
+        "site_named",
+        "sites_named"
        ],
        "type": "string"
       },
@@ -307,7 +308,8 @@
         "national",
         "region",
         "favorites",
-        "site_named"
+        "site_named",
+        "sites_named"
        ],
        "type": "string"
       },
@@ -582,7 +584,8 @@
         "national",
         "region",
         "favorites",
-        "site_named"
+        "site_named",
+        "sites_named"
        ],
        "type": "string"
       },
@@ -1057,7 +1060,8 @@
         "national",
         "region",
         "favorites",
-        "site_named"
+        "site_named",
+        "sites_named"
        ],
        "type": "string"
       },

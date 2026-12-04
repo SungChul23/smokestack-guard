@@ -338,6 +338,13 @@ def render(r: ToolResult) -> str:
             )
             if s["n_listed"]:
                 lines.append(f"정상이 아닌 굴뚝 {s['n_listed']}곳을 보여 드립니다.")
+    elif r.tool == "signal_groups":
+        if r.status == "ok":
+            c = s["counts"]
+            word = "사업장" if s["group_by"] == "site" else "시군구"
+            basis = "가장 최근 정상 값" if s["basis"] == "latest" else "기간 중 최대 비율"
+            lines.append(f"굴뚝 {s['n_stacks']}곳(사업장 {s['n_sites']}곳)을 {word} {s['n_groups']}곳으로 묶었습니다. "
+                         f"초과 {c['초과']}곳 · 근접 {c['근접']}곳 · 정상 {c['정상']}곳 · 자료 없음 {c['자료 없음']}곳입니다. ({basis} 기준)")
     elif r.tool == "exceed_history":
         if r.status == "ok":
             if s["n_exceeding"] == 0:
@@ -356,7 +363,10 @@ def render(r: ToolResult) -> str:
                 lines.append("이 기간에는 상태 코드로 계산에서 빠진 칸이 없습니다.")
             else:
                 why = ", ".join(f"{k} {v}칸" for k, v in s["by_reason"].items())
-                lines.append(f"상태 코드로 계산에서 뺀 칸은 모두 {s['n_slots']}칸({s['n_slots'] * 30}분)입니다. ({why})")
+                lines.append(f"정상 값이 아닌 칸은 모두 {s['n_slots']}칸({s['n_slots'] * 30}분)입니다. ({why})")
+                if s.get("group_by") in ("stack", "site", "sigungu") and r.rows:
+                    top = r.rows[0]
+                    lines.append(f"가장 많은 곳은 {top['group']}로 {top['slots']}칸({top['minutes']}분)입니다.")
     elif r.tool == "compare":
         if r.status == "ok":
             word = {"mean": "평균", "max": "최댓값", "min": "최솟값"}[s["measure"]]
