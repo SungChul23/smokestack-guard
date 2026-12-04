@@ -4,6 +4,7 @@
     python run_dashboard_load.py load-ref --sites s3://…/ref/sites/<버전>.csv [--dry-run]
     python run_dashboard_load.py backfill --from 2026-10-30 --to 2026-11-19 [--dry-run]
     python run_dashboard_load.py status
+    python run_dashboard_load.py ops-reader-password [--dry-run]   # 팀 운영 현황판(020) 읽기 계정 비밀번호 설정·교체
 
 migrate · load-ref · status는 베스천 터널(기본 localhost:5433)로 tms_admin이 접속한다.
     ssh -i tms-bastion.pem -L 5433:<db_host>:5432 ec2-user@bastion.smokestack-guard.store
@@ -15,6 +16,8 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import secrets
+import string
 import sys
 import time
 from datetime import date, timedelta
@@ -30,6 +33,8 @@ ACCOUNT = "952900391026"
 STATE_MACHINE = f"arn:aws:states:{REGION}:{ACCOUNT}:stateMachine:tms-dashboard-load"
 SECRET_ARN_PARAM = "/tms/app/config/db-secret-arn"
 MIGRATIONS = Path(__file__).resolve().parent / "migrations"
+OPS_READER = "tms_ops_reader"
+OPS_READER_SECRET = "tms/ops-dashboard/db-reader"  # tms-ops-dashboard 스택이 껍데기만 만든다 (spec 020 research R3)
 
 
 def admin_connection(host: str, port: int):
@@ -119,6 +124,42 @@ def cmd_status(args) -> None:
         conn.close()
 
 
+def new_password(n: int = 32) -> str:
+    """영문·숫자만 (SQL 문자열 안에 그대로 넣어도 깨지지 않게)."""
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(n))
+
+
+def set_ops_reader_password(conn, sm, password: str) -> str:
+    """DB 계정과 Secrets Manager 비밀에 같은 비밀번호를 넣는다. 비밀 버전 ID만 돌려준다(값은 돌려주지 않음).
+
+    DB를 먼저 바꾸고 비밀을 넣는다. 비밀 넣기가 실패하면 다시 실행하면 된다(새 비밀번호로 둘 다 다시 맞춤).
+    """
+    if not password.isalnum():
+        raise ValueError("비밀번호는 영문·숫자만")
+    if not conn.run("SELECT 1 FROM pg_roles WHERE rolname = :r", r=OPS_READER):
+        raise RuntimeError(f"{OPS_READER} 계정이 없다. migrate(011)를 먼저 한다")
+    conn.run(f"ALTER ROLE {OPS_READER} PASSWORD '{password}'")  # 영문·숫자만이라 따옴표가 깨지지 않는다
+    resp = sm.put_secret_value(SecretId=OPS_READER_SECRET,
+                               SecretString=json.dumps({"username": OPS_READER, "password": password}))
+    return resp["VersionId"]
+
+
+def cmd_ops_reader_password(args) -> None:
+    """팀 운영 현황판(020): tms_ops_reader 비밀번호를 새로 만들어 DB와 비밀에 넣는다. 값은 출력하지 않는다."""
+    sm = boto3.client("secretsmanager", region_name=REGION)
+    sm.describe_secret(SecretId=OPS_READER_SECRET)  # 비밀 껍데기가 없으면 여기서 멈춘다(tms-ops-dashboard apply 먼저)
+    if args.dry_run:
+        print(f"[dry-run] {OPS_READER} 비밀번호를 새로 만들어 DB와 비밀 {OPS_READER_SECRET}에 넣는다 (값은 출력하지 않음)")
+        return
+    conn = admin_connection(args.host, args.port)
+    try:
+        version = set_ops_reader_password(conn, sm, new_password())
+    finally:
+        conn.close()
+    print(f"완료: {OPS_READER} 비밀번호를 DB와 비밀 {OPS_READER_SECRET}(버전 {version})에 넣었다. 값은 출력하지 않는다.")
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--host", default="localhost", help="베스천 터널 주소")
@@ -130,8 +171,10 @@ def main(argv=None) -> None:
     b.add_argument("--from", dest="date_from", required=True); b.add_argument("--to", dest="date_to", required=True)
     b.add_argument("--dry-run", action="store_true")
     sub.add_parser("status")
+    o = sub.add_parser("ops-reader-password"); o.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
-    {"migrate": cmd_migrate, "load-ref": cmd_load_ref, "backfill": cmd_backfill, "status": cmd_status}[args.cmd](args)
+    {"migrate": cmd_migrate, "load-ref": cmd_load_ref, "backfill": cmd_backfill, "status": cmd_status,
+     "ops-reader-password": cmd_ops_reader_password}[args.cmd](args)
 
 
 if __name__ == "__main__":

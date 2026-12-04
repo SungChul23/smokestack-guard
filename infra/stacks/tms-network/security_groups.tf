@@ -8,6 +8,7 @@ resource "aws_security_group" "this" {
     bastion = "Bastion - SSH tunnel to RDS only"
     db      = "RDS - 5432 from app servers and bastion only"
     loader  = "Dashboard load Lambda - RDS and S3 endpoint only"
+    quick   = "Quick network interfaces - RDS 5432 only (020)"
   }
 
   name        = "tms-${each.key}"
@@ -149,6 +150,36 @@ resource "aws_vpc_security_group_ingress_rule" "db_from_loader" {
   security_group_id            = local.sg.db
   description                  = "Loader to RDS"
   referenced_security_group_id = local.sg.loader
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+}
+
+# ── 팀 운영 현황판 Quick 네트워크 인터페이스 (020 research R4) ──
+# Quick VPC 연결이 db 서브넷에 만드는 인터페이스. 이 보안 그룹은 상태를 기억하지 않아(공식 문서)
+# RDS가 돌려주는 패킷을 받으려면 들어오기를 모든 TCP 포트로 열어야 한다. 출처는 db 보안 그룹으로만 좁힌다.
+resource "aws_vpc_security_group_egress_rule" "quick_to_db" {
+  security_group_id            = local.sg.quick
+  description                  = "Quick to RDS"
+  referenced_security_group_id = local.sg.db
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+}
+
+resource "aws_vpc_security_group_ingress_rule" "quick_from_db_return" {
+  security_group_id            = local.sg.quick
+  description                  = "Return traffic from RDS (Quick ENI SG is not stateful)"
+  referenced_security_group_id = local.sg.db
+  ip_protocol                  = "tcp"
+  from_port                    = 0
+  to_port                      = 65535
+}
+
+resource "aws_vpc_security_group_ingress_rule" "db_from_quick" {
+  security_group_id            = local.sg.db
+  description                  = "Quick to RDS"
+  referenced_security_group_id = local.sg.quick
   ip_protocol                  = "tcp"
   from_port                    = 5432
   to_port                      = 5432

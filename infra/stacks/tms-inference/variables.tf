@@ -73,9 +73,10 @@ variable "model_slots" {
     sox_reg = string
   })
   # 2026-12-01 첫 엔드포인트 시험: sox_clf = S3-C (버전 3, partial-history-tw-v2 — SOx 부분 이력 지원),
-  #                                nox_clf = N4.1-C (V4, K-TMS 실측만 학습, 6칸 완전 이력, 임계 0.389). 운영 채택은 E와 정함
+  #                                nox_clf = N4.1-C (V4, K-TMS 실측만 학습, 6칸 완전 이력, 임계 0.389)
+  # 2026-12-02 nox_clf 교체: N5.1-C (V5.1 CatBoost, K-TMS 실측만 학습, 임계 0.499). 추론 코드 v2(CatBoost 지원)·이미지 cb 필요. 운영 채택은 E와 정함
   default = {
-    nox_clf = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-4/ktms-only/N4.1-C/bc34ad82731c/e-ml-v4-n4-1-c-bc34ad82731c-2026-12-01-04-51-30-378/output/model.tar.gz"
+    nox_clf = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-5/CatBoost/N5.1-C/73872e5ac9c5/e-ml-v5-1-n5-1-c-73872e5ac9c5-2026-12-02-04-40-17-897/output/model.tar.gz"
     sox_clf = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-3/S3-C/s3-c/20261123-090439-770c0034/e-ml-s3-c-partial-v2-20261123-090439-77-2026-11-23-09-04-51-115/output/model.tar.gz"
     nox_reg = ""
     sox_reg = ""
@@ -85,7 +86,7 @@ variable "model_slots" {
 variable "inference_code_uri" {
   description = "추론 코드 묶음 S3 경로(s3://<결과 버킷>/code/<버전>/sourcedir.tar.gz). E가 작성한다. 비면 SageMaker 자원을 하나도 만들지 않는다(엔드포인트는 추론 코드 없이 시작하지 못함). 고칠 때는 새 버전 경로로 바꾼다"
   type        = string
-  default     = "s3://smokestack-tms-inference-952900391026/code/v1/sourcedir.tar.gz" # v1 = E PR #100(52622b6) inference.py + requirements xgboost만
+  default     = "s3://smokestack-tms-inference-952900391026/code/v2/sourcedir.tar.gz" # v2 = v1 + CatBoost 지원(model_fn 검사·SHAP, A가 2026-12-02 추가, E 확인 필요), requirements xgboost·catboost
 
   validation {
     condition     = var.inference_code_uri == "" || can(regex("^s3://[^/]+/code/[^/]+/sourcedir\\.tar\\.gz$", var.inference_code_uri))
@@ -94,9 +95,9 @@ variable "inference_code_uri" {
 }
 
 variable "sklearn_image_uri" {
-  description = "추론 컨테이너 이미지. AWS sklearn 1.9-0(학습과 같음)에 xgboost 3.4.1을 미리 넣은 우리 이미지(ecr.tf, serving-image/Dockerfile). 서버리스는 켜질 때 설치할 수 없다 (research R16)"
+  description = "추론 컨테이너 이미지. AWS sklearn 1.9-0(학습과 같음)에 xgboost 3.4.1·catboost 1.2.10을 미리 넣은 우리 이미지(ecr.tf, serving-image/Dockerfile). 서버리스는 켜질 때 설치할 수 없다 (research R16)"
   type        = string
-  default     = "952900391026.dkr.ecr.ap-northeast-2.amazonaws.com/tms-inference-serving:sklearn-1.9-0-xgb-3.4.1-r2"
+  default     = "952900391026.dkr.ecr.ap-northeast-2.amazonaws.com/tms-inference-serving:sklearn-1.9-0-xgb-3.4.1-cb-1.2.10"
 }
 
 variable "serverless_memory_mb" {
@@ -112,7 +113,7 @@ variable "serverless_max_concurrency" {
 }
 
 variable "schedule_enabled" {
-  description = "30분 예약(:20·:50) 실행 여부. 추론 코드·슬롯을 채우고 수동 실행으로 확인한 뒤 켠다 (quickstart §6)"
+  description = "30분 예약(:20·:50) 실행 여부. 추론 코드·슬롯을 채우고 수동 실행으로 확인한 뒤 켠다 (quickstart §6). 2026-12-02 분류 2개(N5.1-C·S3-C)로 켬"
   type        = bool
-  default     = false
+  default     = true
 }

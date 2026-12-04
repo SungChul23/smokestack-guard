@@ -12,7 +12,8 @@
 # 저장소는 태그를 덮어쓸 수 없다(IMMUTABLE). 다시 만들면 새 태그(-r2, -r3 …)를 쓰고 variables.tf sklearn_image_uri를 바꾼다.
 FROM 366743142698.dkr.ecr.ap-northeast-2.amazonaws.com/sagemaker-scikit-learn:1.9-0
 
-# E 추론 코드가 xgboost 배포 이름과 버전(3.4.1)을 확인하므로 xgboost 패키지 그대로 설치한다
-RUN /opt/venv/bin/python -m pip install --no-cache-dir xgboost==3.4.1 \
- && /opt/venv/bin/python -c "import xgboost, sklearn; print('xgboost', xgboost.__version__, 'sklearn', sklearn.__version__)" \
+# 추론 코드가 학습 버전과 서빙 버전이 같은지 확인한다: XGBoost 3.4.1(S3-C·N4.x), CatBoost 1.2.10(N5.1-C, 2026-12-02 추가).
+# 이미 있는 numpy·scipy·pandas·scikit-learn은 그대로 두고 두 라이브러리만 더한다(버전이 바뀌었는지 아래 출력으로 확인).
+RUN /opt/venv/bin/python -m pip install --no-cache-dir xgboost==3.4.1 catboost==1.2.10 \
+ && /opt/venv/bin/python -c "import xgboost, catboost, sklearn, numpy, pandas; print('xgboost', xgboost.__version__, 'catboost', catboost.__version__, 'sklearn', sklearn.__version__, 'numpy', numpy.__version__, 'pandas', pandas.__version__)" \
  && chmod -R a+w /opt/venv/lib/python3.12/site-packages
