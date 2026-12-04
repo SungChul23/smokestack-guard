@@ -48,8 +48,9 @@ def follow_up(result: ToolResult, prep: cat_.Prepared, seen: set[str] | frozense
         key = row.get("stack_key")
         if db is None or not key:
             return None
-        hit = db.query("SELECT site_id, stack_code FROM ref.v_stack WHERE stack_key = %s LIMIT 1", [key])
-        return f"{hit[0]['site_id']}:{hit[0]['stack_code']}" if hit and hit[0].get("site_id") else None
+        from app.tools.core import target_of
+
+        return target_of(db, key)  # 겹치는 번호도 화면과 같은 id('15-2')
 
     def same_subject(args: dict) -> str:
         t = str(args.get("target") or "")

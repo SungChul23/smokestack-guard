@@ -240,9 +240,33 @@ def find_sites(db: Db, text: str, limit: int = 8) -> list[dict]:
     )
 
 
+def site_screen_codes(db: Db, site_id: str) -> list[tuple[str, str]]:
+    """사업장의 굴뚝: [(화면 굴뚝 번호, stack_key)]. 같은 사업장에 같은 번호가 겹치면(운영 4곳, 2026-12-04) 둘째부터 '15-2', '15-3'.
+    규칙은 대시보드 API(dashboard-api app/dashboard.py stack_keys)와 같다: (번호, stack_key) 문자 순서. 화면이 보낸 'S:15-2'를 그대로 찾는다."""
+    rows = db.query("SELECT stack_key, stack_code FROM ref.v_stack WHERE site_id = %s", [site_id])
+    used: set[str] = set()
+    out: list[tuple[str, str]] = []
+    for r in sorted(rows, key=lambda r: (str(r["stack_code"]), r["stack_key"])):
+        code, n = str(r["stack_code"]), 2
+        while code in used:
+            code = f"{r['stack_code']}-{n}"
+            n += 1
+        used.add(code)
+        out.append((code, r["stack_key"]))
+    return out
+
+
 def stack_key_of(db: Db, site_id: str, stack_code: str) -> str | None:
-    rows = db.query("SELECT stack_key FROM ref.v_stack WHERE site_id = %s AND stack_code = %s", [site_id, stack_code])
-    return rows[0]["stack_key"] if rows else None
+    return next((k for c, k in site_screen_codes(db, site_id) if c == str(stack_code)), None)
+
+
+def target_of(db: Db, stack_key: str) -> str | None:
+    """stack_key → 화면과 같은 대상 id '사업장id:굴뚝번호'(겹치면 '-2'). 사업장에 연결되지 않은 굴뚝이면 None."""
+    rows = db.query("SELECT site_id FROM ref.v_stack WHERE stack_key = %s AND site_id IS NOT NULL LIMIT 1", [stack_key])
+    if not rows:
+        return None
+    sid = rows[0]["site_id"]
+    return next((f"{sid}:{c}" for c, k in site_screen_codes(db, sid) if k == stack_key), None)
 
 
 def stack_label(db: Db, stack_key: str) -> str:
@@ -250,4 +274,7 @@ def stack_label(db: Db, stack_key: str) -> str:
         "SELECT si.display_name, s.stack_code FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id WHERE s.stack_key = %s",
         [stack_key],
     )
-    return f"{rows[0]['display_name']} 굴뚝 {rows[0]['stack_code']}" if rows else stack_key
+    if not rows:
+        return stack_key
+    t = target_of(db, stack_key)
+    return f"{rows[0]['display_name']} 굴뚝 {t.split(':', 1)[1] if t else rows[0]['stack_code']}"

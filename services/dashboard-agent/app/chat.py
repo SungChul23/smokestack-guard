@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from app import targets
 from app.activity_log import emit
 from app.compose import compose
 from app.compose import eligible as compose_eligible
@@ -28,7 +29,7 @@ from app.guard import check_input, mask_pii, normalize
 from app.guard_result import BLOCKED_OUTPUT
 from app.guardrail import Guardrail, guard_log
 from app.prompt import SYSTEM
-from app.tools.core import ToolResult, col, date_table
+from app.tools.core import ToolResult, col, date_table, target_of
 from app.tools.guards import ASK_IN_TEXT_PROBLEM, LEAK_REPLY, check_calls, leaks_prompt
 from app.tools.llm_schema import ARG_SPECS, build_tools, effective_args
 from app.tools.plan_call import (
@@ -37,7 +38,6 @@ from app.tools.plan_call import (
     PlanError,
     _favorite_site_ids,
     _site_name,
-    resolve_scope,
     run_tool,
 )
 from app.tools.render import render
@@ -76,8 +76,10 @@ class AskInput:
     username: str | None = None
     selected: str | None = None  # 화면에서 고른 대상 "사업장id:굴뚝번호" 또는 "사업장id"
     selection_changed: bool = False  # 직전 질문 뒤에 선택이 바뀌었나
-    memory: list[str] = field(default_factory=list)  # 서버 대화 기록의 맥락 줄([직전 대상]·[앞서 본 대상], spec 323). 로컬은 비어 있다
-    prev_target: tuple[str, str] | None = None  # 서버 기록의 직전 대상('사업장id:굴뚝번호', 이름). 있으면 두 후보 선택이 먼저 쓴다
+    memory: list[str] = field(default_factory=list)  # 서버 대화 기록의 맥락 줄([직전 대상]·[본 대상 순서]·[다시 본 표], spec 323). 로컬은 비어 있다
+    prev_target: tuple[str, str] | None = None  # 서버 기록의 직전 대상('사업장id:굴뚝번호', 이름). 이 이름을 쓰면 해석 없이 그 대상으로
+    shown_targets: dict[str, str] = field(default_factory=dict)  # 불러온 대화에서 다시 연 표의 정식 이름 → 대상 id(정확 매칭)
+    prev_domain: str | None = None  # 직전 턴을 처리한 분야(오케스트레이션, spec 326). 분야 말 없는 이어지는 질문에 쓴다
 
 
 @dataclass
@@ -110,32 +112,19 @@ def bedrock_usage(results: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], 
     return rows, tin, tout
 
 
-def selected_label(db: Any, target: str | None) -> str | None:
-    """화면에서 고른 대상의 이름. 없거나 DB에 없으면 None(없는 대상은 쓰지 않는다)."""
-    if not target:
-        return None
-    sid, _, code = target.partition(":")
-    name = _site_name(db, sid)
-    if not name:
-        return None
-    return f"{name} 굴뚝 {code}" if code else f"{name}(사업장)"
-
-
 def _context_block(inp: AskInput, db: Any, favorites: list[str], now: datetime) -> str:
     fav_ids = _favorite_site_ids(db, favorites) if favorites else []
     fav_names = [n for n in (_site_name(db, i) for i in fav_ids[:8]) if n]
     lines = [f"[현재 시각] {now:%Y-%m-%d}({'월화수목금토일'[now.weekday()]}) {now:%H:%M} (KST)", date_table(now), f"[즐겨찾기 사업장] {', '.join(fav_names) or '없음'}"]
     turns = [h for h in inp.history if isinstance(h, dict)][-MAX_HISTORY_TURNS:]
-    label = selected_label(db, inp.selected)
-    changed = " · 직전 질문 뒤에 새로 고름" if label and turns and inp.selection_changed else ""
-    lines.append(f"[화면에서 선택한 대상] {label}{changed}" if label else "[화면에서 선택한 대상] 없음")
-    lines += [m for m in inp.memory if isinstance(m, str) and m.strip()][:3]
+    lines += [m for m in inp.memory if isinstance(m, str) and m.strip()][:10]  # [지난 대화]·[직전 대상]·[본 대상 순서]·[다시 본 표](표마다 한 줄, 최대 3)
     if turns:
         lines.append("[직전 대화]")
         for h in turns:
             q = mask_pii(str(h.get("q", "")))[:200]  # 저장을 끈 경우(로컬·스위치) 화면이 보낸 글이 그대로 온다: 모델에 보내기 전에 가린다(2026-12-03)
-            call = f"(도구 {h['tool']} 호출 {json.dumps(h.get('args') or {}, ensure_ascii=False)[:300]}) " if h.get("tool") else ""
-            lines += [f"  사용자: {q}", f"  모키: {call}결과: {mask_pii(str(h.get('result', '')))[:700]}"]
+            call = f"(도구 {h['tool']} 호출 {json.dumps(targets.named_args(db, h.get('args') or {}), ensure_ascii=False)[:300]}) " if h.get("tool") else ""
+            when = f"({h['day']}에 물음)" if h.get("day") else ""  # 불러온 지난 대화: 오늘이 아닌 턴에만 날짜(spec 323 보강)
+            lines += [f"  사용자{when}: {q}", f"  모키: {call}결과: {mask_pii(str(h.get('result', '')))[:700]}"]
     else:
         lines.append("[직전 대화] 없음")
     return "\n".join(lines)
@@ -152,23 +141,44 @@ def _to_plan(tool: str, args: dict[str, Any]) -> dict[str, Any]:
     return {"card": tool, "args": effective_args(tool, {k: v for k, v in args.items() if k != "then"})}  # 이어 보기(then)는 실행 계획(카드)의 칸이 아니다
 
 
-DECISION_NOT_READY = (
-    "AI 판정 상태(정상·주의·경고 등)와 판정 근거를 알려 드리는 기능은 아직 준비 중입니다. "
-    "지금은 현재 값, 기준까지 여유, 추이, 값이 비어 있는 구간을 확인할 수 있습니다."
-)
 
 
-def _converse(client: Any, model_id: str, system: str, messages: list, tools: list, temp: float = 0.0) -> dict:
-    """Converse 한 번. 시스템·도구 목록은 프롬프트 캐시(변하지 않는 앞부분)로 둔다. 캐시 설정이 거부되면 없이 다시 부른다."""
+def _converse(client: Any, model_id: str, system: str, messages: list, tools: list, temp: float = 0.0, must_use_tool: bool = False) -> dict:
+    """Converse 한 번. 시스템·도구 목록은 프롬프트 캐시(변하지 않는 앞부분)로 둔다. 캐시 설정이 거부되면 없이 다시 부른다.
+    must_use_tool: 도구 하나는 꼭 고르게 한다(toolChoice any). 분야 Agent는 글로 답하지 않고 도구나 pass를 고른다(spec 326)."""
     base = {"modelId": model_id, "messages": messages, "inferenceConfig": {"maxTokens": 700, "temperature": temp}}
-    cached = {"system": [{"text": system}, {"cachePoint": {"type": "default"}}], "toolConfig": {"tools": [*tools, {"cachePoint": {"type": "default"}}], "toolChoice": {"auto": {}}}}
-    plain = {"system": [{"text": system}], "toolConfig": {"tools": tools, "toolChoice": {"auto": {}}}}
+    choice = {"any": {}} if must_use_tool else {"auto": {}}
+    cached = {"system": [{"text": system}, {"cachePoint": {"type": "default"}}], "toolConfig": {"tools": [*tools, {"cachePoint": {"type": "default"}}], "toolChoice": choice}}
+    plain = {"system": [{"text": system}], "toolConfig": {"tools": tools, "toolChoice": choice}}
     try:
         return client.converse(**base, **cached)
     except Exception as e:  # noqa: BLE001
         if "cachePoint" not in str(e) and "cache" not in str(e).lower():
             raise
         return client.converse(**base, **plain)
+
+
+def orch_enabled() -> bool:
+    from app.orch import enabled
+
+    return enabled()
+
+
+def _orch_rules() -> list[str]:
+    from app.orch.prompts import AGENTS, R_SUP
+
+    return [R_SUP, *(r for r, _ in AGENTS.values())]
+
+
+def _domain_of_history(history: list[dict[str, Any]]) -> str | None:
+    """로컬(서버 기록 없음): 화면이 보낸 직전 턴의 도구로 직전 분야를 짐작한다."""
+    from app.orch.prompts import TOOL_DOMAIN
+
+    for h in reversed(history or []):
+        d = TOOL_DOMAIN.get(str((h or {}).get("tool") or ""))
+        if d:
+            return d
+    return None
 
 
 def _cut(x: Any, n: int) -> str:
@@ -313,6 +323,12 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     first_round = True
 
     model_down = ""  # 모델 호출 실패·시간 상한 이유(있으면 지금까지 받은 결과로 마친다)
+    orch = None  # 오케스트레이션(spec 326, 기본. AGENT_ORCH=0이면 단일 경로): 도구 고르기 한 번을 Supervisor + 분야 Agent로 대신한다. 아래 검사·실행·답은 같다
+    orch_followed = False
+    if orch_enabled():
+        from app.orch.graph import Orchestrator
+
+        orch = Orchestrator(bedrock=bedrock, model_id=model_id, question=g.text, prev_domain=inp.prev_domain or _domain_of_history(inp.history), now=now, led=led, tr=tr, converse=_converse)
     while model_calls < MAX_MODEL_CALLS:
         if model_calls and time.perf_counter() - t0 > time_budget_s():  # 새 호출 전에 남은 시간을 본다(답이 ALB·화면 한도에 걸리지 않게)
             model_down = f"시간 상한 {time_budget_s():g}초"
@@ -320,10 +336,11 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             break
         t1 = time.perf_counter()
         try:
-            resp = _converse(bedrock, model_id, SYSTEM, messages, tools)
+            resp = orch.step(messages) if orch else _converse(bedrock, model_id, SYSTEM, messages, tools)
         except Exception as e:  # noqa: BLE001 요청 한도·권한·연결·시간 초과: 날것의 500 대신 안내(부분 결과가 있으면 함께)
             model_down = type(e).__name__
-            led.calls.append({"n": model_calls + 1, "purpose": "tool_choice", "error": model_down, "tools": [], "text": ""})
+            if not orch:  # 오케스트레이터는 호출마다 스스로 기록한다
+                led.calls.append({"n": model_calls + 1, "purpose": "tool_choice", "error": model_down, "tools": [], "text": ""})
             tr.add("bedrock", f"모델 호출 {model_calls + 1}", f"실패({model_down}) · {int((time.perf_counter() - t1) * 1000)}ms → " + ("받은 결과로 답함" if done else "안내 문장"))
             break
         model_calls += 1
@@ -334,11 +351,14 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         ms = int((time.perf_counter() - t1) * 1000)
         usage = resp.get("usage", {})
         shown = "; ".join(f"{c['tool']}({', '.join(f'{k}={v}' for k, v in c['args'].items())})" for c in public) or "도구 없이 글 답"
-        led.calls.append({"n": model_calls, "purpose": "tool_choice", "tools": [{"tool": c["tool"], "args": _args_for_log(c["args"])} for c in public], "text": _cut(mask_pii(text), 300)})
-        led.tokens_in += int(usage.get("inputTokens", 0))
-        led.tokens_cache += int(usage.get("cacheReadInputTokens", 0))
-        led.tokens_out += int(usage.get("outputTokens", 0))
-        tr.add("bedrock", f"모델 호출 {model_calls}", f"{shown} · {ms}ms · 입력 {usage.get('inputTokens', '?')}토큰(캐시 {usage.get('cacheReadInputTokens', 0)})")
+        if orch:  # 호출마다의 기록·토큰은 오케스트레이터가 남겼다
+            tr.add("code", f"고른 도구 {model_calls}", f"{shown} · {ms}ms")
+        else:
+            led.calls.append({"n": model_calls, "purpose": "tool_choice", "tools": [{"tool": c["tool"], "args": _args_for_log(c["args"])} for c in public], "text": _cut(mask_pii(text), 300)})
+            led.tokens_in += int(usage.get("inputTokens", 0))
+            led.tokens_cache += int(usage.get("cacheReadInputTokens", 0))
+            led.tokens_out += int(usage.get("outputTokens", 0))
+            tr.add("bedrock", f"모델 호출 {model_calls}", f"{shown} · {ms}ms · 입력 {usage.get('inputTokens', '?')}토큰(캐시 {usage.get('cacheReadInputTokens', 0)})")
 
         problems = check_calls(public, g.text if first_round else "", text if first_round else "")
         if problems:
@@ -407,12 +427,19 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         if any(r.status == "needs_input" for r in batch):
             tr.add("code", "추가 호출 판단", "사용자가 후보를 골라야 해서 여기서 멈춤")
             break
+        if orch and not orch_followed and orch.wants_follow(public):  # 이름 찾기 결과를 보고 그 Agent가 한 번만 더 고른다(spec 326 R1)
+            orch_followed = True
+            tr.add("code", "한 번 더 고르기", "중간 도구(이름 찾기) 결과를 보고 그 Agent가 다시 고름")
+            messages += [{"role": "assistant", "content": parts}, {"role": "user", "content": tool_msgs}]
+            continue
         if batch and all(r.status in ("ok", "unsupported") for r in batch):  # 미지원 안내도 고정 문장이라 모델을 다시 부르지 않는다
             tr.add("code", "추가 호출 판단", "결과가 모두 정상이라 모델을 다시 부르지 않음")
             break
         messages += [{"role": "assistant", "content": parts}, {"role": "user", "content": tool_msgs}]
 
     # ── 출력 ────────────────────────────────────────────────
+    if orch:
+        out["orch"] = orch.evidence()  # 기록: 분야·분류 방식·넘기기(evidence.orch, 다음 턴의 직전 분야)
     texts = list(dict.fromkeys(render(r) for r in done.values()))  # 같은 문장(같은 오류 등)은 한 번만
     needs = next((r for r in done.values() if r.status == "needs_input" and r.needs), None)
     if model_down:
@@ -446,9 +473,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         out["lead"] = {"by": c.by, "text": c.text, "ms": c.ms, "errors": c.errors}  # 기록용(모델 요약 비율·탈락 이유·지연). 화면은 text만 쓴다
         texts = [c.text, *texts]
     final = "\n\n".join(t for t in texts if t)
-    if out.get("used_selection") and done and not out["form"]:  # 선택을 암묵적으로 썼으면 밝힌다(규칙 3)
-        final = f"화면에서 선택하신 {out['used_selection']} 기준으로 봤습니다.\n\n{final}"
-    if not done and leaks_prompt(final, SYSTEM):
+    if not done and (leaks_prompt(final, SYSTEM) or (orch is not None and any(leaks_prompt(final, r) for r in _orch_rules()))):
         tr.add("code", "출력 검사", "시스템 프롬프트를 옮긴 글을 막았습니다")
         final, out["status"] = LEAK_REPLY, "blocked"
     else:
@@ -500,84 +525,33 @@ def _card_slots(card: str) -> set[str]:
     return {s["slot"] for s in c["slots"]} if c else set()
 
 
-def _prev_target(ctx: Ctx, history: list[dict[str, Any]]) -> tuple[str, str] | None:
-    """직전 대화에서 다룬 굴뚝: ('사업장id:굴뚝번호', 이름). 화면 선택으로 본 것(args.target)도, 이름으로 부른 것도 받는다. 못 찾으면 None."""
-    last = next((h for h in reversed(history) if isinstance(h, dict) and h.get("tool")), None)
-    a = (last or {}).get("args") or {}
-    target = str(a.get("target") or "")
-    if ":" in target:  # 화면에서 고른 굴뚝으로 실행한 답(또는 카드). 이름 대신 그 대상을 그대로 쓴다
-        label = selected_label(ctx.db, target)
-        return (target, label) if label else None
-    name = str(a.get("name") or "").strip()
-    if not name or a.get("scope") not in ("stack_named", "site_named"):
-        return None
-    r = resolve_scope(ctx, {"scope": "stack_named", "name": name}, str(last["tool"]), want="stack")
-    if isinstance(r, ToolResult) or not r.stack_key:
-        return None
-    rows = ctx.db.query("SELECT site_id, stack_code FROM ref.v_stack WHERE stack_key = %s", [r.stack_key])
-    return (f"{rows[0]['site_id']}:{rows[0]['stack_code']}", r.label) if rows else None
-
-
-def _two_way_pick(card: str, args: dict[str, Any], missing: list[str], inp: AskInput, ctx: Ctx, tr: Trace, out: dict[str, Any]) -> ToolResult | None:
-    """'그 굴뚝'이 어느 쪽인지 정할 수 없을 때(새로 고른 대상과 직전 대화의 대상이 다르다): 폼 대신 두 후보 중 고르게 한다(카드는 최후의 수단).
-    이름 사전이 아니라 구조로만 판단한다: 모델이 대상을 정하지 못해 폼을 불렀고, 새 선택과 직전 대상이 둘 다 있고 서로 다를 때만."""
-    h = HANDLERS.get(card)
-    label = selected_label(ctx.db, inp.selected)
-    target_missing = any(m in ("name", "scope", "target") or "대상" in m or "굴뚝" in m for m in missing)  # 모델이 대상을 비웠다고 한 말(칸 이름은 모델마다 다르게 적는다)
-    if h is None or h.want not in ("stack", "site") or not target_missing or not (label and inp.selection_changed and inp.history):
-        return None
-    prev = inp.prev_target or _prev_target(ctx, inp.history)
-    if prev is None or prev[0] == str(inp.selected):
-        return None
-    known = _known_args(args.get("known"), missing, card)
-    known.pop("name", None)
-    known.pop("scope", None)
-    out["plan"] = _to_plan(card, known)
-    options = [{"id": prev[0], "label": f"{prev[1]} (아까 본 곳)"}, {"id": str(inp.selected), "label": f"{label} (방금 고른 곳)"}]
-    tr.add("card", "후보 2개 선택", f"{card} · {options[0]['label']} / {options[1]['label']}")
-    return ToolResult(card, "needs_input", needs={"slot": "target", "message": "어느 쪽을 볼까요?", "options": options})
-
-
 def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trace, out: dict[str, Any], *, docs: DocSearch | None = None, guardrail: Guardrail | None = None, question: str = "") -> ToolResult | None:
     """도구 하나 실행. 대상 이름이 필요한데 없으면 out["form"]을 채우고 None."""
     args = {k: v for k, v in args.items() if k != "then"}  # 이어 보기는 루프가 따로 실행한다
     if tool == "request_form":
         card = str(args.get("card") or "")
         missing = [str(m) for m in (args.get("missing") or [])]
-        two = _two_way_pick(card, args, missing, inp, ctx, tr, out)
-        if two is not None:
-            return two
+        if card == "decision_status":  # 도구 이름 → 화면 카드(spec 324): 근거 보기는 '경고 원인', 아니면 'AI 판정 상태'
+            card = "alert_cause" if str((args.get("known") or {}).get("view") or "") == "cause" else "decision"
         tr.add("card", "폼 요청", f"{card} · 비어 있는 칸: {', '.join(missing) or '-'}")
         out["form"] = {"card": card, "args": _known_args(args.get("known"), missing, card), "missing": missing, "message": "아래 폼에서 빈 칸을 채워 주십시오."}
         return None
     if tool == "search_law":
         return _search_law(args, tr, docs, guardrail, question)
-    if tool == "decision_status":  # E의 판정 결과(Decision History)가 연결되면 여기서 조회한다. 지금은 연결부만 두고 '준비 중'으로 안내한다.
-        tr.add("card", "판정 상태 조회 요청(미지원)", f"대상 '{args.get('name') or '-'}'" + (f" · 물질 {args['pollutant']}" if args.get("pollutant") else ""))
-        return ToolResult("decision_status", "unsupported", title="판정 상태", notices=[DECISION_NOT_READY])
     if tool not in HANDLERS:
         tr.add("code", "도구 실행", f"모르는 도구 {tool}")
         return ToolResult(tool, "error", notices=["지원하지 않는 도구입니다."])
     plan = _to_plan(tool, args)
     scope = plan["args"].get("scope")
     no_name = scope in ("stack_named", "site_named") and not str(plan["args"].get("name") or "").strip()
-    if scope in ("stack_selected", "site_selected") or no_name:
-        # 화면에서 고른 대상을 쓴다(모델이 *_selected를 골랐거나, 이름 칸을 비웠을 때의 안전장치). 고른 것이 없으면 폼으로 묻는다.
-        label = selected_label(ctx.db, inp.selected)
-        if label:
-            sel = str(inp.selected)
-            plan["args"]["target"] = sel.split(":", 1)[0] if scope == "site_selected" else sel
-            plan["args"]["scope"] = "site_selected" if scope == "site_selected" else "stack_selected"
-            plan["args"].pop("name", None)
-            if out["plan"] is None:  # 화면에 돌려주는 계획에 실제로 본 대상을 남긴다: 다음 질문의 직전 대화가 '어느 굴뚝이었나'를 안다
-                out["plan"] = {"card": tool, "args": dict(plan["args"])}
-            out["used_selection"] = label
-            tr.add("code", "대상", f"화면에서 선택한 대상 사용: {label}")
-            no_name = False
-        else:
-            no_name = True
-    if no_name:
-        tr.add("card", "폼 요청", f"{tool} · 대상 이름이 없고 화면에서 선택한 대상도 없음")
+    exact = targets.pin(plan["args"], targets.Known.build(ctx.db, inp.history, inp.prev_target, inp.shown_targets))  # 모델에게 보인 이름이면 그 id로(해석 없이)
+    if exact:
+        if out["plan"] is None:  # 기록에는 실제로 실행한 대상(id)을 남긴다: 다음 턴의 [직전 대상]이 이름 해석 없이 이어진다
+            out["plan"] = {"card": tool, "args": dict(plan["args"])}
+        tr.add("code", "대상", f"직전 대상 그대로: {exact}")
+    # 화면 선택은 모델·코드 어느 쪽도 쓰지 않는다(spec 325, 2026-12-04). 이름이 비었으면 폼으로 받는다(서랍에서 연 화면은 폼 대상 칸을 미리 채운다)
+    if no_name or scope in ("stack_selected", "site_selected"):
+        tr.add("card", "폼 요청", f"{tool} · 대상 이름이 없음")
         prefill = {k: v for k, v in args.items() if k not in ("scope", "name") and v not in (None, "")}
         out["form"] = {"card": tool, "args": prefill, "missing": ["name"], "message": "굴뚝이나 사업장 이름을 알려 주시거나, 아래 폼에서 대상을 골라 주십시오."}
         return None
@@ -604,16 +578,16 @@ def _run_then(src_tool: str, src_args: dict[str, Any], then: dict[str, Any], res
         tr.add("code", "이어 보기", f"{src_tool} 결과가 {len(rows)}행이라 {pick}번째 굴뚝이 없어 건너뜀")
         return None
     row = rows[pick - 1]
-    found = ctx.db.query("SELECT site_id, stack_code FROM ref.v_stack WHERE stack_key = %s", [row.get("stack_key")]) if row.get("stack_key") else []
-    if not found:
+    target = target_of(ctx.db, row["stack_key"]) if row.get("stack_key") else None  # 겹치는 번호도 화면과 같은 id('15-2')
+    if not target:
         tr.add("code", "이어 보기", f"{src_tool}의 {pick}번째 행이 굴뚝이 아니어서 건너뜀")
         return None
-    args: dict[str, Any] = {"scope": "stack_selected", "target": f"{found[0]['site_id']}:{found[0]['stack_code']}"}
+    args: dict[str, Any] = {"scope": "stack_selected", "target": target}
     allowed = HANDLERS[tool].args
     pol = effective_args(src_tool, {k: v for k, v in src_args.items() if k != "then"}).get("pollutant")
-    if pol and "pollutant" in allowed:
-        args["pollutant"] = pol
-    for k in ("period", "measure"):
+    if (then.get("pollutant") or pol) and "pollutant" in allowed:
+        args["pollutant"] = then.get("pollutant") or pol  # 이어서 볼 물질을 따로 말했으면 그것(spec 325 시나리오에서 발견)
+    for k in ("period", "measure", "view"):  # view: decision_status의 판정 근거(spec 324). 받지 않는 도구에는 넘기지 않는다
         if then.get(k) and k in allowed:
             args[k] = then[k]
     plan = _to_plan(tool, args)

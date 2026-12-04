@@ -43,5 +43,5 @@ def test_problems_never_reach_tools(monkeypatch):
     monkeypatch.setattr(card_runner, "run_tool", lambda *a: (_ for _ in ()).throw(AssertionError("불리면 안 된다")))
     res, _ = card_runner.run_card({"card": "attention", "args": {"pollutant": "co"}}, ctx=lambda: None)
     assert res.status == "error" and "자료 준비 중" in res.notices[0]
-    res, _ = card_runner.run_card({"card": "forecast", "args": {}}, ctx=lambda: None)
+    res, _ = card_runner.run_card({"card": "collection", "args": {}}, ctx=lambda: None)  # 기다리는 카드(forecast는 spec 324에서 연결)
     assert res.status == "unsupported"

@@ -124,10 +124,29 @@ def replay_table(conversation_id: str, req: ReplayRequest, user: CurrentUser, co
         raise HTTPException(status_code=404, detail="다시 볼 표를 찾을 수 없습니다.")
     db = PsycopgDb(conn)
     try:
-        result = run_tool(plan["tool"], plan["args"], Ctx(db, _now_kst(), _favorites(db, user)))
+        result = run_tool(plan["tool"], plan["args"], Ctx(db, plan["now"], _favorites(db, user)))  # 답했던 시각을 '지금'으로: 그때의 표를 재현
     except PlanError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
-    return {"result": result.to_dict(), "text": render(result), "details": render_details(result), "note": plan["note"]}
+    from app.conversation_store import note_seen_table
+
+    note_seen_table(conn, conversation_id, sub, result, plan["now"])  # 사용자가 다시 연 표: 다음 질문이 '그 표 2위'로 가리킬 수 있다
+    note = plan["note"]
+    want = plan.get("shown_ids") or []
+    got = [r.get("stack_key") or r.get("site_id") for r in (result.rows or [])[: len(want)]]
+    if want and got != want:  # 그 뒤 늦게 들어온 자료로 순서가 달라졌다: 기록의 목록과 다를 수 있음을 알린다
+        note += " 그 뒤 늦게 들어온 자료로 일부 순서가 답할 때와 다릅니다."
+    return {"result": result.to_dict(), "text": render(result), "details": render_details(result), "note": note}
+
+
+@app.post("/agent/conversations/{conversation_id}/resume")
+def resume(conversation_id: str, user: CurrentUser, conn: Annotated[object, Depends(get_conn)]) -> dict:
+    """대화 불러오기(결정 A, 2026-12-04): 이 지점부터의 턴만 다음 질문의 맥락으로 쓴다. 옛 턴은 화면에만 보이고, 다시 연 표만 맥락에 들어간다."""
+    from app.conversation_store import resume_conversation, store_enabled
+
+    sub = user.get("sub")
+    if not (store_enabled(sub) and resume_conversation(conn, conversation_id, sub)):
+        raise HTTPException(status_code=404, detail="대화를 찾을 수 없습니다.")
+    return {"ok": True}
 
 
 def _now_kst() -> datetime:
@@ -312,6 +331,7 @@ def get_bedrock():
 
 @app.post("/agent/ask")
 def ask_agent(req: AskRequest, user: CurrentUser, conn: Annotated[object, Depends(get_conn)], bedrock: Annotated[object, Depends(get_bedrock)]) -> dict:
+    from app import ratelimit
     from app.chat import AskInput, ask
     from app.conversation_store import (
         load_context,
@@ -324,23 +344,28 @@ def ask_agent(req: AskRequest, user: CurrentUser, conn: Annotated[object, Depend
     from app.guardrail import get_guardrail
     from app.tools.core import PsycopgDb
 
+    sub = user.get("sub")
+    limited = ratelimit.check(sub, conn, _now_kst(), use_db=store_enabled(sub))  # 사용자별 분당·하루 상한: 넘으면 모델을 부르지 않는다
+    if limited:
+        return {"status": "limited", "text": limited, "results": [], "trace": {"steps": [{"kind": "code", "stage": "호출 상한", "detail": limited}]}}
     db = PsycopgDb(conn)
     favorites = _favorites(db, user)
-    sub = user.get("sub")
     selected = (req.context.selectedTarget or "").strip() or None
     history, memory, prev, opened, note = req.history[-6:], [], None, None, ""
     if store_enabled(sub):
         # 운영: 직전 대화는 서버 기록으로만 만든다(화면이 보낸 글은 버린다). 읽기가 실패하면 직전 대화 없이 답한다.
         history = []
         opened = open_conversation(conn, sub, req.conversation_id)
-        got = load_context(conn, opened[0], opened[1]) if opened else None
+        got = load_context(conn, opened[0], opened[1], _now_kst().date()) if opened else None
+        seen_pairs: dict = {}
         if got is None:
             note = "대화 기록 읽기 실패 → 직전 대화 없이 답함"
         else:
-            history, memory, prev = got
+            history, memory, prev, seen_pairs = got
             note = f"서버 기록 {len(history)}턴" + (" · 새 대화" if opened[2] else "")
     inp = AskInput(message=req.message, history=history, sub=sub, username=user.get("username"), selected=selected,
-                   selection_changed=req.context.selectionChanged, memory=memory, prev_target=prev)
+                   selection_changed=req.context.selectionChanged, memory=memory, prev_target=prev, shown_targets=seen_pairs if store_enabled(sub) else {},
+                   prev_domain=(opened[1] or {}).get("last_domain") if opened else None)
     out = ask(inp, db=db, bedrock=bedrock, now=_now_kst(), favorites=favorites, guardrail=get_guardrail(), docs=get_docsearch(), model_id="local-bridge" if os.environ.get("AGENT_LOCAL_BRIDGE_DIR") else (os.environ.get("AGENT_MODEL_ID") or "global.anthropic.claude-haiku-4-5-20251001-v1:0"))
     ledger = out.pop("_ledger", {}) or {}
     if opened:

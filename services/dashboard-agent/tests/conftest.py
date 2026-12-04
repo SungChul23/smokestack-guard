@@ -133,3 +133,19 @@ def pgdb():
         conn.close()
         admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         admin.close()
+
+
+@pytest.fixture(autouse=True)
+def _no_rate_limit(monkeypatch):
+    """호출 상한(app/ratelimit.py)은 test_ratelimit.py에서만 켠다. 다른 시험은 같은 사용자로 여러 번 묻는다."""
+    from app import ratelimit
+
+    monkeypatch.setenv("AGENT_RATE_PER_MIN", "0")
+    # 운영 기본은 오케스트레이션(spec 326)이다. 단일 경로의 단계·응답 순서를 확인하는 기존 시험은 AGENT_ORCH=0으로 돈다.
+    # 오케스트레이션은 test_orch.py가 켜고, 불변 조건은 AGENT_ORCH=1 INV_SEEDS=…로 켜고 돌린다.
+    if os.environ.get("AGENT_ORCH") != "1" or not os.environ.get("INV_SEEDS"):
+        monkeypatch.setenv("AGENT_ORCH", "0")
+    monkeypatch.setenv("AGENT_RATE_PER_DAY", "0")
+    ratelimit.reset()
+    yield
+    ratelimit.reset()

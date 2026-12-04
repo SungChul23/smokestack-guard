@@ -137,3 +137,15 @@ def test_conversation_record_keeps_every_part(pgdb):
     assert [p["tool"] for p in ev["parts"]] == ["stack_value", "stack_value"] and ev["lead"] == GOOD
     text = _result_text(ev)
     assert "(1) [ok] stack_value" in text and "(2) [ok] stack_value" in text
+
+
+def test_probability_and_ratio_are_not_swapped():
+    """AI 판정의 진입 확률과 기준 대비 비율은 둘 다 %다. 확률만 있는 숫자는 '확률'과 함께, 비율 숫자를 확률이라 부르지 않는다(spec 325 A4)."""
+    from app.compose import verify
+
+    texts = "가나에너지(주) 굴뚝 1 · NOx: 경고 — 지금 비율이 기준의 80% 이상. 지금 비율 83%(실측) · 60분 안 진입 확률 64%(모델 추정)"
+    rows = "60분 안 진입 확률(모델 추정): 64%\n지금 비율(실측): 83.1%"
+    ok = verify("가나에너지(주) 굴뚝 1은 경고 단계이고 60분 안 진입 확률은 64%입니다.", "판정", texts, rows)
+    assert not [e for e in ok if "확률" in e]
+    assert any("확률이라고 밝히지 않음" in e for e in verify("가나에너지(주) 굴뚝 1은 기준의 64% 수준입니다.", "판정", texts, rows))
+    assert any("확률처럼" in e for e in verify("가나에너지(주) 굴뚝 1의 진입 확률은 83%입니다.", "판정", texts, rows))

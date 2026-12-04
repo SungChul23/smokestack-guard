@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.tools import catalog as _cat
@@ -19,7 +20,7 @@ from app.tools.plan_call import HANDLERS
 # 조회할 수 있는 물질 7종(자료가 있는 것은 nox·sox만, 나머지는 도구가 '준비 중'으로 돌려준다)
 POLLUTANTS = ("nox", "sox", "dust", "hcl", "hf", "nh3", "co")
 
-SCOPES = ("stack_named", "site_named", "stack_selected", "site_selected", "favorites", "region", "national")
+SCOPES = ("stack_named", "site_named", "favorites", "region", "national")  # 화면 선택(stack_selected·site_selected)은 모델이 쓰지 않는다(spec 325). 카드·이어 보기만 쓴다
 
 # 도구별 기본값: 모델이 비워 두면 이 값이 쓰인다. 모델에게 보내는 도구 목록(프롬프트 캐시·평가 대상)의 일부라 손으로 둔다.
 # 화면 카드의 기본값(app/catalog/cards.json)과 어긋나면 tests/test_catalog.py가 잡는다. 범위(scope)는 다르다: 카드는 '선택한 굴뚝'이 기본이지만 모델은 화면 선택을 보지 않는다.
@@ -29,23 +30,22 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "rank": {"scope": "national", "pollutant": "nox", "period": "yesterday", "measure": "max", "direction": "high", "top_n": 5},
     "site_view": {"pollutant": "nox", "period": "yesterday", "measure": "mean"},
     "gaps": {"pollutant": "nox", "period": "yesterday"},
-    "why_empty": {"pollutant": "nox", "period": "yesterday"},
     "reception": {"scope": "national", "pollutant": "nox", "period": "today", "view": "missing"},
     "trend": {"pollutant": "nox", "period": "h24", "grain": "hour"},
     "last_ok": {"pollutant": "nox"},
     "margin": {"pollutant": "nox", "period": "latest"},
     "stack_summary": {"pollutant": "nox"},
+    "forecast": {"scope": "national", "pollutant": "nox", "top_n": 10},
 }
 
 _SCOPE_HELP = (
     "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, "
-    "지역이면 region + region, 대상을 한정하지 않았으면 national. 화면에서 선택한 대상을 쓸 때는 stack_selected(굴뚝)·site_selected(사업장 전체)이고 name은 비운다(규칙 3). "
-    "이름도 선택도 없으면 이름을 지어내지 말고 request_form을 부른다."
+    "지역이면 region + region, 대상을 한정하지 않았으면 national. 굴뚝 하나가 필요한데 이름도 직전 대상도 없으면 이름을 지어내지 말고 request_form을 부른다."
 )
 
 ARG_SPECS: dict[str, dict[str, Any]] = {
     "scope": {"type": "string", "enum": list(SCOPES), "description": _SCOPE_HELP},
-    "name": {"type": "string", "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다."},
+    "name": {"type": "string", "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다. 같은 번호가 겹치는 굴뚝은 '1-2번'처럼 '-'까지 그대로 적는다. '2번은?', '1-2번 오늘'처럼 번호만 말하면 직전 대상과 같은 사업장의 그 번호다(사업장 이름 + 번호)."},
     "region": {"type": "string", "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북"},
     "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다."},
     "period": {"type": "string", "enum": list(PERIOD_IDS), "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요)."},
@@ -62,33 +62,42 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
 
 # 도구별로 허용 값이 다른 칸
 _ARG_OVERRIDES: dict[str, dict[str, dict[str, Any]]] = {
-    "value": {"measure": {"type": "string", "enum": ["last", "mean", "max", "min", "ratio", "peak_time"], "description": "last 최신 값, mean 평균, max 최댓값, min 최솟값, ratio 기준 대비 %, peak_time 가장 높았던 시각."}},
+    "value": {"measure": {"type": "string", "enum": ["last", "mean", "max", "min", "ratio", "peak_time"], "description": "last 최신 값, mean 평균, max 최댓값, min 최솟값, ratio 기준 대비 %, peak_time 가장 높았던 시각. 지금이 아닌 기간(어제·오늘·이번 달 등)을 말하고 집계를 말하지 않았으면 mean을 넣는다."}},
     "rank": {"measure": {"type": "string", "enum": ["max", "mean", "min"], "description": "순위를 매길 집계. max 최댓값, mean 평균, min 최솟값."}},
     "site_view": {"measure": {"type": "string", "enum": ["max", "mean", "min"], "description": "굴뚝별로 보여 줄 집계."}},
+    "decision_status": {
+        "view": {"type": "string", "enum": ["status", "cause"], "description": "status 판정 상태(단계·판정 이유·진입 확률), cause 판정 근거('왜 경고야': 판정 이유 + 모델이 본 근거 후보). [비우면 기본값 status]"},
+        "pollutant": {**ARG_SPECS["pollutant"], "description": "물질(AI 판정은 nox·sox만 있다). 말하지 않으면 비운다(NOx·SOx 둘 다 보인다)."},
+    },
+    "forecast": {"top_n": {"type": "integer", "minimum": 1, "maximum": 30, "description": "몇 곳."}},
 }
+
+# 도구별로 고를 수 있는 scope가 want 묶음과 다른 것(판정 상태: 굴뚝 하나 또는 사업장 하나)
+_SCOPES_BY_TOOL = {"decision_status": ["stack_named", "site_named"]}
 
 # 카드가 요구하는 범위 종류(Handler.want)별로 고를 수 있는 scope 값
 _SCOPES_BY_WANT = {
-    "stack": ["stack_named", "site_named", "stack_selected"],  # 사업장 이름만 말해도 된다(서버가 굴뚝을 찾고, 번호가 없으면 번호를 되묻는다)
-    "site": ["site_named", "site_selected"],
-    "any": ["national", "region", "favorites", "site_named", "stack_selected", "site_selected"],
+    "stack": ["stack_named", "site_named"],  # 사업장 이름만 말해도 된다(서버가 굴뚝을 찾고, 번호가 없으면 번호를 되묻는다)
+    "site": ["site_named"],
+    "any": ["national", "region", "favorites", "site_named"],
 }
 
 TOOL_DOCS: dict[str, str] = {
-    "site_info": "사업장 하나의 정보(지역·주소·굴뚝 수·굴뚝별 허용기준). '이 사업장 정보', '굴뚝이 몇 개야', '주소가 어디야'.",
-    "attention": "허용기준을 넘었거나 기준에 가까운 굴뚝 목록(범위: 전국·지역·즐겨찾기·사업장). '초과한 굴뚝', '기준 90% 넘은 곳'.",
+    "site_info": "사업장 하나의 정보(지역·주소·굴뚝 수·굴뚝별 허용기준). '정보', '굴뚝이 몇 개야', '주소가 어디야'. 사업장의 측정값·상태('어때')는 site_view다.",
+    "attention": "**측정값(실측)이** 허용기준을 넘었거나 기준의 N%에 가까운 굴뚝 목록(범위: 전국·지역·즐겨찾기·사업장). '초과한 굴뚝', '기준 넘은 곳', '기준 90% 넘은 곳'. 주의·경고·위험 같은 **단계 말**이나 '곧 넘을·위험해질' 같은 앞일은 forecast다. 기간: '지금·현재'면 period=latest, 시간 말이 없으면 비운다(오늘 중 한 번이라도). '기준의 N% 넘은·이상'은 초과한 곳도 포함하므로 condition=near(threshold=N)와 condition=exceed를 함께 부른다.",
     "value": "굴뚝 하나의 **숫자 하나**를 본다: 최신 값, 정한 기간(어제·오늘·이번 달·최근 24시간 등)의 평균·최댓값·최솟값, 기준 대비 %, 가장 높았던 시각. 질문에 기간 말이 있으면('이번 달 값', '오늘 값', '최근 3일 값') stack_summary가 아니라 이 도구에 그 기간을 넣는다.",
     "rank": "굴뚝 순위(높은 순·낮은 순, 몇 곳). 범위는 전국·지역·즐겨찾기·사업장.",
-    "site_view": "사업장 하나의 굴뚝 전부를 한 표로 나란히 본다('이 사업장 굴뚝 전부·목록·전체 굴뚝의 값', **'○○ 굴뚝들 비교'**). 사업장 이름만 있고 굴뚝을 둘로 정하지 않은 비교는 비교 카드(compare)가 아니라 이 도구다. 사업장 이름이 있으면 find가 아니라 이것을 쓴다.",
-    "gaps": "**이름이 정해진 굴뚝 하나**의 값이 비어 있는(결측) 시간 구간. 여러 굴뚝 중 안 들어온 곳을 찾는 질문은 reception이다.",
-    "why_empty": "굴뚝 하나의 빈 구간 원인 후보(점검·통신·미수신).",
+    "site_view": "사업장 하나의 굴뚝 전부를 한 표로 나란히 본다('이 사업장 굴뚝 전부·목록·전체 굴뚝의 값', **'○○ 굴뚝들 비교'**). 사업장 이름만 있고 굴뚝을 둘로 정하지 않은 비교는 비교 카드(compare)가 아니라 이 도구다. 사업장 이름이 있으면 find가 아니라 이것을 쓴다. 굴뚝들의 **판정·단계**를 물으면 decision_status(scope=site_named)다.",
+    "gaps": "**굴뚝 하나**의 값이 비어 있는(결측) 시간 구간과 그 원인 상태(점검·교정·미수신 등). '왜 값이 없어', '언제부터 비었어'. 여러 굴뚝 중 안 들어온 곳을 찾는 질문은 reception, 마지막으로 정상 값이 온 시각만은 last_ok, 상태 코드 뜻은 status_help다.",
     "reception": "수신 현황: **여러 굴뚝**(전국·지역·즐겨찾기·사업장) 중 값이 안 들어온 굴뚝 목록 또는 굴뚝별 수신률. '오늘 값이 안 들어온 굴뚝은?'처럼 굴뚝을 하나로 정하지 않은 질문은 이 도구다. '지금'이면 period=latest를 넣는다.",
-    "trend": "굴뚝 하나의 시간에 따른 흐름(추이·그래프·변화·시계열). '추이', '그래프', '흐름', '어떻게 변했어'일 때. 숫자 하나를 물으면 value.",
+    "trend": "굴뚝 하나의 **지나간** 시간에 따른 흐름(추이·그래프·변화·시계열). '추이', '그래프', '흐름', '어떻게 변했어'일 때. 숫자 하나를 물으면 value. 앞으로 오를지·곧 넘을지는 forecast다.",
     "last_ok": "굴뚝 하나가 마지막으로 정상 값을 보낸 시각.",
     "margin": "굴뚝 하나의 값이 허용기준까지 얼마나 여유가 있는지.",
-    "stack_summary": "굴뚝 하나의 상태를 한 장으로(현재값·오늘 최고·어제 평균·자료 상태). 기간 칸이 없다. 기간 말 없이 '상태 어때', '요약해줘', '괜찮아?'처럼 전반을 물을 때만 쓴다. 기간을 말했으면 value(숫자)나 trend(흐름)를 쓴다.",
+    "stack_summary": "굴뚝 하나의 측정 상태를 한 장으로(현재값·오늘 최고·어제 평균·자료 상태). 기간 칸이 없다. 기간 말 없이 '상태 어때', '요약해줘', '괜찮아?'처럼 전반을 물을 때만 쓴다. 기간을 말했으면 value(숫자)나 trend(흐름)를 쓴다. '판정·단계·AI·경고야?'를 물으면 decision_status다.",
+    "decision_status": "굴뚝 하나(또는 사업장 하나)의 **AI 판정**: 단계(정상·주의·경고·위험·초과·판단 보류), 판정 이유(규칙), 60분 안 진입 확률(모델 추정), 판정 기준 시각. '판정 어때', '무슨 단계야', '경고야 주의야', 'AI는 어떻게 봐' → view=status. '왜 경고야', '경고 원인', '판정 근거' → view=cause. 굴뚝 하나의 '1시간 뒤 예측·곧 넘을까'도 이 도구다(진입 확률). 여러 곳 목록은 forecast. **최신 판정만** 있다: '어제 판정', '언제부터 경고였어' 같은 지난 판정 이력은 아직 없으니 부르지 말고 짧게 안내한다. 경고가 났을 때 **해야 할 일·처분**은 search_law다.",
+    "forecast": "범위(전국·지역·즐겨찾기·사업장) 안에서 **AI 판정** 단계가 높고 60분 안 기준 90% 진입 확률(모델 추정)이 높은 굴뚝 순위. '곧 넘을 곳', '위험해질 곳', '경고 단계인 곳', '주의 이상인 곳', '예측'. 지금 측정값이 이미 기준을 넘은 목록만 원하면 attention이다. 몇 ppm이 될지 같은 예측값은 회귀 모델이 있을 때만 함께 보인다. **60분 앞까지만** 본다: '내일·다음 주·오후에' 같은 더 먼 앞일은 이 도구를 부르지 말고 'AI 판정은 60분 앞까지만 본다'고 짧게 답한다. 모델 성능·정확도('AI 믿을 만해?')는 이 서비스에서 보지 않으니 부르지 말고 짧게 안내한다.",
     "find": "사용자가 사업장·굴뚝의 **이름·위치를 찾아 달라**(어디 있냐, 어떤 사업장이 있냐)고 할 때만 쓴다. 사업장 안의 굴뚝들을 보여 달라는 요청은 site_view다. 이름이 정해진 조회(값·추이·순위 등)는 이 도구 없이 해당 도구의 name 칸에 이름을 넣어 바로 부른다(이름 해석은 시스템이 한다).",
-    "status_help": "측정 상태 코드(점검·교정·미수신 등)의 뜻을 설명한다.",
+    "status_help": "측정 상태 코드(점검·교정·미수신 등)의 뜻을 설명한다('상태 코드 4가 뭐야'). 그 상태에서 해야 할 일·처분은 search_law다.",
 }
 
 # 칸이 비면 안 되는 것(기본값이 없는 칸). 나머지는 비워도 기본값이 쓰인다.
@@ -99,8 +108,8 @@ LLM_ONLY_ARGS = {"target"}  # 시스템이 넣는 칸. LLM에게 보이지 않�
 
 # 이어 보기(then): 목록 도구의 결과에서 N번째 굴뚝을 골라 굴뚝 하나 도구로 이어서 본다('제일 높은 곳의 추이').
 # 모델 호출을 늘리지 않으려고 모델은 첫 응답에 then 칸만 채우고, 행을 고르고 대상을 넘기는 일은 코드가 한다(chat._run_then).
-CHAIN_FROM = ("rank", "attention", "reception")
-CHAIN_TO = ("value", "trend", "margin", "last_ok", "stack_summary")
+CHAIN_FROM = ("rank", "attention", "reception", "forecast")
+CHAIN_TO = ("value", "trend", "margin", "last_ok", "stack_summary", "decision_status")
 THEN_SPEC: dict[str, Any] = {
     "type": "object",
     "description": (
@@ -112,6 +121,8 @@ THEN_SPEC: dict[str, Any] = {
         "pick": {"type": "integer", "minimum": 1, "maximum": 10, "description": "목록의 몇 번째 굴뚝(1위면 1). [비우면 기본값 1]"},
         "period": {"type": "string", "enum": list(PERIOD_IDS), "description": "이어서 볼 기간(비우면 그 도구의 기본값)."},
         "measure": {"type": "string", "enum": ["last", "mean", "max", "min", "ratio", "peak_time"], "description": "value일 때의 집계(비우면 기본값)."},
+        "view": {"type": "string", "enum": ["status", "cause"], "description": "decision_status일 때: status 판정 상태, cause 판정 근거('1위 굴뚝 왜 경고야'). [비우면 기본값 status]"},
+        "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "이어서 볼 물질이 목록과 다를 때만('1위 굴뚝 SOx 추이'). [비우면 목록과 같다]"},
     },
     "required": ["tool"],
     "additionalProperties": False,
@@ -127,8 +138,8 @@ def build_tools() -> list[dict[str, Any]]:
     tools: list[dict[str, Any]] = []
     for name, h in HANDLERS.items():
         props = {a: _arg_spec(name, a) for a in sorted(h.args - LLM_ONLY_ARGS)}
-        if "scope" in props and h.want in _SCOPES_BY_WANT:
-            props["scope"] = {**props["scope"], "enum": _SCOPES_BY_WANT[h.want]}
+        if "scope" in props and (name in _SCOPES_BY_TOOL or h.want in _SCOPES_BY_WANT):
+            props["scope"] = {**props["scope"], "enum": _SCOPES_BY_TOOL.get(name) or _SCOPES_BY_WANT[h.want]}
         for arg, dflt in DEFAULTS.get(name, {}).items():  # 기본값을 알려 줘야 묻지 않고 비워 둔다
             if arg in props:
                 props[arg] = {**props[arg], "description": f"{props[arg]['description']} [비우면 기본값 {dflt}]"}
@@ -153,22 +164,8 @@ def build_tools() -> list[dict[str, Any]]:
             }},
         }
     })
-    tools.append({
-        "toolSpec": {
-            "name": "decision_status",
-            "description": "굴뚝 하나의 AI 판정 상태(정상·주의·경고·경고 후보·초과·판단 보류)와 판정 근거, '왜 경고 상태야'·'경고 단계야 주의 단계야'를 묻는 질문 전용. 어느 굴뚝이 지금 기준을 넘었는지·경고가 뜬 곳이 있는지 같은 **목록 질문은 attention이다**. 판정 결과(Decision History) 연결 전이라 부르면 '준비 중'이라고 시스템이 안내한다. 칸만 채워 부르면 된다(내용을 지어내지 않는다).",
-            "inputSchema": {"json": {
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string", "description": "사용자가 말한 굴뚝·사업장 이름(말하지 않았으면 비운다)."},
-                    "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "특정 물질에 관한 것일 때만."},
-                },
-                "additionalProperties": False,
-            }},
-        }
-    })
     form_only = _cat.form_only_cards(_cat.load(), set(HANDLERS))
-    only_doc = " · ".join(f"{c['id']}({c['title']}: {c.get('job', '')})" for c in form_only)
+    only_doc = " · ".join(f"{c['id']}({c['title']}: {re.split(r'[(,·]', c.get('job', ''))[0].strip()[:30]})" for c in form_only)  # 줄여서(모델 부담)
     tools.append({
         "toolSpec": {
             "name": "request_form",
@@ -185,7 +182,7 @@ def build_tools() -> list[dict[str, Any]]:
                     "reason": {"type": "string", "description": "왜 물어야 하는지 한 줄(사용자에게 보이지 않아도 된다)."},
                     "known": {
                         "type": "object",
-                        "description": "질문에서 사용자가 분명히 말한 칸 값(예: {\"pollutant\": \"sox\", \"period\": \"yesterday\"}). 폼에 고정으로 보인다. 말하지 않은 칸·짐작한 값은 넣지 않는다.",
+                        "description": "질문에서 사용자가 분명히 말한 칸 값(예: {\"pollutant\": \"sox\", \"period\": \"yesterday\"}, 비교 두 대상은 {\"name\": \"…\", \"name_b\": \"…\"}). 칸 이름은 반드시 도구 칸 이름(영문: name·name_b·pollutant·period·date·measure 등)으로 쓴다(한국어 칸 이름은 버려진다). 폼에 고정으로 보인다. 말하지 않은 칸·짐작한 값은 넣지 않는다.",
                     },
                 },
                 "required": ["card", "missing"],
@@ -212,7 +209,7 @@ def _then_problems(v: Any) -> list[str]:
     out = [f"받지 않는 칸: {k}" for k in v if k not in props]
     if v.get("tool") not in CHAIN_TO:
         out.append(f"tool={v.get('tool')!r}은 허용 값이 아님(허용: {', '.join(CHAIN_TO)})")
-    for k in ("period", "measure"):
+    for k in ("period", "measure", "view", "pollutant"):
         if k in v and v[k] not in props[k]["enum"]:
             out.append(f"{k}={v[k]!r}은 허용 값이 아님")
     if "pick" in v and (isinstance(v["pick"], bool) or not isinstance(v["pick"], int) or not 1 <= v["pick"] <= 10):

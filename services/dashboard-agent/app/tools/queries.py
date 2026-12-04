@@ -360,7 +360,10 @@ def site_info(db: Db, scope: Scope) -> ToolResult:
             [[x["stack_key"] for x in stacks]],
         ):
             limits[(r["stack_key"], r["item"])] = r["limit_value"]
-    rows = [{"stack": f"굴뚝 {x['stack_code']}", "nox_limit": limits.get((x["stack_key"], "nox")), "sox_limit": limits.get((x["stack_key"], "sox"))} for x in stacks]
+    from app.tools.core import site_screen_codes
+
+    screen = {k: c for c, k in site_screen_codes(db, site_id)}  # 겹치는 번호는 '1-2'(화면과 같다)
+    rows = [{"stack": f"굴뚝 {screen.get(x['stack_key'], x['stack_code'])}", "stack_key": x["stack_key"], "nox_limit": limits.get((x["stack_key"], "nox")), "sox_limit": limits.get((x["stack_key"], "sox"))} for x in stacks]
     region = " ".join(v for v in (s["region_sido"], s["region_sigungu"]) if v)
     notices = [] if s["address"] else ["이 사업장의 주소는 아직 자료에 없습니다."]
     return ToolResult(

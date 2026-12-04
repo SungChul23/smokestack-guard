@@ -184,12 +184,44 @@ def test_prompt_and_tool_docs_route_situation_questions_to_search_law():
     assert "어떻게 해야 해" in doc
 
 
-def test_decision_status_tool_is_listed_and_accepts_only_name_and_pollutant():
+def test_decision_tools_are_listed_with_their_own_scopes_and_views():
     from app.tools.llm_schema import build_tools
 
-    names = [t["toolSpec"]["name"] for t in build_tools()]
-    assert "decision_status" in names
-    assert validate_call("decision_status", {}) == []
-    assert validate_call("decision_status", {"name": "대왕페이퍼 1번 굴뚝", "pollutant": "nox"}) == []
-    assert validate_call("decision_status", {"period": "today"})  # 받지 않는 칸
+    spec = {t["toolSpec"]["name"]: t["toolSpec"] for t in build_tools()}
+    assert {"decision_status", "forecast"} <= set(spec)
+    ds = spec["decision_status"]["inputSchema"]["json"]
+    assert ds["properties"]["scope"]["enum"] == ["stack_named", "site_named"] and ds["required"] == ["scope"]  # 화면 선택 없음(spec 325)
+    assert ds["properties"]["view"]["enum"] == ["status", "cause"]
+    assert validate_call("decision_status", {"scope": "stack_named", "name": "대왕페이퍼 1번 굴뚝", "view": "cause"}) == []
+    assert validate_call("decision_status", {"scope": "national"})  # 판정 상태는 굴뚝·사업장 하나
+    assert validate_call("decision_status", {"scope": "stack_named", "period": "today"})  # 받지 않는 칸
+    assert validate_call("forecast", {}) == [] and validate_call("forecast", {"scope": "region", "region": "경기", "top_n": 5}) == []
 
+
+
+def test_every_tool_name_mentioned_in_docs_and_prompt_exists():
+    """도구 설명·프롬프트가 가리키는 도구 이름이 실제 목록에 있다(이름을 바꾸거나 빼면 설명이 낡은 채 남지 않게, 2026-12-04)."""
+    import re
+
+    from app.prompt import SYSTEM
+    from app.tools.llm_schema import build_tools
+
+    tools = build_tools()
+    names = {t["toolSpec"]["name"] for t in tools}
+    words = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b|\b(?:attention|value|rank|gaps|reception|trend|margin|find|forecast)\b", SYSTEM + " ".join(t["toolSpec"]["description"] for t in tools)))
+    not_tools = {"stack_named", "site_named", "stack_selected", "site_selected", "last_month", "peak_time", "top_n", "view", "known", "card", "region", "national", "favorites",
+                 "exceed", "near", "latest", "today", "yesterday", "month", "status", "cause", "missing", "rate", "then", "pick", "query", "name", "pollutant", "period", "date", "measure"}
+    from app.tools import catalog as C
+
+    card_ids = set(C.load().cards)
+    unknown = sorted(w for w in words if w not in names and w not in not_tools and w not in card_ids)
+    assert unknown == [], f"설명·프롬프트가 없는 도구를 가리킨다: {unknown}"
+
+
+def test_stage_words_point_to_decision_tools_and_measured_words_to_attention():
+    from app.prompt import SYSTEM
+    from app.tools.llm_schema import TOOL_DOCS
+
+    assert "forecast" in TOOL_DOCS["attention"] and "decision_status" in TOOL_DOCS["stack_summary"] and "forecast" in TOOL_DOCS["trend"]
+    assert "attention" in TOOL_DOCS["forecast"] and "search_law" in TOOL_DOCS["decision_status"]
+    assert "준비 중'이라고 안내" not in SYSTEM and "13. 말 구분" in SYSTEM and "화면에서 선택한" not in SYSTEM
