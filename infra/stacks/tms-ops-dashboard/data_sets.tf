@@ -3,6 +3,9 @@
 # 칸 형식은 계약 §3과 같다. 뷰 칸을 바꾸면 이 표와 계약을 같이 고친다.
 
 locals {
+  # ml 스키마가 아닌 RDS 데이터셋 (에이전트 기록은 app 스키마)
+  rds_schema = { "ops-agent-turn" = "app", "ops-agent-signal" = "app", "ops-agent-daily" = "app" }
+
   # 칸은 뷰의 칸 순서 그대로 적는다(Quick이 그 순서로 저장한다). 맵으로 적으면 이름순으로 바뀌어 plan마다 변경이 나온다.
   rds_data_sets = {
     "ops-model-score" = {
@@ -42,6 +45,43 @@ locals {
         ["n", "INTEGER"],
       ]
     }
+    # 에이전트 기록(D, 마이그레이션 302·303, app 스키마). 질문·답은 가린 글 앞 500자(사용자 결정 2026-12-04: 현황판에 보임)
+    "ops-agent-turn" = {
+      view     = "v_agent_turn"
+      time_col = "answered_at_kst"
+      columns = [
+        ["conversation_id", "STRING"], ["answer_seq", "INTEGER"], ["turn_no", "INTEGER"],
+        ["answered_at_kst", "DATETIME"], ["day_kst", "DATETIME"], ["user_sub_hash", "STRING"], ["request_id", "STRING"],
+        ["route", "STRING"], ["source", "STRING"], ["status", "STRING"], ["tool", "STRING"], ["result_status", "STRING"],
+        ["n_results", "INTEGER"], ["lead_by", "STRING"], ["asked_form", "BOOLEAN"], ["asked_pick", "BOOLEAN"],
+        ["n_signals", "INTEGER"], ["signal_kinds", "STRING"], ["problem", "STRING"], ["latency_ms", "DECIMAL"],
+        ["tokens_in", "DECIMAL"], ["tokens_out", "DECIMAL"], ["tokens_cache_read", "DECIMAL"],
+        ["bedrock_model_calls", "INTEGER"], ["guardrail_calls", "INTEGER"], ["model_error", "STRING"],
+        ["question_masked", "STRING"], ["orch_by", "STRING"], ["orch_domains", "STRING"], ["orch_passed", "BOOLEAN"],
+        ["cost_usd_est", "DECIMAL"], ["answer_masked", "STRING"],
+      ]
+    }
+    "ops-agent-signal" = {
+      view     = "v_agent_signal"
+      time_col = "day_kst"
+      columns = [
+        ["conversation_id", "STRING"], ["answer_seq", "INTEGER"], ["day_kst", "DATETIME"], ["user_sub_hash", "STRING"],
+        ["route", "STRING"], ["tool", "STRING"], ["status", "STRING"], ["kind", "STRING"], ["from_tool", "STRING"],
+        ["to_tool", "STRING"], ["asked", "STRING"], ["at_kst", "DATETIME"], ["question_masked", "STRING"],
+      ]
+    }
+    "ops-agent-daily" = {
+      view     = "v_agent_daily"
+      time_col = "day_kst"
+      columns = [
+        ["day_kst", "DATETIME"], ["turns", "INTEGER"], ["users", "INTEGER"], ["conversations", "INTEGER"],
+        ["ask_turns", "INTEGER"], ["card_turns", "INTEGER"], ["blocked_turns", "INTEGER"], ["model_down_turns", "INTEGER"],
+        ["apology_turns", "INTEGER"], ["signal_turns", "INTEGER"], ["signal_rate_pct", "DECIMAL"], ["form_turns", "INTEGER"],
+        ["lead_model", "INTEGER"], ["lead_template", "INTEGER"], ["avg_latency_ms", "DECIMAL"], ["p95_latency_ms", "DECIMAL"],
+        ["bedrock_model_calls", "INTEGER"], ["guardrail_calls", "INTEGER"], ["tokens_in", "DECIMAL"], ["tokens_out", "DECIMAL"],
+        ["cost_usd_est", "DECIMAL"], ["orch_fallback_turns", "INTEGER"], ["orch_passed_turns", "INTEGER"],
+      ]
+    }
     "ops-run" = {
       view     = "v_ops_run"
       time_col = "as_of"
@@ -66,7 +106,7 @@ resource "aws_quicksight_data_set" "rds" {
     physical_table_map_id = each.key # Quick은 영문·숫자·하이픈만 받는다(밑줄 불가)
     relational_table {
       data_source_arn = aws_quicksight_data_source.rds[0].arn
-      schema          = "ml"
+      schema          = lookup(local.rds_schema, each.key, "ml")
       name            = each.value.view
       dynamic "input_columns" {
         for_each = each.value.columns
