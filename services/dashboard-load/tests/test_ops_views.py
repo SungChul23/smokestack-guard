@@ -208,3 +208,28 @@ def test_ops_reader_password_rejects_unsafe_value(pg):
 
     with pytest.raises(ValueError):
         cli.set_ops_reader_password(pg, _FakeSM(), "abc'; DROP ROLE x; --")
+
+
+def test_model_score_regression_extended(ops_seed):
+    """013: 변화량 슬롯 저장 허용 + RMSE·편향·기준선·회귀 진입 채점."""
+    ops_seed.run(
+        "INSERT INTO ml.prediction (measured_at, stack_key, item, slot, run_id, model_id, \"values\", written_at)"
+        " VALUES (CAST(:t AS timestamp), 's|A|1', 'nox', 'nox_delta_reg', :r, 'N-D', '{\"pred_ratio_60m\": 92}', now()),"
+        "        (CAST(:t AS timestamp), 's|B|1', 'nox', 'nox_delta_reg', :r, 'N-D', '{\"pred_ratio_60m\": 70}', now()),"
+        "        (CAST(:t AS timestamp), 's|C|1', 'nox', 'nox_delta_reg', :r, 'N-D', '{\"pred_ratio_60m\": 61}', now())",
+        t=T, r=RUN,
+    )
+    row = _rows(ops_seed, "SELECT reg_n, reg_abs_err_sum, reg_sq_err_sum, reg_err_sum, reg_naive_abs_err_sum,"
+                " reg_entry_tp, reg_entry_fp, reg_entry_fn, reg_entry_tn FROM ml.v_ops_model_score"
+                " WHERE slot = 'nox_delta_reg'")[0]
+    # A: 92 vs 85 (+7, 기준선 |80−85|=5, 진입 예측·실제 진입 → tp)
+    # B: 70 vs 95 (−25, 기준선 |70−95|=25, 진입 못 봄 → fn)
+    # C: 61 vs 65 (−4, 기준선 |60−65|=5, 둘 다 아님 → tn)
+    assert row == [3, 36.0, 49.0 + 625.0 + 16.0, -22.0, 35.0, 1, 0, 1, 1]
+
+
+def test_prediction_slot_check_rejects_unknown(ops_seed):
+    with pytest.raises(Exception):
+        ops_seed.run(
+            "INSERT INTO ml.prediction (measured_at, stack_key, item, slot, run_id, \"values\", written_at)"
+            " VALUES (CAST(:t AS timestamp), 's|A|1', 'nox', 'nox_other', :r, '{}', now())", t=T, r=RUN)
