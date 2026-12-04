@@ -28,6 +28,7 @@ from app.docs_search import DocSearch, compose_text
 from app.guard import check_input, mask_pii, normalize
 from app.guard_result import BLOCKED_OUTPUT
 from app.guardrail import Guardrail, guard_log
+from app.pricing import cost_usd_est
 from app.prompt import SYSTEM
 from app.tools.core import ToolResult, col, date_table, target_of
 from app.tools.guards import ASK_IN_TEXT_PROBLEM, LEAK_REPLY, check_calls, leaks_prompt
@@ -232,6 +233,8 @@ def _emit_ask_log(inp: AskInput, out: dict[str, Any] | None, led: _Ledger, ms: i
         answer=_cut(mask_pii(out.get("text") or ""), 1500), answer_by=answer_by,
         steps=[f"{s['stage']}: {_cut(s['detail'], 90)}" for s in (out.get("trace") or {}).get("steps", [])][:16],
         ms=ms,
+        orch=out.get("orch"),  # 오케스트레이션(spec 326): 처리한 분야·분류 방식·넘기기. 단일 경로(AGENT_ORCH=0)면 없음
+        cost_usd_est=cost_usd_est(tokens_in, tokens_out, led.tokens_cache),  # 토큰 × Haiku 4.5 단가(추정, app/pricing.py)
     )
 
 

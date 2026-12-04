@@ -228,3 +228,14 @@ def test_specialists_must_pick_a_tool_but_general_and_follow_up_may_answer_in_te
     bd2 = OrchBedrock(route=[[tu("route", d=["other"])]], general=[[{"text": "굴뚝 측정값을 물어보세요."}]])
     run(pgdb, bd2, "음 그거 좀")
     assert [kw["toolConfig"]["toolChoice"] for w, kw in bd2.calls if w == "general"] == [{"auto": {}}]
+
+
+def test_activity_log_has_orch_and_cost_estimate(pgdb, orch_on, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="agent")
+    bd = OrchBedrock(data=[[q("attention", condition="exceed", period="yesterday")]])
+    run(pgdb, bd, "어제 NOx 초과한 곳")
+    line = next(json.loads(r.getMessage()) for r in caplog.records if '"agent_ask"' in r.getMessage())
+    assert line["orch"]["domains"] == ["data"] and line["orch"]["by"] == "code"
+    assert line["cost_usd_est"] == round((50 * 1.0 + 5 * 5.0) / 1_000_000, 6)  # 가짜 모델: 호출 1회 입력 50·출력 5 토큰

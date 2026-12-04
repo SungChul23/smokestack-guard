@@ -243,10 +243,13 @@ def test_report_views_flatten_turns_signals_and_usage(api):
     assert rows[1]["signal_kinds"] == "new_chat"
     assert rows[0]["request_id"] and rows[0]["user_sub_hash"] and rows[0]["bedrock_model_calls"] == 1 and rows[0]["tokens_in"] == 100
     assert rows[0]["question_masked"] == "지금 NOx 값" and "user_sub" not in rows[0]  # Cognito sub 원문은 뷰에 없다
+    # 303: 오케스트레이션·비용·답(단일 경로 시험이라 orch는 비어 있다). 비용 = 입력 100 × $1/M + 출력 10 × $5/M
+    assert rows[0]["orch_by"] is None and rows[0]["orch_domains"] is None and float(rows[0]["cost_usd_est"]) == 0.00015
+    assert rows[0]["answer_masked"]
     kinds = [r["kind"] for r in conn.execute("SELECT kind FROM app.v_agent_signal WHERE conversation_id = %s ORDER BY answer_seq", (cid,)).fetchall()]
     assert kinds == ["refined", "new_chat"]
-    day = conn.execute("SELECT turns, signal_turns FROM app.v_agent_daily WHERE day_kst = %s", (rows[0]["day_kst"],)).fetchone()
-    assert day["turns"] >= 2 and day["signal_turns"] >= 2
+    day = conn.execute("SELECT turns, signal_turns, cost_usd_est, orch_fallback_turns FROM app.v_agent_daily WHERE day_kst = %s", (rows[0]["day_kst"],)).fetchone()
+    assert day["turns"] >= 2 and day["signal_turns"] >= 2 and float(day["cost_usd_est"]) >= 0.0003 and day["orch_fallback_turns"] == 0
 
 
 def test_model_down_turn_is_counted_as_a_problem(api):
