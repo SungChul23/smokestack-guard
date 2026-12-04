@@ -48,10 +48,11 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
     "name": {"type": "string", "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다. 같은 번호가 겹치는 굴뚝은 '1-2번'처럼 '-'까지 그대로 적는다. '2번은?', '1-2번 오늘'처럼 번호만 말하면 직전 대상과 같은 사업장의 그 번호다(사업장 이름 + 번호)."},
     "region": {"type": "string", "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북"},
     "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다."},
-    "period": {"type": "string", "enum": list(PERIOD_IDS), "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요)."},
+    "period": {"type": "string", "enum": [*PERIOD_IDS, "week"], "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요)."},
     "date": {"type": "string", "description": "period=date일 때의 날짜 YYYY-MM-DD. 사용자가 말한 날짜만 넣는다(연도를 말하지 않았으면 [현재 시각]의 연도). '그저께'·'지난주 화요일'·'3일 전'처럼 상대 날짜는 계산하지 말고 맥락의 [날짜표]에서 그 날을 골라 넣는다(표보다 먼 날은 표의 날짜에서 센다). 오늘·어제는 date가 아니라 period=today·yesterday."},
     "measure": {"type": "string", "enum": ["last", "mean", "max", "min"], "description": "집계: last 최신 값, mean 평균, max 최댓값, min 최솟값."},
     "direction": {"type": "string", "enum": ["high", "low"], "description": "high 높은 순, low 낮은 순."},
+    "metric": {"type": "string", "enum": ["value", "ratio"], "description": "value 측정값 순, ratio 기준 대비 % 순."},
     "top_n": {"type": "integer", "minimum": 1, "maximum": 40, "description": "몇 곳. '하나만'·'가장 높은 곳 하나'는 1."},
     "condition": {"type": "string", "enum": ["exceed", "near"], "description": "exceed 허용기준 초과, near 기준에 가까움(threshold 이상, 초과 미만)."},
     "threshold": {"type": "number", "minimum": 50, "maximum": 100, "description": "condition=near일 때 기준 대비 몇 % 이상(기본 90)."},
@@ -63,7 +64,8 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
 # 도구별로 허용 값이 다른 칸
 _ARG_OVERRIDES: dict[str, dict[str, dict[str, Any]]] = {
     "value": {"measure": {"type": "string", "enum": ["last", "mean", "max", "min", "ratio", "peak_time"], "description": "last 최신 값, mean 평균, max 최댓값, min 최솟값, ratio 기준 대비 %, peak_time 가장 높았던 시각. 지금이 아닌 기간(어제·오늘·이번 달 등)을 말하고 집계를 말하지 않았으면 mean을 넣는다."}},
-    "rank": {"measure": {"type": "string", "enum": ["max", "mean", "min"], "description": "순위를 매길 집계. max 최댓값, mean 평균, min 최솟값."}},
+    "rank": {"measure": {"type": "string", "enum": ["max", "mean", "min"], "description": "순위를 매길 집계. max 최댓값, mean 평균, min 최솟값."},
+             "metric": {"type": "string", "enum": ["value", "ratio"], "description": "value 측정값(ppm) 순, ratio 기준 대비 % 순('비율'). 비우면 value."}},
     "site_view": {"measure": {"type": "string", "enum": ["max", "mean", "min"], "description": "굴뚝별로 보여 줄 집계."}},
     "decision_status": {
         "view": {"type": "string", "enum": ["status", "cause"], "description": "status 판정 상태(단계·판정 이유·진입 확률), cause 판정 근거('왜 경고야': 판정 이유 + 모델이 본 근거 후보). [비우면 기본값 status]"},

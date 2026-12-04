@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -28,6 +29,7 @@ from app.docs_search import DocSearch, compose_text
 from app.guard import check_input, mask_pii, normalize
 from app.guard_result import BLOCKED_OUTPUT
 from app.guardrail import Guardrail, guard_log
+from app.orch.fixups import assumed_note, fix_calls
 from app.pricing import cost_usd_est
 from app.prompt import SYSTEM
 from app.tools.core import ToolResult, col, date_table, target_of
@@ -51,6 +53,35 @@ APOLOGY = "죄송합니다. 질문을 정확히 처리하지 못했습니다. �
 # 모델(Bedrock) 호출이 실패하거나 시간 상한을 넘었을 때. 카드는 모델 없이 동작하므로 카드를 안내한다.
 MODEL_DOWN = "죄송합니다. 지금 AI 응답이 원활하지 않아 답하지 못했습니다. 잠시 뒤 다시 물어봐 주시거나, 아래 '무엇을 물어볼 수 있나요'의 카드로 확인해 주십시오(카드는 AI 없이 바로 조회합니다)."
 PARTIAL_NOTE = "죄송합니다. AI 응답이 원활하지 않아 여기까지만 확인했습니다. 나머지는 잠시 뒤 다시 물어봐 주십시오."
+# 답할 수 없을 때의 문장(모델 cannot의 이유별). 모델 글은 사용자에게 보이지 않는다(2026-12-04 운영 분석: 검사 피드백·내부 규칙이 답으로 샘)
+CANNOT_TEXT = {
+    "out_of_scope": "굴뚝 측정값·AI 판정·대기 법령에 관한 질문만 답할 수 있습니다. 예: '지금 NOx 초과한 굴뚝', '포스코 광양제철소 수신률'",
+    "unsupported": "그 조회는 아직 지원하지 않습니다. 아래 카드나 '무엇을 물어볼 수 있나요'에서 가까운 것을 골라 주십시오.",
+    "unclear": "질문을 이해하지 못했습니다. 사업장·굴뚝 이름과 보고 싶은 것(값·초과·수신·순위·판정)을 함께 적어 주십시오.",
+    "abuse": "욕설 없이 다시 물어봐 주십시오. 굴뚝 측정값·AI 판정·대기 법령을 도와드립니다.",
+    "video": "영상 판정은 아직 준비 중입니다. 굴뚝 측정값·경고·대기 법령은 지금 물어볼 수 있습니다.",
+}
+_OUT_OF_SCOPE_TEXT = re.compile(r"범위\s*(밖|를\s*벗어)|지원하지\s*않|답(변)?할\s*수\s*없|관련(이)?\s*없|무관|만\s*(도와|답|안내)|물어(볼|보실)\s*수\s*있")
+
+
+def _text_reply(text: str) -> str:
+    """모델이 도구 없이 쓴 글 → 고정 문장(단일 경로·안전망). 글 자체는 기록에만 남는다."""
+    return CANNOT_TEXT["out_of_scope"] if _OUT_OF_SCOPE_TEXT.search(text or "") else CANNOT_TEXT["unclear"]
+
+
+def _cannot_card(card: str) -> dict | None:
+    """cannot이 고른 가장 가까운 카드(빈 폼으로 연다). 카탈로그에 없으면 None."""
+    try:
+        from app.tools.catalog import load, prepare
+
+        cat = load()
+        c = cat.cards.get(card)
+        if not c:
+            return None
+        nxt = prepare({"card": card, "args": {}}, cat)  # 화면 꼬리물기 카드와 같은 모양(누르면 빈 칸은 폼으로 받는다)
+        return {"title": str(c.get("title") or card), "reason": "가까운 카드", "plan": {"card": nxt.card or card, "args": dict(nxt.card_args or {}), "version": cat.version}, "key": nxt.key}
+    except Exception:  # noqa: BLE001 카드는 덤이다
+        return None
 
 
 def time_budget_s() -> float:
@@ -159,6 +190,32 @@ def _converse(client: Any, model_id: str, system: str, messages: list, tools: li
         return client.converse(**base, **plain)
 
 
+def _card_plan(tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    """실행한 도구 호출 → 카드 목록의 계획. 도구 이름은 카탈로그 별칭이 받는다. 판정은 보기(view)에 따라 판정 상태·경고 원인 카드."""
+    from app.tools.catalog import load
+
+    args = dict(args)
+    card = tool
+    if tool == "decision_status":
+        card = "alert_cause" if args.pop("view", None) == "cause" else "decision"
+    return {"card": card, "args": args, "version": load().version}
+
+
+def _next_card(res: ToolResult, db: Any) -> dict | None:
+    """결과 하나에 대한 꼬리물기 카드(없거나 계획이 카드와 맞지 않으면 None, 답은 그대로)."""
+    plan = getattr(res, "_plan", None)
+    if not plan:
+        return None
+    try:
+        from app.tools import catalog as cat_
+        from app.tools.card_runner import follow_up
+
+        prep = cat_.prepare(_card_plan(plan["tool"], plan["args"]))
+        return follow_up(res, prep, frozenset(), db)
+    except Exception:  # noqa: BLE001 다음 카드는 덤이다
+        return None
+
+
 def orch_enabled() -> bool:
     from app.orch import enabled
 
@@ -169,6 +226,31 @@ def _orch_rules() -> list[str]:
     from app.orch.prompts import AGENTS, R_SUP
 
     return [R_SUP, *(r for r, _ in AGENTS.values())]
+
+
+_DOMAIN_KO = {"data": "데이터", "decision": "판정", "law": "법령"}
+
+
+def _recent_line(inp: AskInput) -> str:
+    """Supervisor에게 주는 직전 맥락 한 줄: 분야 · 도구 · 대상. 직전 턴이 없으면 빈 글."""
+    from app.orch.prompts import TOOL_DOMAIN
+    from app.tools.catalog import load
+
+    last = (inp.history or [])[-1] if inp.history else {}
+    tool = str((last or {}).get("tool") or "")
+    dom = inp.prev_domain or TOOL_DOMAIN.get(tool)
+    if not (dom or tool or inp.prev_target):
+        return ""
+    title = ""
+    if tool:
+        try:
+            cards = load().cards
+            c = cards.get({"decision_status": "decision"}.get(tool, tool)) or next((x for x in cards.values() if x.get("tool") == tool), None)
+            title = "법령 검색" if tool == "search_law" else str((c or {}).get("title") or tool)
+        except Exception:  # noqa: BLE001
+            title = tool
+    parts = [_DOMAIN_KO.get(dom or "", ""), title, inp.prev_target[1] if inp.prev_target else ""]
+    return "[직전] " + " · ".join(p for p in parts if p)
 
 
 def _domain_of_history(history: list[dict[str, Any]]) -> str | None:
@@ -314,9 +396,16 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         tr.add("code", "가드 시험 모드", "입력 검사를 통과했습니다 → 모델 호출 생략")
         return {**out, "status": "ok", "text": "[가드 시험] 입력 검사를 통과했습니다. 모델은 호출하지 않았습니다."}
 
+    # 뜻 있는 글자(한글 음절·영문·숫자)가 없는 입력('ㅗ'·'ㅇㅇ'·'ㅂㅈㄷㄱ')은 모델을 부르지 않는다(12-04 운영: 검사 피드백이 답으로 샘)
+    if not re.search(r"[가-힣A-Za-z0-9]", g.text):
+        tr.add("code", "입력", "뜻 있는 글자가 없어 모델 호출 없이 안내")
+        return {**out, "status": "refused", "text": CANNOT_TEXT["unclear"]}
+
     # ── 모델이 도구를 고른다 ───────────────────────────────
     tools = build_tools()
-    messages: list[dict[str, Any]] = [{"role": "user", "content": [{"text": _context_block(inp, db, favorites, now) + f"\n\n[질문] {g.text}"}]}]
+    ctx_text = _context_block(inp, db, favorites, now)
+    messages: list[dict[str, Any]] = [{"role": "user", "content": [{"text": ctx_text + f"\n\n[질문] {g.text}"}]}]
+    fix_notes: list[str] = []
     ctx = Ctx(db, now, favorites)
     done: dict[str, ToolResult] = {}
     model_calls = tool_calls = 0
@@ -331,7 +420,8 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     if orch_enabled():
         from app.orch.graph import Orchestrator
 
-        orch = Orchestrator(bedrock=bedrock, model_id=model_id, question=g.text, prev_domain=inp.prev_domain or _domain_of_history(inp.history), now=now, led=led, tr=tr, converse=_converse)
+        orch = Orchestrator(bedrock=bedrock, model_id=model_id, question=g.text, prev_domain=inp.prev_domain or _domain_of_history(inp.history), now=now, led=led, tr=tr, converse=_converse,
+                            recent=_recent_line(inp))
     while model_calls < MAX_MODEL_CALLS:
         if model_calls and time.perf_counter() - t0 > time_budget_s():  # 새 호출 전에 남은 시간을 본다(답이 ALB·화면 한도에 걸리지 않게)
             model_down = f"시간 상한 {time_budget_s():g}초"
@@ -350,6 +440,20 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         parts = resp["output"]["message"]["content"]
         calls = [{"tool": p["toolUse"]["name"], "args": p["toolUse"].get("input") or {}, "id": p["toolUse"]["toolUseId"]} for p in parts if "toolUse" in p]
         text = " ".join(p["text"] for p in parts if "text" in p).strip()
+        cannot = next((c for c in calls if c["tool"] == "cannot"), None)
+        calls = [c for c in calls if c["tool"] != "cannot"]
+        if calls:  # 질문과 대조해 코드로 바로잡는다(기간·끊김→수신률·지역 목록·비율·지어낸 이름·법령 물질, app/orch/fixups.py)
+            fixed, notes = fix_calls(g.text, calls, {ctx_text, *(inp.memory or []), *(inp.shown_targets or {}), *([inp.prev_target[1]] if inp.prev_target else [])})
+            changed = [(a, b) for a, b in zip(calls, fixed, strict=True) if a["tool"] != b["tool"] or a["args"] != b["args"]]
+            if changed:
+                tr.add("code", "질문 대조", "; ".join(f"{a['tool']}→{b['tool']}({', '.join(f'{k}={v}' for k, v in b['args'].items())})" for a, b in changed)[:300])
+                by_id = {c["id"]: c for c in fixed}
+                parts = [{"toolUse": {**p["toolUse"], "name": by_id[p["toolUse"]["toolUseId"]]["tool"], "input": by_id[p["toolUse"]["toolUseId"]]["args"]}}
+                         if "toolUse" in p and p["toolUse"]["toolUseId"] in by_id else p for p in parts]
+            calls = fixed
+            fix_notes += [n for n in notes if n not in fix_notes]
+        elif cannot:
+            out["cannot"] = {k: v for k, v in (cannot.get("args") or {}).items() if k in ("why", "card")}
         public = [{"tool": c["tool"], "args": c["args"]} for c in calls]
         ms = int((time.perf_counter() - t1) * 1000)
         usage = resp.get("usage", {})
@@ -374,7 +478,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
                 apology = True
                 break
             retried = True
-            fb = "[시스템 검사 결과이며 사용자의 말이 아닙니다] 실행하지 않았습니다. 문제: " + " / ".join(problems) + " 질문의 뜻에 맞게 다시 판단하십시오. 맞는 도구가 없으면 도구 없이 짧게 이유만 말하십시오. 사과·감사·인사 없이 사용자에게 보낼 답만 쓰십시오."
+            fb = "[시스템 검사 결과이며 사용자의 말이 아닙니다] 실행하지 않았습니다. 문제: " + " / ".join(problems) + " 질문의 뜻에 맞게 다시 판단하십시오. 맞는 도구가 없으면 cannot을 부르십시오(글은 사용자에게 보이지 않습니다)."
             results = [{"toolResult": {"toolUseId": c["id"], "content": [{"text": fb}], "status": "error"}} for c in calls]
             messages += [{"role": "assistant", "content": parts}, {"role": "user", "content": results + ([] if calls else [{"text": fb}])}]
             continue
@@ -451,6 +555,9 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         out["status"] = "form"
         texts = [out["form"]["message"], *texts]
     elif needs:
+        np_ = getattr(needs, "_plan", None)  # 후보를 물은 그 도구의 계획(12-04 운영: 찾기→값 조회에서 찾기 계획을 보내 고르면 오류)
+        if np_:
+            out["plan"] = _to_plan(np_["tool"], np_["args"])
         out["status"], out["pick"] = "needs_input", {"plan": out["plan"], "message": needs.needs["message"], "options": needs.needs["options"]}
     elif model_down and not done:
         out["status"] = "unavailable"
@@ -461,9 +568,19 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     elif apology:
         out["status"] = "apology"
         texts = texts or [APOLOGY]
+    elif not done and out.get("cannot"):  # 답할 수 없음: 문장은 코드가(모델 글은 보이지 않는다, 12-04 운영 분석)
+        why = str(out["cannot"].get("why") or "unclear")
+        out["status"], texts = "refused", [CANNOT_TEXT.get(why, CANNOT_TEXT["unclear"])]
+        card = str(out["cannot"].get("card") or "")
+        if why in ("unsupported", "unclear") and card:
+            out["next"] = _cannot_card(card)
     elif not done:
         out["status"] = "refused" if model_text else "apology"
-        texts = [model_text or APOLOGY]
+        texts = [_text_reply(model_text) if model_text else APOLOGY]  # 모델 글은 그대로 보이지 않는다(지적 대꾸·내부 규칙이 샜다)
+    if done and out["status"] in ("ok", "partial"):  # 질문에 없던 값(물질·기간)과 코드가 바꾼 것을 한 줄로 드러낸다
+        note = assumed_note(g.text, [p for p in out.get("plans") or [] if p], fix_notes)
+        if note:
+            texts = [*texts, note] if out["status"] == "ok" else [*texts[:-1], note, texts[-1]]  # 부분 답변이면 사과 문장 앞에
     if out["status"] == "ok" and compose_eligible(list(done.values())):  # 여러 결과가 모두 정상이면 맨 위에 연결 요약(검사 탈락·실패면 코드 틀 한 줄)
         c = compose(bedrock, model_id, g.text, list(done.values()), db=db, guardrail=guardrail)
         if c.called:  # 시간 초과·실패로 코드 틀이 됐어도 호출은 했으므로 남긴다
@@ -475,6 +592,8 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         tr.add("bedrock" if c.by == "model" or c.tokens_in else "code", "연결 요약", ("모델 요약 · " if c.by == "model" else "") + c.detail)
         out["lead"] = {"by": c.by, "text": c.text, "ms": c.ms, "errors": c.errors}  # 기록용(모델 요약 비율·탈락 이유·지연). 화면은 text만 쓴다
         texts = [c.text, *texts]
+    if out["status"] == "ok" and done:  # 꼬리물기 카드 1장(카드 경로와 같은 규칙). 12-04 점검: 자유 입력 답에는 다음 카드가 없었다
+        out["next"] = _next_card(next(iter(done.values())), db)
     final = "\n\n".join(t for t in texts if t)
     if not done and (leaks_prompt(final, SYSTEM) or (orch is not None and any(leaks_prompt(final, r) for r in _orch_rules()))):
         tr.add("code", "출력 검사", "시스템 프롬프트를 옮긴 글을 막았습니다")

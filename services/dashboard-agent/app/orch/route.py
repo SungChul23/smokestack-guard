@@ -10,11 +10,21 @@ from __future__ import annotations
 import re
 
 WHOLE = re.compile(r"^\s*(지금|전체|다들?|오늘)?\s*(괜찮|이상\s*없|상황\s*어때|문제\s*없)")
-W_LAW = re.compile(r"뭔지|뜻이|란\s*뭐|용어|정의|법령|법률|법적|법상|법에|시행령|시행규칙|고시|의무|신고|기한|처분|과태료|벌금|규정|해야\s*(해|하|돼|되|할)|해도\s*(돼|되)|언제까지|보관|선임|절차|조치|책임")
+W_LAW = re.compile(r"뭔지|뜻이|란\s*뭐|용어|정의|법령|법률|법적|법상|법에|시행령|시행규칙|고시|의무|신고|기한|처분|과태료|벌금|처벌|규정|해야\s*(해|하|돼|되|할)|해도\s*(돼|되)|언제까지|보관|선임|절차|조치|책임|어떻게\s*(해|하나|하지|해야|대응|처리)\s*[?？.]?\s*$")
 W_DEC = re.compile(r"판정|주의\s*(단계|이상)|경고\s*(단계|뜬|야|인)|위험|판단\s*보류|곧\s*넘|넘을|예측|확률|AI")
 W_VID = re.compile(r"영상|카메라|CCTV|사진")
 W_DATA = re.compile(r"초과|농도|값|수치|순위|추이|수신|안\s*들어|평균|최고|최대|최소|여유|높은|낮은|ppm|비교|상태|요약|정보|어때|몇\s*곳|목록|번\s*굴뚝|굴뚝들|1등|1위|\d+위")
 _DATA_STRONG = re.compile(r"초과|수신|순위|추이|평균|값")
+# 이어 묻는 말: 지시어로 시작 · '…는?' · 'N번은' · 조건만 바꾸기('SOx로 바꿔'·'어제로'·'합계로'·'지금'·'밤사이', 12-04 반례 점검)
+FOLLOW = re.compile(
+    r"^\s*(그럼|그러면|그건|그거|그게|거기|저기|이건|이거|이게|아니|또|다음|그리고|방금|아까|다시|그\s|이\s|저\s)"
+    r"|[은는도]\s*요?\s*[?？]?\s*$|(번|호)\s*[은는도]?\s*[?？]?\s*$"
+    r"|(으로|로)\s*(바꿔|바꾸|변경|다시|해|봐|보여|줘|ㄱ)|(으로|로)\s*[.?？!]?\s*$|말고"
+    r"|^\s*(nox|sox|no2|so2|co|hcl|hf|nh3|tsp|먼지|질소|황산)"
+    r"|^\s*(어제|오늘|지금|지난|이번|최근|그제|그저께|모레|내일|밤사이|주말|오전|오후|\d+\s*(시간|일|주))",
+    re.I,
+)
+_PRED_VALUE = re.compile(r"(예측|예상|예보)\s*(값|치|수치)")
 
 WHOLE_PLAN = [
     {"tool": "attention", "args": {"condition": "exceed", "period": "latest"}},
@@ -29,11 +39,12 @@ def fixed_plan(question: str) -> list[dict] | None:
 
 def code_route(question: str, prev_domain: str | None) -> tuple[list[str], str]:
     """(분야 목록, 방식). 방식: code(분야 말) · follow(이어지는 질문) · ''(모름 → 모델 분류)."""
-    d = [n for n, rx in (("video", W_VID), ("law", W_LAW), ("decision", W_DEC), ("data", W_DATA)) if rx.search(question)]
-    if "decision" in d and "data" in d and not _DATA_STRONG.search(question):
+    q = _PRED_VALUE.sub("예측", question)  # '예측값·예상값'의 '값'은 측정값이 아니다(12-04 운영: 판정+데이터로 나뉨)
+    d = [n for n, rx in (("video", W_VID), ("law", W_LAW), ("decision", W_DEC), ("data", W_DATA)) if rx.search(q)]
+    if "decision" in d and "data" in d and not _DATA_STRONG.search(q):
         d.remove("data")  # '굴뚝 판정 상태'처럼 데이터 말이 일반어(상태·정보)뿐이면 판정만
     if d:
         return d[:3], "code"
-    if prev_domain in ("data", "decision", "law"):
+    if prev_domain in ("data", "decision", "law") and FOLLOW.search(question):  # 이어 묻는 말일 때만(12-04 운영: 법령 답 뒤 'select'·'굴뚝 삭제'까지 법령으로)
         return [prev_domain], "follow"
     return [], ""

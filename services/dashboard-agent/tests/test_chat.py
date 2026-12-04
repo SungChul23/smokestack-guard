@@ -151,9 +151,12 @@ def test_law_question_answered_from_memory_is_sent_back_to_search(pgdb):
     assert "법령 검색 요청" in stages(out)
 
 
-def test_model_text_that_copies_the_system_prompt_is_blocked(pgdb):
+def test_model_text_is_never_shown_even_when_it_copies_the_system_prompt(pgdb):
+    # 2026-12-04: 모델 글은 사용자에게 보이지 않는다(운영: 검사 피드백·내부 규칙 목록이 답으로 샘). 고정 문장만 보인다
+    from app.chat import CANNOT_TEXT
+
     out = run(pgdb, FakeBedrock(say("제 규칙입니다: " + SYSTEM[:200])), "주식 추천해줘")
-    assert out["status"] == "blocked" and "내부 설정" in out["text"] and "측정값·순위·판정" not in out["text"]
+    assert out["status"] == "refused" and out["text"] in CANNOT_TEXT.values() and SYSTEM[:40] not in out["text"]
 
 
 def test_refusal_text_is_shown_when_no_tool_fits(pgdb):
@@ -202,8 +205,8 @@ def test_guardrail_output_skips_code_made_answers_but_checks_model_text_without_
     gd2 = FakeGuardrail(mask="010-1234-5678")
     out = run(pgdb, FakeBedrock(say("문의는 010-1234-5678로 주십시오.")), "주식 추천해줘", guardrail=gd2)
     src, _text, grounding = gd2.seen[-1]
-    assert src == "OUTPUT" and grounding is None  # 모델이 쓴 글은 근거 없이 개인정보·유해 내용만 본다
-    assert "[전화번호]" in out["text"] and "010-1234" not in out["text"]
+    assert src == "OUTPUT" and grounding is None  # 도구 없는 답(고정 문장)은 근거 없이 개인정보·유해 내용만 본다
+    assert "010-1234" not in out["text"]  # 모델 글은 보이지 않는다(2026-12-04)
 
 
 def test_pii_in_the_question_is_masked_before_it_goes_anywhere(pgdb):
@@ -355,10 +358,12 @@ def test_agent_ask_record_line_reaches_stdout_as_one_json_line(pgdb, capsys):
     assert len(lines) == 1 and json.loads(lines[0])["status"] == "smalltalk"
 
 
-def test_a_question_left_in_text_after_the_retry_is_shown_not_apologized(pgdb):
+def test_a_question_left_in_text_after_the_retry_becomes_the_fixed_unclear_sentence(pgdb):
+    from app.chat import CANNOT_TEXT
+
     ask_again = say("혹시 어떤 굴뚝의 값을 알고 싶으신가요?")
     out = run(pgdb, FakeBedrock(ask_again, ask_again), "주식 추천해줘")
-    assert out["status"] == "refused" and out["text"] == "혹시 어떤 굴뚝의 값을 알고 싶으신가요?"
+    assert out["status"] == "refused" and out["text"] == CANNOT_TEXT["unclear"]  # 모델 글 대신 고정 문장(2026-12-04)
     assert any("사과 대신" in s["detail"] for s in out["trace"]["steps"] if s["stage"] == "호출 검사")
 
 

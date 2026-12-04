@@ -243,7 +243,10 @@ def next_state(state: dict, ev: dict, target: dict | None) -> dict:
     new = dict(state)
     args = (ev.get("plan") or {}).get("args") or {}
     new["last_tool"] = (ev.get("plan") or {}).get("card")
-    dom = [d for d in ((ev.get("orch") or {}).get("domains") or []) if d in ("data", "decision", "law")]
+    from app.orch.prompts import TOOL_DOMAIN
+
+    ran = TOOL_DOMAIN.get(str((ev.get("plan") or {}).get("card") or ""))  # 실제로 답한 도구의 분야(넘겨받은 일반 Agent가 답해도 그 분야, 12-04 운영)
+    dom = [ran] if ran else [d for d in ((ev.get("orch") or {}).get("domains") or []) if d in ("data", "decision", "law")]
     if dom:
         new["last_domain"] = dom[0]  # 분야 말 없는 이어지는 질문은 이 분야로(spec 326 FR-005)
     if args.get("period"):

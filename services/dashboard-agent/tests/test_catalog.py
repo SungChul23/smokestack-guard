@@ -145,6 +145,7 @@ def test_llm_tool_list_unchanged():
     # 2026-12-03 갱신: rank·attention·reception에 이어 보기(then) 칸, date 설명에 상대 날짜 계산을 더했다(cases_chain.py, 로컬 브릿지).
     # 2026-12-03 갱신: date 설명을 '[날짜표]에서 고른다'로(실제 Haiku가 지난주 화요일을 틀림, 날짜표는 chat._context_block).
     # 2026-12-03 갱신: 카드 전용 목록(request_form 설명)에 AI 판정 카드(forecast·decision·alert_cause, spec 324)가 들어갔다.
+    # 2026-12-04 갱신: period에 week(지난 7일), rank에 metric(value·ratio)을 더했다(운영 147턴: 일주일을 3일로 줄임, '비율'을 ppm 순으로 답함).
     # 도구 선택 정확도는 생성 문항으로 다시 재지 않는다 — 운영 질의 기록(spec 323)의 반응 신호로 본다.
     now = json.loads(json.dumps(build_tools(), ensure_ascii=False, sort_keys=True))
     before = json.loads((FIX / "llm_tools_snapshot.json").read_text(encoding="utf-8"))
@@ -190,12 +191,12 @@ def test_server_rejects_what_the_screen_would():
     bad = [
         ({"card": "value", "args": {"scope": "stack_selected", "target": "S1:1", "measure": "last", "period": "h24"}}, "최신 값"),
         ({"card": "value", "args": {"scope": "stack_selected", "target": "S1:1", "measure": "max", "period": "latest"}}, "기간을 정해야"),
-        ({"card": "attention", "args": {"scope": "stack_named", "name": "가나"}}, "범위의 값이 올바르지 않습니다"),
-        ({"card": "attention", "args": {"pollutant": "dust"}}, "자료 준비 중"),
+        ({"card": "attention", "args": {"scope": "stack_named", "name": "가나"}}, "'범위' 값이 올바르지 않습니다"),
+        ({"card": "attention", "args": {"pollutant": "dust"}}, "아직 볼 수 없습니다"),
         ({"card": "attention", "args": {"condition": "near", "threshold": 30}}, "50~100"),
         ({"card": "attention", "args": {"bogus": 1}}, "받지 않는 칸"),
         ({"card": "exceed", "args": {"show": "duration", "scope": "national"}}, "굴뚝 하나"),
-        ({"card": "report", "args": {"kind": "range", "scope": "site_selected", "target": "S1", "date_from": "2026-11-01", "date_to": "2026-11-02", "time_from": "07:15"}}, "시작 시각의 값"),
+        ({"card": "report", "args": {"kind": "range", "scope": "site_selected", "target": "S1", "date_from": "2026-11-01", "date_to": "2026-11-02", "time_from": "07:15"}}, "'시작 시각' 값"),
         ({"card": "rank", "args": {"period": "date", "date": "11/30"}}, "YYYY-MM-DD"),
     ]
     for plan, msg in bad:
