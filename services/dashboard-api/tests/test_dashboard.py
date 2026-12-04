@@ -171,9 +171,9 @@ class FakeConn:
             self.favs.add(tuple(params))
         elif s.startswith("DELETE FROM app.user_favorite"):
             self.favs.discard(tuple(params))
-        elif s.startswith("SELECT item, max(measured_at) FROM ml.decision"):
+        elif s.startswith("SELECT it.item, (SELECT max(d.measured_at) FROM ml.decision d"):
             return FakeResult(self.tables.get("decision_latest", []))
-        elif "FROM ml.decision d" in s:
+        elif "JOIN ml.decision d" in s:
             return FakeResult(self.tables.get("decisions", []))
         elif s.startswith("SELECT max(measured_at)"):
             return FakeResult([(self.tables.get("latest"),)])
@@ -328,10 +328,10 @@ def test_decisions_are_cached_per_latest_time(conn):
     r = client.get("/api/decisions", headers=member()).json()
     assert r["items"]["100:1"]["nox"]["stage"] == "주의"
     client.get("/api/decisions", headers=member())
-    n = sum("FROM ml.decision d" in " ".join(q[0].split()) for q in conn.sql)
+    n = sum("JOIN ml.decision d" in " ".join(q[0].split()) for q in conn.sql)
     assert n == 1
     conn.tables["decision_latest"] = [
         ("nox", LATEST + timedelta(minutes=30))
     ]  # 새 판정이 오면 다시 만든다
     client.get("/api/decisions", headers=member())
-    assert sum("FROM ml.decision d" in " ".join(q[0].split()) for q in conn.sql) == 2
+    assert sum("JOIN ml.decision d" in " ".join(q[0].split()) for q in conn.sql) == 2

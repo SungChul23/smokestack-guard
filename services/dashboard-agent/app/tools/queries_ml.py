@@ -47,21 +47,34 @@ def _stale_notice(at: datetime | None, obs_as_of: datetime | None) -> list[str]:
     return [f"판정이 최신 측정({obs_as_of:%m-%d %H:%M})보다 {mins}분 늦습니다. 추론 실행이 멈췄을 수 있습니다."]
 
 
+# 범위의 굴뚝 목록을 먼저 한 번만 계산해 고정한다(2026-12-04 운영: 사업장 범위의 '곧 넘을 곳'이 116초).
+# ref.v_stack은 이름 이력으로 계산하는 뷰라, 사업장·지역 조건(s.site_id·si.region_*)이 걸리면 DB가 판정 행마다 뷰를 다시 계산하는
+# 계획을 골랐다. MATERIALIZED로 한 번만 계산하고, 판정 표는 굴뚝마다 인덱스(decision_stack: stack_key, item, measured_at)로 찾는다.
+_SCOPE_STACKS = """st AS MATERIALIZED (
+    SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido
+    FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id
+    WHERE {where})"""
+
+
 def _latest_rows(db: Db, scope: Scope, items: list[str], now: datetime | None = None) -> list[dict]:
+    """범위의 굴뚝마다·물질마다 가장 최근 판정 한 줄(now가 있으면 그 시각까지)."""
     where, sp = scope.sql()
+    at = "AND d.measured_at <= %s" if now else ""
     return db.query(
         f"""
-        SELECT DISTINCT ON (d.stack_key, d.item)
-               d.stack_key, d.item, d.measured_at, d.stage, d.rule, d.rules_version, d.ratio_pct,
-               d.entry_prob_60m, d.pred_ratio_60m, d.model_ids, s.stack_code, si.site_id, si.display_name,
+        WITH {_SCOPE_STACKS.format(where=where)}
+        SELECT d.stack_key, d.item, d.measured_at, d.stage, d.rule, d.rules_version, d.ratio_pct,
+               d.entry_prob_60m, d.pred_ratio_60m, d.model_ids, st.stack_code, st.site_id, st.display_name,
                {_STAGE_SQL} AS stage_rank
-        FROM ml.decision d
-        JOIN ref.v_stack s ON s.stack_key = d.stack_key
-        JOIN ref.site si ON si.site_id = s.site_id
-        WHERE {where} AND d.item = ANY(%s) AND (%s::timestamp IS NULL OR d.measured_at <= %s)
-        ORDER BY d.stack_key, d.item, d.measured_at DESC
+        FROM st CROSS JOIN unnest(%s::text[]) AS it(item)
+        JOIN LATERAL (
+            SELECT * FROM ml.decision x
+            WHERE x.stack_key = st.stack_key AND x.item = it.item {at.replace("d.", "x.")}
+            ORDER BY x.measured_at DESC LIMIT 1
+        ) d ON TRUE
+        ORDER BY d.stack_key, d.item
         """,
-        [*sp, items, now, now],
+        [*sp, items, *([now] if now else [])],
     )
 
 
@@ -82,7 +95,8 @@ def decision_status(db: Db, scope: Scope, item: str | None, view: str, obs_as_of
                "stages": {r["item"] + ":" + r["stack_key"]: r["stage"] for r in rows}}
     if view == "cause":
         out = []
-        for r in rows:
+        alert = [r for r in rows if r["stage"] in ALERT_STAGES]  # '왜 경고야': 주의 이상인 물질만(없으면 모두). 12-04 점검에서 정상 물질 근거까지 나옴
+        for r in alert or rows:
             ex = db.query(
                 """SELECT rank, feature, contribution, value FROM ml.explanation
                    WHERE measured_at = %s AND stack_key = %s AND item = %s
@@ -115,24 +129,26 @@ def forecast(db: Db, scope: Scope, item: str, top_n: int, obs_as_of: datetime | 
     top_n = max(1, min(int(top_n or 10), MAX_TOP))
     title = f"{scope.label} 곧 넘을 곳({ITEM_LABEL[item]}, AI 판정)"
     meta = Meta(item=ITEM_LABEL[item], basis=_BASIS, standard_note=_STD)
-    t = db.query("SELECT max(measured_at) AS t FROM ml.decision WHERE item = %s AND (%s::timestamp IS NULL OR measured_at <= %s)", [item, now, now])[0]["t"]
+    t = (db.query("SELECT max(measured_at) AS t FROM ml.decision WHERE item = %s AND measured_at <= %s", [item, now]) if now
+         else db.query("SELECT max(measured_at) AS t FROM ml.decision WHERE item = %s", [item]))[0]["t"]  # OR 조건은 인덱스를 못 쓴다
     if t is None:
         return ToolResult(tool, "empty", title=title, notices=[_last_run(db)], meta=meta)
     meta.as_of = t
     where, sp = scope.sql()
-    base = f"""FROM ml.decision d JOIN ref.v_stack s ON s.stack_key = d.stack_key JOIN ref.site si ON si.site_id = s.site_id
-               WHERE d.item = %s AND d.measured_at = %s AND {where}"""
+    base = """FROM st JOIN ml.decision d ON d.measured_at = %s AND d.stack_key = st.stack_key AND d.item = %s"""
     cnt = db.query(
-        f"""SELECT count(*) AS n, count(*) FILTER (WHERE d.stage = ANY(%s)) AS n_alert,
+        f"""WITH {_SCOPE_STACKS.format(where=where)}
+            SELECT count(*) AS n, count(*) FILTER (WHERE d.stage = ANY(%s)) AS n_alert,
                    count(*) FILTER (WHERE d.entry_prob_60m >= %s) AS n_prob {base}""",
-        [list(ALERT_STAGES), threshold, item, t, *sp],
+        [*sp, list(ALERT_STAGES), threshold, t, item],
     )[0]
     rows = db.query(
-        f"""SELECT d.stack_key, s.stack_code, si.display_name, si.region_sido, d.stage, d.rule, d.ratio_pct, d.entry_prob_60m, {_STAGE_SQL} AS stage_rank
-            {base} AND d.stage <> '판단 보류' AND (d.stage <> '정상' OR d.entry_prob_60m IS NOT NULL)
+        f"""WITH {_SCOPE_STACKS.format(where=where)}
+            SELECT d.stack_key, st.stack_code, st.display_name, st.region_sido, d.stage, d.rule, d.ratio_pct, d.entry_prob_60m, {_STAGE_SQL} AS stage_rank
+            {base} WHERE d.stage <> '판단 보류' AND (d.stage <> '정상' OR d.entry_prob_60m IS NOT NULL)
             ORDER BY stage_rank DESC, d.entry_prob_60m DESC NULLS LAST, d.ratio_pct DESC NULLS LAST, d.stack_key
             LIMIT %s""",
-        [item, t, *sp, top_n],
+        [*sp, t, item, top_n],
     )
     summary = {"n": cnt["n"], "n_alert": cnt["n_alert"], "n_prob": cnt["n_prob"], "threshold_pct": round(threshold * 100), "top_n": top_n}
     notices = [*_stale_notice(t, obs_as_of), PROB_NOTE]

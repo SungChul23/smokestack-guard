@@ -235,12 +235,18 @@ WHERE m.measured_at > %s AND m.measured_at <= %s
 """
 
 
-DECISION_LATEST_SQL = "SELECT item, max(measured_at) FROM ml.decision GROUP BY item"
+# 물질마다 최신 판정 시각. GROUP BY로 표 전체를 훑지 않고 물질별 max를 따로 구한다
+# (PK가 measured_at부터라 뒤에서부터 찾는다). ml.decision은 30분마다 약 6천 행씩 늘어난다
+# (2026-12-04 운영: 에이전트의 사업장 범위 판정 조회가 116초 걸린 뒤 함께 고침).
+DECISION_LATEST_SQL = """
+SELECT it.item, (SELECT max(d.measured_at) FROM ml.decision d WHERE d.item = it.item)
+FROM unnest(%s::text[]) AS it(item)
+"""
 DECISION_SQL = """
 SELECT d.stack_key, d.item, d.stage, d.rule, d.entry_prob_60m, d.ratio_pct,
        d.measured_at, d.rules_version
-FROM ml.decision d
-WHERE (d.item, d.measured_at) IN (SELECT item, max(measured_at) FROM ml.decision GROUP BY item)
+FROM unnest(%s::text[], %s::timestamp[]) AS l(item, at)
+JOIN ml.decision d ON d.measured_at = l.at AND d.item = l.item
 """
 
 
@@ -304,14 +310,19 @@ def decisions(user: CurrentUser, conn: Conn) -> dict:
     """굴뚝별 물질별 최신 AI 판정(spec 324). 물질마다 가장 최근 판정 시각의 행만 준다.
     판정이 아직 없으면 404가 아니라 빈 목록(화면은 배지만 그리지 않는다)."""
     latest = tuple(
-        sorted((str(i), t) for i, t in _rows(conn, DECISION_LATEST_SQL) if t is not None)
+        sorted(
+            (str(i), t)
+            for i, t in _rows(conn, DECISION_LATEST_SQL, [list(ITEMS)])
+            if t is not None
+        )
     )
     if not latest:
         return {"as_of": {}, "items": {}, "rules_version": None}
 
     def make():
         keys = stack_keys(_rows(conn, STACK_SQL))
-        return build_decisions(_rows(conn, DECISION_SQL), keys)
+        params = [[i for i, _ in latest], [t for _, t in latest]]
+        return build_decisions(_rows(conn, DECISION_SQL, params), keys)
 
     return _cached("decisions", latest, 3600, make)
 

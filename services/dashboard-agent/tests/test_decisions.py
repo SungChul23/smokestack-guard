@@ -250,3 +250,9 @@ def test_then_can_switch_the_pollutant(pgdb):
     out = ask(AskInput(message="어제 1위 굴뚝 SOx 추이", sub="t"), db=pgdb, bedrock=bd, now=NOW, favorites=[], guardrail=None)
     assert [r["tool"] for r in out["results"]][0] == "rank_stacks" and "SOx" in out["results"][1]["title"]
     assert len([c for c in bd.calls if "toolConfig" in c]) == 1  # 도구 고르기는 1회(나머지는 연결 요약)
+
+
+def test_why_alert_shows_only_alert_items(pgdb):
+    _seed(pgdb)
+    r = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S1:1", "view": "cause"})
+    assert {x["item"] for x in r.rows} == {"NOx"}  # SOx는 정상이라 '왜 경고야'에 넣지 않는다
