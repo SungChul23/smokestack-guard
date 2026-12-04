@@ -78,3 +78,11 @@ def test_no_kpi_conditional_formatting():
     for s in DEF["Sheets"]:
         for v in s["Visuals"]:
             assert "ConditionalFormatting" not in v.get("KPIVisual", {})
+
+
+def test_count_fields_use_string_columns():
+    # Quick은 개수 세기(CategoricalMeasureField)를 STRING 칸에만 허용한다(2026-12-04 배포 오류 COLUMN_TYPE_INCOMPATIBLE)
+    for n in _walk(DEF["Sheets"]):
+        if "CategoricalMeasureField" in n:
+            col = n["CategoricalMeasureField"]["Column"]
+            assert build.DATASETS[col["DataSetIdentifier"]][1][col["ColumnName"]] == "STRING", col

@@ -54,6 +54,30 @@ DATASETS: dict[str, tuple[str, dict[str, str]]] = {
         "n_violations": "INTEGER", "mode": "STRING", "started_at": "STRING", "finished_at": "STRING",
         "duration_s": "DECIMAL", "source_key": "STRING", "dt": "STRING",
     }),
+    # 에이전트 기록(D, 마이그레이션 302·303, RDS app 스키마). 질문·답은 가린 글 앞 500자
+    "aturn": ("ops-agent-turn", {
+        "conversation_id": "STRING", "answer_seq": "INTEGER", "turn_no": "INTEGER", "answered_at_kst": "DATETIME",
+        "day_kst": "DATETIME", "user_sub_hash": "STRING", "request_id": "STRING", "route": "STRING", "source": "STRING",
+        "status": "STRING", "tool": "STRING", "result_status": "STRING", "n_results": "INTEGER", "lead_by": "STRING",
+        "asked_form": "BOOLEAN", "asked_pick": "BOOLEAN", "n_signals": "INTEGER", "signal_kinds": "STRING",
+        "problem": "STRING", "latency_ms": "DECIMAL", "tokens_in": "DECIMAL", "tokens_out": "DECIMAL",
+        "tokens_cache_read": "DECIMAL", "bedrock_model_calls": "INTEGER", "guardrail_calls": "INTEGER",
+        "model_error": "STRING", "question_masked": "STRING", "orch_by": "STRING", "orch_domains": "STRING",
+        "orch_passed": "BOOLEAN", "cost_usd_est": "DECIMAL", "answer_masked": "STRING",
+    }),
+    "asignal": ("ops-agent-signal", {
+        "conversation_id": "STRING", "answer_seq": "INTEGER", "day_kst": "DATETIME", "user_sub_hash": "STRING",
+        "route": "STRING", "tool": "STRING", "status": "STRING", "kind": "STRING", "from_tool": "STRING",
+        "to_tool": "STRING", "asked": "STRING", "at_kst": "DATETIME", "question_masked": "STRING",
+    }),
+    "adaily": ("ops-agent-daily", {
+        "day_kst": "DATETIME", "turns": "INTEGER", "users": "INTEGER", "conversations": "INTEGER", "ask_turns": "INTEGER",
+        "card_turns": "INTEGER", "blocked_turns": "INTEGER", "model_down_turns": "INTEGER", "apology_turns": "INTEGER",
+        "signal_turns": "INTEGER", "signal_rate_pct": "DECIMAL", "form_turns": "INTEGER", "lead_model": "INTEGER",
+        "lead_template": "INTEGER", "avg_latency_ms": "DECIMAL", "p95_latency_ms": "DECIMAL",
+        "bedrock_model_calls": "INTEGER", "guardrail_calls": "INTEGER", "tokens_in": "DECIMAL", "tokens_out": "DECIMAL",
+        "cost_usd_est": "DECIMAL", "orch_fallback_turns": "INTEGER", "orch_passed_turns": "INTEGER",
+    }),
     "agent": ("ops-agent", {
         "activity_date": "DATETIME", "event": "STRING", "n": "INTEGER", "n_blocked": "INTEGER", "n_error": "INTEGER",
         "latency_ms_avg": "DECIMAL", "latency_ms_p95": "DECIMAL", "dt": "STRING",
@@ -89,6 +113,16 @@ CALCS: list[tuple[str, str, str]] = [
     ("agent", "ask_n", "ifelse({event} = 'agent_ask', {n}, 0)"),
     ("agent", "ask_error_rate", "sumIf({n_error}, {event} = 'agent_ask') / nullIf(sumIf({n}, {event} = 'agent_ask'), 0)"),
     ("agent", "ask_p95_max", "maxIf({latency_ms_p95}, {event} = 'agent_ask')"),
+    # D 에이전트 기록(RDS). 비율·백분위는 기간 전체 턴에서 다시 계산한다(날짜별 값을 평균내지 않음)
+    ("aturn", "a_turns", "count({answer_seq})"),
+    ("aturn", "a_users", "distinct_count({user_sub_hash})"),
+    ("aturn", "a_p95_ms", "percentileCont({latency_ms}, 95)"),
+    ("aturn", "a_fail_rate", "sumIf(1, {problem} = 'model_down') / nullIf(count({answer_seq}), 0)"),
+    ("aturn", "a_signal_rate", "sumIf(1, {n_signals} > 0) / nullIf(count({answer_seq}), 0)"),
+    ("aturn", "a_cost", "sum({cost_usd_est})"),
+    ("aturn", "a_block_rate", "sumIf(1, {route} = 'blocked') / nullIf(count({answer_seq}), 0)"),
+    ("aturn", "a_guard_per_turn", "sum({guardrail_calls}) / nullIf(count({answer_seq}), 0)"),
+    ("agent", "guard_p95_max", "maxIf({latency_ms_p95}, {event} = 'agent_guard')"),
     # E (KPI는 NOx, 표는 항목별)
     ("score", "positives", "sum({tp}) + sum({fn})"),  # 모델이 본 실제 진입 = 재현율 분모
     ("score", "alerts", "sum({tp}) + sum({fp})"),  # 경고 = 정밀도 분모
@@ -108,7 +142,7 @@ CALCS: list[tuple[str, str, str]] = [
     )],
 ]
 CALC_EXPR = {name: expr for _, name, expr in CALCS}
-AGGREGATED_CALCS = {name for _, name, expr in CALCS if re.match(r"^(sum|max|count|distinct|avg)", expr, re.IGNORECASE)
+AGGREGATED_CALCS = {name for _, name, expr in CALCS if re.match(r"^(sum|max|count|distinct|avg|percentile)", expr, re.IGNORECASE)
                     or "/ nullIf" in expr}
 
 GREEN, RED, AMBER = "#1E8E3E", "#D23B3C", "#B7791F"  # 테마·목표 기준선 색
@@ -431,36 +465,72 @@ def c_contract() -> dict:
 
 
 def d_agent() -> dict:
-    a = "agent"
-    k_ask = kpi("d-k-ask", "질문 수", num("d-k-ask-v", a, "ask_n"))
-    k_err = kpi("d-k-err", "답변 오류율", num("d-k-err-v", a, "ask_error_rate", fmt="pct", places=1),
-                sub="목표(안) ≤ 2%")
-    k_p95 = kpi("d-k-p95", "응답 시간 p95 (최대, ms)", num("d-k-p95-v", a, "ask_p95_max", places=0),
+    t, g, dd = "aturn", "asignal", "adaily"
+    k_turns = kpi("d-k-turns", "질문 수", num("d-k-turns-v", t, "a_turns"), sub="카드·자유 입력·차단 모두(답 한 턴)")
+    k_users = kpi("d-k-users", "사용자", num("d-k-users-v", t, "a_users"), sub="기간 안 고유 사용자")
+    k_p95 = kpi("d-k-p95", "응답 시간 p95 (ms)", num("d-k-p95-v", t, "a_p95_ms", places=0),
                 sub="목표(안) ≤ 10,000ms")
-    k_block = kpi("d-k-block", "차단", num("d-k-block-v", a, "n_blocked"), sub="가드레일·입력 검사")
-    by_day = bar("d-day", "날짜별 활동", dim("d-day-date", a, "activity_date", date="DAY"),
-                 [num("d-day-n", a, "n")], color=dim("d-day-ev", a, "event"))
-    days = rows(
-        "d-rows", "날짜·이벤트별",
-        [raw("d-r-date", a, "activity_date"), raw("d-r-ev", a, "event"), raw("d-r-n", a, "n"),
-         raw("d-r-block", a, "n_blocked"), raw("d-r-err", a, "n_error"), raw("d-r-avg", a, "latency_ms_avg"),
-         raw("d-r-p95", a, "latency_ms_p95")],
-        {"d-r-date": "날짜", "d-r-ev": "이벤트", "d-r-n": "건수", "d-r-block": "차단", "d-r-err": "오류",
-         "d-r-avg": "평균(ms)", "d-r-p95": "p95(ms)"},
-        sort=("d-r-date", "DESC"),
+    k_fail = kpi("d-k-fail", "실패율", num("d-k-fail-v", t, "a_fail_rate", fmt="pct", places=1),
+                 sub="모델 실패·지연으로 못 답함 · 목표(안) ≤ 2%")
+    k_sig = kpi("d-k-sig", "반응 신호 비율", num("d-k-sig-v", t, "a_signal_rate", fmt="pct", places=1),
+                sub="다르게 묻기·새 대화 등")
+    k_cost = kpi("d-k-cost", "추정 비용", num("d-k-cost-v", t, "a_cost", fmt="usd", places=2),
+                 sub="Haiku 단가 추정 · 실제 청구는 A 탭")
+    k_block = kpi("d-k-block", "차단 비율", num("d-k-block-v", t, "a_block_rate", fmt="pct", places=1),
+                  sub="정규식 가드·Bedrock 가드레일이 막은 턴")
+    k_guard = kpi("d-k-guard", "턴당 가드레일 호출", num("d-k-guard-v", t, "a_guard_per_turn", places=2),
+                  sub="입력·출력 검사(보통 2회)")
+    k_gp95 = kpi("d-k-gp95", "가드레일 응답 p95 (ms)", num("d-k-gp95-v", "agent", "guard_p95_max", places=0),
+                 sub="서버 로그 하루 요약의 최댓값(다음 날 반영)")
+    daily = line("d-daily", "하루 질문·반응 신호·차단", dim("d-dl-d", dd, "day_kst", date="DAY"),
+                 [num("d-dl-turns", dd, "turns"), num("d-dl-sig", dd, "signal_turns"),
+                  num("d-dl-block", dd, "blocked_turns")])
+    cost = bar("d-cost", "하루 추정 비용", dim("d-cs-d", dd, "day_kst", date="DAY"),
+               [num("d-cs-usd", dd, "cost_usd_est", fmt="usd", places=3)])
+    domains = bar("d-dom", "처리 분야", dim("d-dom-d", t, "orch_domains"), [count("d-dom-n", t, "conversation_id")],
+                  horizontal=True, sub="data·decision·law·general(안전망)·fixed(고정 계획)")
+    problems = bar("d-prob", "문제 분류", dim("d-prob-p", t, "problem"), [count("d-prob-n", t, "conversation_id")],
+                   horizontal=True, sub="model_down·apology·signal·none")
+    signals = bar("d-sig", "반응 신호 종류", dim("d-sig-k", g, "kind"), [count("d-sig-n", g, "conversation_id")],
+                  horizontal=True)
+    tools = table(
+        "d-tools", "도구별 (첫 도구 기준)",
+        [dim("d-tl-tool", t, "tool")],
+        [count("d-tl-n", t, "conversation_id"), num("d-tl-res", t, "n_results", agg="AVERAGE", places=1),
+         num("d-tl-p95", t, "a_p95_ms", places=0), num("d-tl-calls", t, "bedrock_model_calls", agg="AVERAGE", places=1),
+         num("d-tl-cost", t, "cost_usd_est", fmt="usd", places=3), num("d-tl-sig", t, "n_signals")],
+        {"d-tl-tool": "도구", "d-tl-n": "턴", "d-tl-res": "결과 수(평균)", "d-tl-p95": "p95(ms)",
+         "d-tl-calls": "모델 호출(평균)", "d-tl-cost": "추정 비용", "d-tl-sig": "반응 신호"},
+        sort=("d-tl-n", "DESC"),
+        sub="한 턴에 도구를 여러 개 쓰면 첫 도구만 이름이 남고 나머지는 결과 수로 센다",
+    )
+    turns = rows(
+        "d-turns", "질문 목록",
+        [raw("d-q-at", t, "answered_at_kst"), raw("d-q-route", t, "route"), raw("d-q-q", t, "question_masked"),
+         raw("d-q-a", t, "answer_masked"), raw("d-q-tool", t, "tool"), raw("d-q-res", t, "n_results"),
+         raw("d-q-dom", t, "orch_domains"), raw("d-q-by", t, "orch_by"), raw("d-q-st", t, "status"),
+         raw("d-q-prob", t, "problem"), raw("d-q-ms", t, "latency_ms"), raw("d-q-calls", t, "bedrock_model_calls"),
+         raw("d-q-cost", t, "cost_usd_est")],
+        {"d-q-at": "시각", "d-q-route": "경로", "d-q-q": "질문(가림)", "d-q-a": "답(가림, 앞 500자)", "d-q-tool": "첫 도구",
+         "d-q-res": "결과 수", "d-q-dom": "분야", "d-q-by": "분류 방식", "d-q-st": "답 상태", "d-q-prob": "문제",
+         "d-q-ms": "지연(ms)", "d-q-calls": "모델 호출", "d-q-cost": "추정 비용"},
+        sort=("d-q-at", "DESC"),
     )
     head = header(
         "D", "분석·화면·RAG",
-        "관제 화면(대시보드)과 질문에 답하는 에이전트(챗봇, 법령·핸드북 근거 검색)를 만든다",
+        "관제 화면(대시보드)과 질문에 답하는 에이전트(카드·자유 입력, 법령 근거 검색)를 만든다",
         "결과를 보이게, 설명되게 한다",
-        [("답변 오류율", "에이전트 질문 중 오류로 끝난 비율", "(안) ≤ 2%"),
-         ("응답 시간 p95", "질문 한 건 처리 시간의 날짜별 p95 중 최대", "(안) ≤ 10초"),
-         ("질문 수·차단", "사용량과 가드레일 차단(참고)", "없음")],
-        note="(안)은 D가 확정하기 전 제안값. 서버 로그 보관이 14일이라 그 이전 날은 기록이 없다. 챗봇 화면 자체는 D의 관제 화면에 있다.",
+        [("실패율", "모델 실패·지연으로 답하지 못한 턴 비율(기간 전체 턴에서 계산)", "(안) ≤ 2%"),
+         ("응답 시간 p95", "답 한 턴 처리 시간의 95번째 백분위(기간 전체 턴에서 계산)", "(안) ≤ 10초"),
+         ("반응 신호 비율", "다르게 묻기·새 대화 등 원한 답이 아니었을 수 있는 턴 비율(참고)", "없음")],
+        note="(안)은 D가 확정하기 전 제안값. 대화 기록(RDS)은 #109 배포 뒤부터 쌓인다. 질문·답은 개인정보를 가린 글이다. 30분마다 갱신. 어떤 가드레일 정책에 걸렸는지는 로그 검색(OpenSearch)에서 본다.",
     )
     return sheet("d", "D · 에이전트", head,
-                 [[(k_ask, 9), (k_err, 9), (k_p95, 9), (k_block, 9)], [(by_day, 36)], [(days, 36)]],
-                 [4, 8, 9])
+                 [[(k_turns, 6), (k_users, 6), (k_p95, 6), (k_fail, 6), (k_sig, 6), (k_cost, 6)],
+                  [(k_block, 12), (k_guard, 12), (k_gp95, 12)],
+                  [(daily, 20), (cost, 16)], [(domains, 12), (problems, 12), (signals, 12)], [(tools, 36)],
+                  [(turns, 36)]],
+                 [4, 4, 8, 8, 7, 14])
 
 
 def e_model() -> dict:
