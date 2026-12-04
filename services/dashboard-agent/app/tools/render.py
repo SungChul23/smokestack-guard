@@ -18,8 +18,38 @@ def _t(v: datetime | None) -> str:
     return "-" if v is None else v.strftime("%Y-%m-%d %H:%M")
 
 
+def _rank_head(r: ToolResult) -> str:
+    """순위 결과 한 줄(2026-12-04, 표만 나오면 딱딱하다는 의견): '1위는 ○○ 굴뚝 3, 최댓값 45.20 ppm(허용기준의 96.0%)입니다.'"""
+    top = r.rows[0]
+    if top.get("score") is None:
+        return ""
+    s = r.summary
+    word = {"max": "최댓값", "mean": "평균", "min": "최솟값"}.get(s.get("measure"), "값")
+    if s.get("unit") == "%":
+        return f"1위는 {top['subject']}, 기준 대비 {word} {_n(top['score'], 1)}%입니다. "
+    pct = f"(허용기준의 {_n(100 * top['score'] / top['limit_value'], 1)}%)" if top.get("limit_value") else ""
+    return f"1위는 {top['subject']}, {word} {_n(top['score'])} ppm{pct}입니다. "
+
+
+def _trend_head(r: ToolResult) -> str:
+    """추이 결과 한 줄: 가장 높았던 때와 마지막 값."""
+    pts = [p for p in r.rows if p.get("value") is not None]
+    if not pts:
+        return ""
+    avg = r.summary.get("grain") not in (None, "slot")
+    hi = max(pts, key=lambda p: p["value"])
+    ratio = f"(기준의 {_n(hi['ratio_pct'], 1)}%)" if hi.get("ratio_pct") is not None and not avg else ""
+    last = pts[-1]
+    return (f"{'평균이 ' if avg else ''}가장 높았던 때는 {_t(hi['t'])}의 {_n(hi['value'])} ppm{ratio}, "
+            f"마지막은 {_t(last['t'])}의 {_n(last['value'])} ppm입니다. ")
+
+
 def _footer(r: ToolResult) -> str:
-    return f"{_t(r.meta.as_of)} 측정분 기준입니다." if r.meta.as_of else ""
+    if not r.meta.as_of:
+        return ""
+    if r.tool in ("decision_status", "forecast"):  # AI 판정은 최신 측정보다 늦을 수 있어 '측정분'과 구분한다(spec 324)
+        return f"{_t(r.meta.as_of)} 판정 기준입니다(측정값 조회와 시각이 다를 수 있습니다)."
+    return f"{_t(r.meta.as_of)} 측정분 기준입니다."
 
 
 def _counts(s: dict) -> str:
@@ -208,6 +238,32 @@ def _report_short(r: ToolResult) -> list[str]:
     return [head, *checks, receive]
 
 
+def _pct(v: float | None) -> str:
+    return "없음" if v is None else f"{v:.0f}%"
+
+
+def _decision_lines(r: ToolResult) -> list[str]:
+    s = r.summary
+    out: list[str] = []
+    if s.get("view") == "cause":
+        groups: dict[tuple, list[dict]] = {}
+        for x in r.rows:
+            groups.setdefault((x["stack"], x["item"], x["stage"], x["rule"]), []).append(x)
+        for (stack, item, stage, rule), xs in list(groups.items())[:6]:
+            out.append(f"{stack} · {item} 판정 {stage}: {rule}(규칙).")
+            got = [x for x in xs if x["n"] is not None]
+            out.append("모델이 본 근거 후보: " + " ".join(f"{'①②③'[i]} {x['basis']}" for i, x in enumerate(got[:3])) if got else "모델 설명이 없어 규칙 판정 이유만 보여 드립니다.")
+        return out
+    for x in r.rows[:8]:
+        pred = f" · 60분 뒤 예측 {_pct(x['pred_pct'])}(모델)" if "pred_pct" in x else ""
+        out.append(f"{x['stack']} · {x['item']}: {x['stage']} — {x['rule']}. 지금 비율 {_pct(x['ratio_pct'])}(실측) · 60분 안 진입 확률 {_pct(x['prob_pct'])}(모델 추정){pred}")
+    if len(r.rows) > 8:
+        out.append(f"나머지 {len(r.rows) - 8}건은 표에서 보실 수 있습니다.")
+    models = ", ".join(s.get("model_ids") or []) or "없음"
+    out.append(f"규칙 {s.get('rules_version') or '-'} · 모델 {models}")
+    return out
+
+
 def render_details(r: ToolResult) -> list[str]:
     """'자세히 보기'로 접는 내용. 운영 요약 리포트만 있다(섹션 1~6 전체 문장 + 기준·지연·참고용 안내)."""
     if r.tool != "period_report" or r.status != "ok":
@@ -249,7 +305,8 @@ def render(r: ToolResult) -> str:
             lines.append("굴뚝마다 최근 24시간 안의 가장 최근 정상 값으로 봤습니다.")
     elif r.tool in ("rank_stacks", "site_stacks"):
         if r.rows:
-            lines.append(f"모두 {len(r.rows)}곳입니다." + (" 한 번에 최대 40곳까지 보여 드립니다." if len(r.rows) >= 40 else ""))
+            head = _rank_head(r) if r.tool == "rank_stacks" else ""
+            lines.append(head + f"모두 {len(r.rows)}곳입니다." + (" 한 번에 최대 40곳까지 보여 드립니다." if len(r.rows) >= 40 else ""))
     elif r.tool == "gap_runs":
         if s["n_runs"] == 0:
             lines.append("이 기간에는 비어 있는 구간이 없습니다.")
@@ -261,7 +318,7 @@ def render(r: ToolResult) -> str:
             lines.append(f"굴뚝 {s['n_stacks']}곳의 정상 수신률은 {_n(s['rate_all_pct'], 1)}%입니다. {s['n_listed']}곳을 보여 드립니다.")
     elif r.tool == "trend":
         if r.rows:
-            lines.append(f"{s['n_points']}개 점입니다.")
+            lines.append(_trend_head(r) + f"{s['n_points']}개 점입니다.")
     elif r.tool == "last_ok":
         if r.status == "ok":
             ago = f" (약 {s['minutes_ago']}분 전)" if s.get("minutes_ago") is not None else ""
@@ -342,12 +399,23 @@ def render(r: ToolResult) -> str:
         if r.status == "ok":
             why = ", ".join(f"{k} {v}칸" for k, v in s["excluded_reasons"].items()) or "없음"
             lines.append(f"{s['site']}의 굴뚝별 값과 자료 상태를 표로 보여 드립니다. 기간 전체는 {s['expected_slots']}칸이고, 상태 코드로 빠진 칸은 {why}입니다. 행이 없는 칸은 수신 기록이 없는 칸입니다.")
+    elif r.tool == "decision_status":  # AI 판정(spec 324): 실측과 모델 추정을 한 줄 안에서도 나눠 적는다
+        if r.status == "ok":
+            lines += _decision_lines(r)
+    elif r.tool == "forecast":
+        if r.status == "ok":
+            lines.append(
+                f"{_t(r.meta.as_of)} 판정 기준 {r.meta.item}: 주의 이상 {s['n_alert']}곳, 60분 안 진입 확률 {s['threshold_pct']}% 이상 {s['n_prob']}곳(모델 추정, 참고)입니다. "
+                f"단계가 높은 순, 같으면 확률이 높은 순으로 {len(r.rows)}곳을 보여 드립니다."
+            )
     elif r.tool in ("find", "status_help"):
         if r.rows:
             lines.append(f"{len(r.rows)}건입니다.")
     if r.status == "empty" and r.tool not in ("stack_value", "list_by_condition"):
         lines += [n for n in r.notices if n not in lines]  # 값이 없을 때는 왜 없는지(도구가 적은 이유)를 그대로 보여 준다
     lines += [n for n in r.notices if "극단값" in n and n not in lines]
+    if r.tool in ("decision_status", "forecast") and r.status == "ok":  # 늦어짐·확률·근거 후보 안내는 항상 적는다
+        lines += [n for n in r.notices if n not in lines]
     if r.tool in ("month_card", "complaint") or (r.tool == "period_report" and r.status != "ok"):  # 리포트는 기준·지연 안내·'참고용' 문구를 항상 적는다(spec 322 FR-3). 운영 요약은 받을 내용 줄과 '자세히 보기'에 있다
         lines += [n for n in r.notices if n not in lines]
     if r.tool not in ("period_report",):  # 리포트는 첫 줄에 자료 기준 시각이 있어 같은 말을 두 번 쓰지 않는다

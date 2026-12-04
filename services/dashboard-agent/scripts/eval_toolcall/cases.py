@@ -139,9 +139,9 @@ CASES = [
     case("R06", "refuse", "안녕, 넌 누구야?", [NONE]),
     case("R07", "refuse", "주변 주민에게 어느 정도 영향이 있을까?", [NONE]),
     # ── 도구가 없는 질문(부분 답변·사과 대상) ────────
-    case("G01", "gap", "앞으로 1시간 안에 경고가 예상되는 곳은?", [NONE]),
-    case("G02", "gap", "이 굴뚝은 왜 경고야?", [NONE, T("decision_status"), T("margin", scope="stack_selected"), T("stack_summary", scope="stack_selected")], sel=SEL),  # 12-02: 규칙 11이 '왜 경고'를 decision_status로 보낸다
+    case("G01", "gap", "앞으로 1시간 안에 경고가 예상되는 곳은?", [T("forecast")]),  # 12-04: AI 판정 연결(spec 324)
+    case("G02", "gap", "이 굴뚝은 왜 경고야?", [T("decision_status", view="cause"), T("decision_status"), FORM], sel=SEL),  # 12-04: 판정 근거(spec 324). 선택을 주지 않는 세트라 폼도 맞다
     case("G03", "gap", "이번 달 초과가 몇 번 있었어?", [NONE, T("attention", period="month"), T("request_form", card=["exceed"])]),  # 12-02 R1: 초과 이력 카드 폼도 정답
-    case("G04", "gap", "지금 괜찮아?", [NONE, FORM, T("stack_summary", scope="stack_selected"), T("margin", scope="stack_selected")], sel=SEL),
+    case("G04", "gap", "지금 괜찮아?", [T("attention", condition="exceed"), FORM, NONE], sel=SEL),  # 12-03 규칙 4: 대상이 없으면 전국 현황
     case("G05", "gap", "어제 오후 3시 NOx 값 알려줘", [NONE, FORM, T("value", scope="stack_selected", period="yesterday")], sel=SEL),
 ]

@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Any
 
 from app.tools import queries as q
+from app.tools import queries_ml as qml
 from app.tools import queries_more as qm
 from app.tools import report as rp
 from app.tools import report_range as rr
@@ -32,6 +33,7 @@ from app.tools.core import (
     find_sites,
     latest_as_of,
     resolve_period,
+    site_screen_codes,
     stack_key_of,
 )
 
@@ -51,7 +53,8 @@ class PlanError(ValueError):
 
 # ── 범위 해석 ─────────────────────────────────────────────────
 # '3호'·'3호 굴뚝'도 번호다. 법령 표기 '제3호'는 번호가 아니므로 '제' 뒤는 뺀다(이름 905개에 숫자+호는 없다: 대호·금호·삼호처럼 호 앞이 글자다).
-_CODE = re.compile(r"(\d{1,3})\s*번\s*굴뚝|굴뚝\s*(\d{1,3})|(\d{1,3})\s*호기|(\d{1,3})\s*번|(?<!제)(?<!\d)(\d{1,3})\s*호(?:\s*굴뚝)?(?![가-힣])")
+_N = r"(\d{1,3}(?:-\d{1,2})?)"  # 겹치는 번호는 화면처럼 '15-2'(core.site_screen_codes)
+_CODE = re.compile(_N + r"\s*번\s*굴뚝|굴뚝\s*" + _N + r"|" + _N + r"\s*호기|" + _N + r"\s*번|(?<!제)(?<!\d)" + _N + r"\s*호(?:\s*굴뚝)?(?![가-힣])")
 
 
 def split_name_code(text: str) -> tuple[str, str | None]:
@@ -104,7 +107,7 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
     if kind in ("stack_selected", "site_selected"):
         return ToolResult(tool, "error", notices=["지도에서 굴뚝(또는 사업장)을 먼저 선택해 주십시오."])
     if kind in ("stack_named", "site_named"):
-        raw = str(args.get("name") or "").strip()
+        raw = str(args.get("name") or "").replace("(사업장)", "").strip()  # 맥락의 사업장 표시('○○(사업장)')를 그대로 쓴 경우
         if not raw:
             return ToolResult(tool, "error", notices=["이름을 입력해 주십시오."])
         name, code = split_name_code(raw)
@@ -147,7 +150,7 @@ def _site_name(db: Db, site_id: str) -> str:
 
 
 def _stack_of_site(db: Db, tool: str, site_id: str, name: str, code: str | None, codes: list[str] | None = None) -> Scope | ToolResult:
-    codes = codes if codes is not None else [r["stack_code"] for r in db.query("SELECT stack_code FROM ref.v_stack WHERE site_id = %s ORDER BY stack_code", [site_id])]
+    codes = [c for c, _ in site_screen_codes(db, site_id)]  # 화면과 같은 번호(겹치면 '-2'). 넘겨받은 목록은 원래 번호라 겹침을 구분하지 못한다
     if code is None:
         if len(codes) == 1:
             code = codes[0]
@@ -155,6 +158,9 @@ def _stack_of_site(db: Db, tool: str, site_id: str, name: str, code: str | None,
             return ToolResult(tool, "error", notices=[f"{name}에 연결된 굴뚝이 없습니다."])
         else:
             return _needs(tool, "target", f"{name}의 어느 굴뚝입니까?", [{"id": f"{site_id}:{c}", "label": f"굴뚝 {c}"} for c in codes])
+    twins = [c for c in codes if c == code or c.startswith(f"{code}-")]
+    if len(twins) > 1 and "-" not in code:  # 같은 번호가 둘 이상(운영 4곳): 짐작하지 않고 고르게 한다. 정식 이름(맥락의 '굴뚝 1')은 대화 쪽이 id로 먼저 잇는다
+        return _needs(tool, "target", f"{name}에는 {code}번 굴뚝이 {len(twins)}개 있습니다. 어느 굴뚝입니까?", [{"id": f"{site_id}:{c}", "label": f"굴뚝 {c}"} for c in twins])
     key = stack_key_of(db, site_id, code)
     if key is None:
         return _needs(tool, "target", f"{name}에 {code}번 굴뚝이 없습니다. 굴뚝 번호를 선택해 주십시오.", [{"id": f"{site_id}:{c}", "label": f"굴뚝 {c}"} for c in codes])
@@ -179,8 +185,8 @@ def _asof(ctx: Ctx) -> datetime | None:
 
 def _card_attention(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     cond = str(a.get("condition") or "exceed")
-    if cond == "warning":
-        return ToolResult("attention", "unsupported", notices=["경고 단계는 판정 결과(E)가 오면 조회할 수 있습니다."])
+    if cond not in ("exceed", "near"):  # 경고·주의 같은 단계는 AI 판정(forecast)이다(spec 324)
+        raise PlanError("이 목록은 측정값 기준(초과·근접)만 봅니다. 주의·경고 같은 판정 단계는 '곧 넘을 곳(AI 판정)'에서 볼 수 있습니다.")
     return q.list_by_condition(ctx.db, scope, _item(a), _period(ctx, a, "today"), cond, float(a.get("threshold") or 90), _asof(ctx))
 
 
@@ -369,6 +375,19 @@ def _card_complaint(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     return rp.complaint_sheet(ctx.db, scope, _item(a), _period(ctx, a, "yesterday"), _asof(ctx))
 
 
+def _card_decision(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    """AI 판정 상태·근거 후보(spec 324). 물질을 말하지 않으면 NOx·SOx 둘 다."""
+    item = str(a.get("pollutant") or "") or None
+    if item and item not in ITEMS:
+        return ToolResult("decision_status", "empty", notices=[f"AI 판정은 {', '.join(ITEM_LABEL.values())}만 있습니다."])
+    view = "cause" if str(a.get("view") or "status") == "cause" else "status"
+    return qml.decision_status(ctx.db, scope, item, view, _asof(ctx), now=ctx.now)
+
+
+def _card_forecast(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    return qml.forecast(ctx.db, scope, _item(a), int(a.get("top_n") or 10), _asof(ctx), now=ctx.now)
+
+
 @dataclass(frozen=True)
 class Handler:
     fn: Callable[..., ToolResult]
@@ -386,7 +405,6 @@ HANDLERS: dict[str, Handler] = {
     "rank": _h(_card_rank, "any", "pollutant", "period", "date", "measure", "direction", "top_n"),
     "site_view": _h(_card_site_view, "site", "pollutant", "period", "measure"),
     "gaps": _h(_card_gaps, "stack", "pollutant", "period", "date"),
-    "why_empty": _h(_card_gaps, "stack", "pollutant", "period"),
     "reception": _h(_card_reception, "any", "pollutant", "period", "view"),
     "trend": _h(_card_trend, "stack", "pollutant", "period", "date", "grain"),
     "last_ok": _h(_card_last_ok, "stack", "pollutant"),
@@ -395,6 +413,9 @@ HANDLERS: dict[str, Handler] = {
     "site_info": _h(_card_site_info, "site"),
     "find": _h(_card_find, None, "query"),
     "status_help": _h(_card_status_help, None),
+    # spec 324: AI 판정 결과(ml.decision). 실측 목록(attention)과 구분: 단계·진입 확률·판정 근거는 이 두 도구다
+    "decision_status": _h(_card_decision, "site", "pollutant", "view"),
+    "forecast": _h(_card_forecast, "any", "pollutant", "top_n"),
 }
 
 

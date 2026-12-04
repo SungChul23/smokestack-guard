@@ -34,7 +34,8 @@ SYSTEM = """당신은 굴뚝 자동측정 대시보드 에이전트의 '연결 �
 4. 표에 있는 이름과 값은 써도 됩니다. 표 앞부분에 없는 나머지 행은 '아래 표에서 확인하세요'로 넘깁니다. 결과 어디에도 없는 내용만 '아래 결과에는 …가 없습니다'라고 씁니다.
 5. 날짜는 질문한 기간의 날짜를 씁니다. 결과 끝의 'YYYY-MM-DD HH:MM 측정분 기준입니다'는 자료가 언제까지 들어왔는지를 뜻하며, 질문한 기간이 아닙니다.
 6. 값의 종류를 섞지 않습니다. 추이의 점은 표 제목의 평균 단위(예: 1시간 평균)라고 밝히고, 하루·한 달의 최댓값과 같은 값처럼 쓰지 않습니다.
-7. 말투: '~습니다'체 평문 1~3문장, 250자 이내. 사용자에게 바로 말하듯 '~입니다'로 씁니다. '재료', '결과', '결과 문장', '표 앞부분', '~라고 나옵니다', '~로 나타났습니다', '적혀 있습니다' 같은 말은 쓰지 않습니다. 마크다운·목록·인사·사과는 쓰지 않습니다."""
+7. 말투: '~습니다'체 평문 1~3문장, 250자 이내. 사용자에게 바로 말하듯 '~입니다'로 씁니다. '재료', '결과', '결과 문장', '표 앞부분', '~라고 나옵니다', '~로 나타났습니다', '적혀 있습니다' 같은 말은 쓰지 않습니다. 마크다운·목록·인사·사과는 쓰지 않습니다.
+8. AI 판정의 '진입 확률(모델 추정)'은 반드시 '확률'이라고 밝히고, 기준 대비 비율(%)과 바꿔 쓰지 않습니다. 판정 기준 시각과 측정 시각이 다르면 같은 때의 값처럼 잇지 않습니다."""
 
 MAX_LEN = 300
 _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="compose")  # 시간 상한을 걸려고 호출을 따로 돌린다
@@ -155,6 +156,27 @@ def _name_variants(names: list[str]) -> set[str]:
     return out
 
 
+_PROB_SRC = re.compile(r"확률[^\n:%]{0,20}?[:\s]\s*(\d+(?:\.\d+)?)\s*%")
+_PCT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+
+
+def _prob_mixups(lead: str, data: str) -> list[str]:
+    """진입 확률(모델 추정)과 기준 대비 비율이 둘 다 %라서 섞일 수 있다(spec 325 A4). 확률에만 있는 숫자는 '확률' 말과 함께만 쓴다."""
+    probs = {_f(n) for n in _PROB_SRC.findall(data)}
+    if not probs:
+        return []
+    others = {_f(n) for n in _PCT.findall(_PROB_SRC.sub(" ", data))}
+    errs = []
+    for m in _PCT.finditer(lead):
+        n = _f(m.group(1))
+        near = lead[max(0, m.start() - 15):m.start()]
+        if n in probs and n not in others and "확률" not in near:
+            errs.append(f"확률 {m.group(1)}%를 확률이라고 밝히지 않음")
+        elif "확률" in near and n not in probs and n in others:
+            errs.append(f"비율 {m.group(1)}%를 확률처럼 씀")
+    return errs
+
+
 def verify(lead: str, question: str, texts: str, rows: str, site_names: list[str] = (), law_heads: list[str] = (), law_full: str = "") -> list[str]:
     """요약이 결과 밖으로 나갔는지. 문제 목록(비면 통과). 숫자는 단위와 묶어 대조한다('굴뚝 8'·'코드 12'가 다른 곳의 8시간·날짜 12로 통과하지 않게).
     법령(law_heads·law_full을 줄 때): 단위 붙은 숫자는 법령 글의 첫 문단에서만 옮길 수 있고(세부 조건 목록은 '아래 조문 참고'로 넘김),
@@ -194,6 +216,7 @@ def verify(lead: str, question: str, texts: str, rows: str, site_names: list[str
     bad_names = sorted(v for v in _name_variants(list(site_names)) if v in lead.replace(" ", "") and v not in src.replace(" ", ""))
     if bad_names:
         errs.append(f"결과에 없는 이름 {bad_names}")
+    errs += _prob_mixups(lead, data)
     if re.search(r"초과했|기준을 넘었|초과 상태|초과입니다", lead) and not re.search(r"기준을 넘었|초과", src):
         errs.append("결과에 없는 초과 판정")
     if re.search(r"넘지 않았|초과하지 않|정상 범위", lead) and not re.search(r"넘지 않았|초과하지 않|정상", src):

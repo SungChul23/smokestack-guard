@@ -97,7 +97,7 @@ def test_context_has_history_and_favorites_but_not_the_screen_selection(pgdb):
     assert call["system"][0]["text"] == SYSTEM and {"cachePoint": {"type": "default"}} in call["system"]
 
 
-def test_a_named_target_wins_over_the_screen_selection_and_the_model_sees_only_its_name(pgdb):
+def test_the_screen_selection_sent_by_old_screens_never_reaches_the_model(pgdb):
     from fastapi.testclient import TestClient
 
     from app.db import get_conn
@@ -116,7 +116,7 @@ def test_a_named_target_wins_over_the_screen_selection_and_the_model_sees_only_i
         app.dependency_overrides.clear()
     prompt = bd.calls[0]["messages"][0]["content"][0]["text"]
     assert body["status"] == "ok" and "S2" not in prompt  # 식별자가 아니라 이름만 보인다
-    assert "[화면에서 선택한 대상] 다라화학㈜ 굴뚝 1" in prompt
+    assert "선택한 대상" not in prompt and "다라화학" not in prompt  # 화면 선택은 모델에 주지 않는다(spec 325)
     assert not body["text"].startswith("화면에서 선택하신")  # 이름을 말했으면 선택을 쓰지 않았고, 안내도 붙지 않는다
     assert "가나에너지" in body["result"]["title"] + body["text"]
 
@@ -368,19 +368,6 @@ def test_identical_error_sentences_are_shown_once(pgdb):
     assert len(out["results"]) == 3 and out["text"].count("지금 조회할 수 있는 물질은") == 1
 
 
-def test_decision_status_is_a_connection_point_that_answers_not_ready_without_another_model_call():
-    """E의 판정 결과가 연결되기 전까지 '왜 경고 상태야' 류는 고정 문장으로 '준비 중'이라고 안내하고, 모델을 다시 부르지 않는다. DB도 부르지 않는다."""
-    from app.chat import DECISION_NOT_READY
-
-    class NoDb:
-        def query(self, *a, **k):
-            raise AssertionError("판정 상태 연결부는 DB를 읽지 않는다")
-
-    bd = FakeBedrock(use(("decision_status", {"name": "대왕페이퍼 1번 굴뚝"})), say("이 문장은 쓰이면 안 된다"))
-    out = ask(AskInput(message="대왕페이퍼 경고가 왜 난 거야?", sub="test-sub"), db=NoDb(), bedrock=bd, now=NOW, favorites=[], guardrail=None)
-    assert DECISION_NOT_READY in out["text"] and "쓰이면 안 된다" not in out["text"]
-    assert len(bd.calls) == 1  # 미지원 안내는 고정 문장이라 두 번째 호출이 없다
-    assert any("판정 상태 조회 요청" in s["stage"] for s in out["trace"]["steps"])
 
 
 # ── 로컬 가드 시험 모드(AGENT_GUARD_ONLY=1): 입력 검사까지만 하고 모델을 부르지 않는다 ──────────
@@ -449,49 +436,30 @@ def test_guard_only_aws_mode_still_enforces_empty_and_too_long_input(monkeypatch
     assert out["status"] == "blocked" and gd.seen == []  # 길이 제한은 AWS 비용을 막는 장치라 그대로 지킨다
 
 
-# ── 화면에서 선택한 대상(규칙 3) ─────────────────────────────
+# ── 화면 선택은 쓰지 않는다(spec 325, 2026-12-04) ─────────────────
 
 
-def test_no_name_uses_the_screen_selection_and_says_so(pgdb):
-    bd = FakeBedrock(use(("value", {"scope": "stack_selected", "period": "latest"})))
-    out = run(pgdb, bd, "지금 값 알려줘", selected="S2:1")
-    assert out["status"] == "ok" and out["text"].startswith("화면에서 선택하신 다라화학㈜ 굴뚝 1 기준으로 봤습니다.")
-    assert "대상" in stages(out) and "다라화학" in out["result"]["title"] + out["text"]
-
-
-def test_an_empty_name_falls_back_to_the_selection_instead_of_a_form(pgdb):
-    out = run(pgdb, FakeBedrock(use(("value", {"scope": "stack_named", "pollutant": "sox"}))), "이 굴뚝 값", selected="S1:2")
-    assert out["status"] == "ok" and out["form"] is None
-    assert out["text"].startswith("화면에서 선택하신 가나에너지(주) 굴뚝 2 기준")
-
-
-def test_selected_scope_without_a_selection_opens_a_form(pgdb):
-    out = run(pgdb, FakeBedrock(use(("value", {"scope": "stack_selected"}))), "이 굴뚝 값")
+def test_screen_selection_is_ignored_and_a_missing_name_opens_a_form(pgdb):
+    bd = FakeBedrock(use(("value", {"scope": "stack_named", "pollutant": "sox"})))
+    out = run(pgdb, bd, "이 굴뚝 값", selected="S1:2", selection_changed=True)
     assert out["status"] == "form" and out["form"]["missing"] == ["name"] and out["results"] == []
+    assert "선택한 대상" not in bd.calls[0]["messages"][0]["content"][0]["text"]
 
 
-def test_a_selection_that_is_not_in_the_db_is_treated_as_none(pgdb):
-    bd = FakeBedrock(use(("value", {"scope": "stack_selected"})))
-    out = run(pgdb, bd, "지금 값", selected="NOPE:9")
-    assert out["status"] == "form"
-    assert "[화면에서 선택한 대상] 없음" in bd.calls[0]["messages"][0]["content"][0]["text"]
+def test_selected_scopes_are_not_offered_to_the_model(pgdb):
+    bd = FakeBedrock(use(("value", {"scope": "stack_selected"})), use(("value", {"scope": "stack_named", "name": "가나에너지 1번", "period": "latest"})))
+    out = run(pgdb, bd, "가나에너지 1번 지금 값", selected="S2:1")
+    assert out["status"] == "ok" and len(bd.calls) == 2 and "가나에너지" in out["result"]["title"]  # 첫 호출은 스키마 검사에 걸려 다시 시킨다
 
 
-def test_site_selection_looks_at_the_whole_site(pgdb):
-    out = run(pgdb, FakeBedrock(use(("site_view", {"scope": "site_selected"}))), "이 사업장 굴뚝 전부", selected="S1:1")
-    assert out["status"] == "ok" and out["text"].startswith("화면에서 선택하신 가나에너지(주) 굴뚝 1 기준")
-    assert len(out["result"]["rows"]) == 2  # S1의 굴뚝 1·2
-
-
-def test_the_model_is_told_when_the_selection_changed_after_the_last_question(pgdb):
-    hist = [{"q": "다라화학 1번 값", "tool": "value", "args": {"scope": "stack_named", "name": "다라화학 1번"}, "result": "…"}]
+def test_history_targets_are_shown_to_the_model_by_name(pgdb):
+    """카드·이어 보기가 남긴 대상 id(target)는 이름으로 바꿔 보여 준다('그럼 SOx는?'이 이름으로 이어 받게)."""
     bd = FakeBedrock(say("끝"))
-    run(pgdb, bd, "지금 값은?", selected="S1:1", selection_changed=True, history=hist)
-    assert "[화면에서 선택한 대상] 가나에너지(주) 굴뚝 1 · 직전 질문 뒤에 새로 고름" in bd.calls[0]["messages"][0]["content"][0]["text"]
-    bd2 = FakeBedrock(say("끝"))
-    run(pgdb, bd2, "그럼 SOx는?", selected="S1:1", selection_changed=False, history=hist)
-    prompt = bd2.calls[0]["messages"][0]["content"][0]["text"]
-    assert "[화면에서 선택한 대상] 가나에너지(주) 굴뚝 1\n" in prompt and "새로 고름" not in prompt
+    hist = [{"q": "추이", "tool": "trend", "args": {"scope": "stack_selected", "target": "S1:1", "period": "h24"}, "result": "…"},
+            {"q": "사업장 전부", "tool": "site_view", "args": {"scope": "site_selected", "target": "S2"}, "result": "…"}]
+    run(pgdb, bd, "그럼 SOx는?", history=hist)
+    text = bd.calls[0]["messages"][0]["content"][0]["text"]
+    assert '"scope": "stack_named", "period": "h24", "name": "가나에너지(주) 굴뚝 1"' in text and '"name": "다라화학㈜"' in text and "S1:1" not in text
 
 
 def test_request_form_carries_only_known_values_the_user_said(pgdb):
@@ -509,54 +477,6 @@ def test_request_form_opens_a_card_only_feature_with_its_own_fields(pgdb):
     assert out["status"] == "form" and out["form"]["card"] == "compare"
     assert out["form"]["args"] == {"compare_by": "period", "name": "대왕페이퍼 1번", "period_a": "yesterday"}
 
-
-
-# ── 모호한 '그 굴뚝': 새로 고른 대상과 직전 대화의 대상이 다르면 폼 대신 두 후보 중 고르게 한다 ──
-HIST_DARA = [{"q": "다라화학 1번 값", "tool": "value", "args": {"scope": "stack_named", "name": "다라화학 1번"}, "result": "…"}]
-
-
-@pytest.mark.parametrize("missing", [["name"], ["scope"], ["대상 굴뚝"]])
-def test_two_candidates_whatever_the_model_calls_the_missing_target(pgdb, missing):
-    """모델은 비운 대상 칸을 name·scope·'대상'처럼 다르게 적는다(10턴 데모에서 scope로 적어 일반 폼이 나왔다)."""
-    form = use(("request_form", {"card": "trend", "missing": missing, "known": {"period": "h24"}}))
-    out = run(pgdb, FakeBedrock(form), "그 굴뚝 24시간 추이", selected="S1:1", selection_changed=True, history=HIST_DARA)
-    assert out["status"] == "needs_input" and out["pick"]["plan"]["args"]["period"] == "h24"
-
-
-def test_ambiguous_that_stack_offers_two_candidates_instead_of_a_form(pgdb):
-    form = use(("request_form", {"card": "value", "missing": ["name"], "reason": "다라화학 1번과 가나에너지 1번 중 어느 쪽인지 모름", "known": {"pollutant": "sox"}}))
-    out = run(pgdb, FakeBedrock(form), "그 굴뚝 지금 값", selected="S1:1", selection_changed=True, history=HIST_DARA)
-    assert out["status"] == "needs_input" and out["form"] is None
-    ids = [o["id"] for o in out["pick"]["options"]]
-    assert ids == ["S2:1", "S1:1"]  # 직전 대화 대상, 방금 고른 대상
-    assert "아까 본 곳" in out["pick"]["options"][0]["label"] and "방금 고른 곳" in out["pick"]["options"][1]["label"]
-    assert out["pick"]["plan"]["card"] == "value" and out["pick"]["plan"]["args"]["pollutant"] == "sox"  # 말한 값은 그대로 가져간다
-
-
-@pytest.mark.parametrize(
-    "kw",
-    [
-        {"selected": "S1:1", "selection_changed": False, "history": HIST_DARA},  # 선택이 그대로면 직전 대화를 따르는 질문이라 폼이 맞다(모델이 폼을 불렀다면)
-        {"selected": "S1:1", "selection_changed": True, "history": []},  # 직전 대화가 없다
-        {"selected": None, "selection_changed": False, "history": HIST_DARA},  # 선택이 없다
-        {"selected": "S2:1", "selection_changed": True, "history": HIST_DARA},  # 둘이 같은 굴뚝이다
-    ],
-)
-def test_two_candidates_only_when_both_exist_and_differ(pgdb, kw):
-    form = use(("request_form", {"card": "value", "missing": ["name"]}))
-    out = run(pgdb, FakeBedrock(form), "그 굴뚝 지금 값", **kw)
-    assert out["status"] == "form" and out["pick"] is None
-
-
-def test_selection_answer_keeps_target_so_the_next_turn_knows_which_stack(pgdb):
-    """화면 선택으로 답한 계획에는 실제 대상이 남고, 다음 질문에서 새로 고른 굴뚝과 다르면 두 후보 중 고르게 한다(실제 화면 흐름)."""
-    out = run(pgdb, FakeBedrock(use(("value", {"scope": "stack_selected"}))), "지금 값", selected="S1:1")
-    assert out["plan"]["args"]["target"] == "S1:1"
-    hist = [{"q": "지금 값", "tool": out["plan"]["card"], "args": out["plan"]["args"], "result": out["text"][:100]}]
-    out2 = run(pgdb, FakeBedrock(use(("request_form", {"card": "trend", "missing": ["name"]}))), "그 굴뚝 추이", selected="S2:1", selection_changed=True, history=hist)
-    assert out2["status"] == "needs_input"
-    assert [o["id"] for o in out2["pick"]["options"]] == ["S1:1", "S2:1"]  # 아까 본 곳, 방금 고른 곳
-    assert "가나에너지(주) 굴뚝 1" in out2["pick"]["options"][0]["label"]
 
 
 def test_screen_history_is_masked_before_the_model(pgdb):
@@ -607,3 +527,18 @@ def test_time_budget_stops_new_model_calls(pgdb, monkeypatch):
     out = run(pgdb, bd, "먼지 초과")
     assert len(bd.calls) == 1 and out["status"] == "partial"
     assert any(s["stage"] == "시간 상한" for s in out["trace"]["steps"])
+
+
+def test_a_name_shown_from_history_runs_on_the_exact_target_not_name_parsing(pgdb):
+    """이름으로 바꿔 보여 준 직전 대상을 모델이 그대로 쓰면, 이름을 다시 해석하지 않고 그 id로 실행한다(번호에 '-'·문자가 든 굴뚝 대비, spec 325)."""
+    hist = [{"q": "추이", "tool": "trend", "args": {"scope": "stack_selected", "target": "S1:2", "period": "h24"}, "result": "…"}]
+    bd = FakeBedrock(use(("value", {"scope": "stack_named", "name": "가나에너지(주) 굴뚝 2", "pollutant": "sox", "period": "latest"})))
+    out = run(pgdb, bd, "그럼 SOx 지금 값", history=hist)
+    assert out["status"] == "ok" and any(s["detail"] == "직전 대상 그대로: S1:2" for s in out["trace"]["steps"])
+    assert "굴뚝 2" in out["result"]["title"] + out["text"]
+
+
+def test_server_previous_target_is_also_mapped_exactly(pgdb):
+    bd = FakeBedrock(use(("value", {"scope": "stack_named", "name": "다라화학㈜ 굴뚝 1", "period": "latest"})))
+    out = ask(AskInput(message="그 굴뚝 지금 값", sub="t", prev_target=("S2:1", "다라화학㈜ 굴뚝 1")), db=pgdb, bedrock=bd, now=NOW, favorites=[], guardrail=None)
+    assert out["status"] == "ok" and any(s["detail"] == "직전 대상 그대로: S2:1" for s in out["trace"]["steps"])

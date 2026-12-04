@@ -106,12 +106,12 @@ def test_aliases_point_to_cards():
 
 
 def test_every_tool_is_reachable_from_some_card():
-    """서버에 있는데 화면에서 부를 수 없는 도구가 없다(why_empty는 모델 전용: gaps와 같은 함수)."""
+    """서버에 있는데 화면에서 부를 수 없는 도구가 없다(why_empty는 gaps와 같아 지웠다, spec 325)."""
     reach = set()
     for card in READY:
         reach.add(card["tool"])
         reach |= {h["tool"] for h in (card.get("route") or {}).get("to", {}).values()}
-    assert set(TOOLS) - reach == {"why_empty"}
+    assert set(TOOLS) - reach == set()
     assert set(LAW_ALLOWED) - reach == set()
 
 
@@ -144,6 +144,7 @@ def test_llm_tool_list_unchanged():
     # 2026-12-02 갱신: value·stack_summary·trend·site_view·reception 설명에 '언제 쓰는지'와 이웃 도구와의 경계를 적었다(어려운 문항 57개: 38 → 57, 로컬 브릿지).
     # 2026-12-03 갱신: rank·attention·reception에 이어 보기(then) 칸, date 설명에 상대 날짜 계산을 더했다(cases_chain.py, 로컬 브릿지).
     # 2026-12-03 갱신: date 설명을 '[날짜표]에서 고른다'로(실제 Haiku가 지난주 화요일을 틀림, 날짜표는 chat._context_block).
+    # 2026-12-03 갱신: 카드 전용 목록(request_form 설명)에 AI 판정 카드(forecast·decision·alert_cause, spec 324)가 들어갔다.
     # 도구 선택 정확도는 생성 문항으로 다시 재지 않는다 — 운영 질의 기록(spec 323)의 반응 신호로 본다.
     now = json.loads(json.dumps(build_tools(), ensure_ascii=False, sort_keys=True))
     before = json.loads((FIX / "llm_tools_snapshot.json").read_text(encoding="utf-8"))

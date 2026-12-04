@@ -70,6 +70,9 @@ uvicorn app.main:app --reload --port 8000
 | `GUARDRAIL_ENABLED` | 기본 자동: SSM `/tms/app/config/guardrail-*`를 읽을 수 있으면 AWS 가드레일(2차)을 켠다(운영 서버는 설정 없이 켜지고, 권한 없는 PC는 꺼진 채 계속). `0` 끔, `1` 강제. ID·버전·차단 목록은 SSM에서 읽는다(spec 017) |
 | `DOCS_SEARCH_ENABLED` | 기본 자동: SSM `/tms/app/config/rag-knowledge-base-id`를 읽고 `Retrieve`가 되면 법령 검색을 켠다(운영 서버는 자동, 권한 없는 PC는 꺼진 채 계속). `0` 끔, `1` 강제. 요약 모델은 `RAG_MODEL`(기본 Haiku 4.5) |
 | `AUTH_DISABLED=1` | 로컬 개발 전용(로그인 검사 건너뜀). 운영 서버에는 넣지 않는다 |
+| `DB_POOL_MIN`·`DB_POOL_MAX`·`DB_POOL_TIMEOUT` | 연결 풀(기본 1·5·8초, 2026-12-04). 요청은 조회 한 번·트랜잭션 하나 동안만 연결을 빌린다. 그래서 모델을 기다리는 동안에는 연결을 쥐지 않는다. IAM 토큰은 새 연결을 만들 때만 받는다. 대시보드 API도 같은 변수로 풀을 쓴다(요청 동안 하나) |
+| `AGENT_ORCH` | 자유 입력을 오케스트레이션으로 처리한다(spec 326, **기본 켜짐**): 고정 계획 → Supervisor → 분야 Agent(데이터·판정·법령, 안전망 일반). `0`이면 12-03 단일 경로(도구 17개 + 규칙 13개)로 되돌린다 |
+| `AGENT_RATE_PER_MIN`·`AGENT_RATE_PER_DAY` | 자유 입력 사용자별 상한(기본 10·200, `0`이면 끔). 넘으면 모델을 부르지 않고 `status=limited` 안내로 답한다. 하루 상한은 질의 기록(`app.query_log`, KST 오늘)으로 세서 서버가 여러 대여도 맞다. 분당 상한은 서버마다 센다. 카드와 로컬 사용자는 세지 않는다 |
 | `AGENT_FIXED_NOW` | 로컬 시험 전용: 보관 자료로 확인할 때 '지금'을 고정(`YYYY-MM-DDTHH:MM`, KST) |
 | `AGENT_CONVERSATION_STORE` | 대화 기록 저장(spec 323). 기본 켜짐(운영 로그인에서만 저장). `0`이면 끄고 예전처럼 화면이 보낸 직전 3턴으로 동작한다(문제 시 즉시 되돌리기). `AUTH_DISABLED=1`(로컬)은 항상 저장하지 않는다 |
 | `AGENT_COMPOSE` | 연결 요약(spec 321 FR-11). 기본 켜짐: 여러 도구 결과가 모두 정상이면 모델이 맨 위 1~3문장을 쓰고 코드가 검사한다(탈락하면 코드 틀 한 줄). `0`이면 모델을 부르지 않고 코드 틀 한 줄만 붙인다 |

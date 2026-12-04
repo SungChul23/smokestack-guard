@@ -7,8 +7,9 @@ dependencies = [
     "fastapi>=0.115,<1",
     "uvicorn[standard]>=0.32,<1",
     "pyjwt[crypto]>=2.9,<3",
-    "psycopg[binary]>=3.2,<4",
+    "psycopg[binary,pool]>=3.2,<4",
     "boto3",
+    "langgraph>=1.0,<2",  # 오케스트레이션(spec 326): StateGraph·Send만. LangChain 모델 래퍼는 쓰지 않는다
 ]
 
 [project.optional-dependencies]
@@ -19,7 +20,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["app", "app.tools"]  # 하위 패키지도 설치 이미지에 넣는다
+packages = ["app", "app.tools", "app.orch"]  # 하위 패키지도 설치 이미지에 넣는다
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

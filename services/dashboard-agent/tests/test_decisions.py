@@ -1,0 +1,252 @@
+"""spec 324: AI 판정 결과(ml.decision·ml.explanation·ml.run, 마이그레이션 009)를 읽는 도구.
+
+시험 DB에 운영과 같은 모양으로 가짜 판정을 넣는다(실행 → 예측 → 설명 → 판정, 외래 키 순서 그대로).
+모델이 바뀌어도(확률·예측·설명 없음) 깨지지 않는지, 실측과 모델 추정을 나눠 보이는지 본다.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+
+import pytest
+
+from app.tools.plan_call import Ctx, run_tool
+from app.tools.render import render
+from tests.conftest import AS_OF, NOW, stack_key
+
+T = AS_OF - timedelta(minutes=30)  # 판정 기준 시각(최신 측정 11:30보다 30분 앞: 늦어짐 아님)
+OLD = AS_OF - timedelta(hours=3)
+
+
+@pytest.fixture(autouse=True)
+def _clean_ml(request):
+    """시험 DB는 세션 하나를 같이 쓴다: 시험마다 ml 행을 비운다(다른 시험 파일은 ml을 쓰지 않는다)."""
+    yield
+    if "pgdb" in request.fixturenames:
+        c = request.getfixturevalue("pgdb").conn
+        for table in ("ml.explanation", "ml.prediction", "ml.decision", "ml.alert_sent", "ml.run"):  # TRUNCATE는 다른 연결의 잠금을 기다릴 수 있어 DELETE
+            c.execute(f"DELETE FROM {table}")
+
+
+def _seed(db, *, at: datetime = T, rows: list[tuple] | None = None, explain: bool = True) -> None:
+    """rows: (사업장, 굴뚝, 물질, 단계, 규칙, 비율, 확률, 예측)"""
+    c = db.conn
+    run_id = f"run-{at:%H%M}"
+    c.execute(
+        "INSERT INTO ml.run (run_id, as_of, started_at, finished_at, rules_version, result, stage_counts) VALUES (%s,%s,now(),now(),'v1','ok','{}') ON CONFLICT DO NOTHING",
+        (run_id, at),
+    )
+    rows = rows if rows is not None else [
+        ("S1", "1", "nox", "경고", "current_warn", 83.1, 0.64, None),
+        ("S1", "1", "sox", "정상", "normal", 12.0, 0.01, None),
+        ("S1", "2", "nox", "판단 보류", "status_not_ok", None, None, None),
+        ("S2", "1", "nox", "주의", "current_caution", 72.0, 0.81, None),
+        ("S3", "1", "nox", "정상", "normal", 30.0, 0.55, None),
+        ("S4", "1", "nox", "초과", "current_exceed", 104.0, None, None),
+    ]
+    for sid, code, item, stage, rule, ratio, prob, pred in rows:
+        key = stack_key(sid, code)
+        slot = f"{item}_clf"
+        if prob is not None:
+            c.execute("INSERT INTO ml.prediction (measured_at, stack_key, item, slot, run_id, model_id, values, written_at) VALUES (%s,%s,%s,%s,%s,'N5.1-C','{}',now())",
+                      (at, key, item, slot, run_id))
+            if explain:
+                for rank, (feat, contrib, val) in enumerate([("ratio_rolling_max_3h", 0.31, 95.0), ("ratio_slope_3h", 0.12, 4.2), ("mystery_feature", -0.05, 1.0)], start=1):
+                    c.execute("INSERT INTO ml.explanation (measured_at, stack_key, item, slot, rank, feature, contribution, value) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                              (at, key, item, slot, rank, feat, contrib, val))
+        c.execute(
+            """INSERT INTO ml.decision (measured_at, stack_key, item, stage, rule, rules_version, ratio_pct, entry_prob_60m, pred_ratio_60m, model_ids, run_id, written_at)
+               VALUES (%s,%s,%s,%s,%s,'v1',%s,%s,%s,%s,%s,now())""",
+            (at, key, item, stage, rule, ratio, prob, pred, json.dumps({slot: "N5.1-C"} if prob is not None else {}), run_id),
+        )
+
+
+def call(db, tool, args, favorites=None):
+    return run_tool(tool, args, Ctx(db, NOW, favorites or []))
+
+
+# ── 판정 상태 ────────────────────────────────────────────────
+def test_stack_status_separates_measured_and_model(pgdb):
+    _seed(pgdb)
+    r = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S1:1"})
+    assert r.status == "ok" and [x["item"] for x in r.rows] == ["NOx", "SOx"]  # 단계 높은 순
+    nox = r.rows[0]
+    assert nox["stage"] == "경고" and nox["rule"] == "지금 비율이 기준의 80% 이상" and nox["ratio_pct"] == 83.1 and nox["prob_pct"] == 64
+    assert "pred_pct" not in nox and all(c["key"] != "pred_pct" for c in r.columns)  # 예측 비율이 전부 비면 칸을 숨긴다
+    text = render(r)
+    assert "지금 비율 83%(실측) · 60분 안 진입 확률 64%(모델 추정)" in text
+    assert "규칙 v1 · 모델 N5.1-C" in text and "판정이 아닙니다" in text and r.meta.as_of == T
+
+
+def test_site_lists_its_stacks_with_hold_reason_and_no_zero_fill(pgdb):
+    _seed(pgdb)
+    r = call(pgdb, "decision_status", {"scope": "site_named", "name": "가나에너지"})
+    hold = next(x for x in r.rows if x["stage"] == "판단 보류")
+    assert hold["rule"].startswith("측정 상태 이상") and hold["ratio_pct"] is None and hold["prob_pct"] is None
+    assert r.rows[-1]["stage"] == "판단 보류"  # 판단 보류는 맨 뒤
+    assert "진입 확률 없음(모델 추정)" in render(r)
+
+
+def test_cause_shows_top3_as_candidates_and_keeps_unknown_feature_names(pgdb):
+    _seed(pgdb)
+    r = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S1:1", "pollutant": "nox", "view": "cause"})
+    assert [x["basis"] for x in r.rows] == ["최근 3시간 최고 비율 95%(확률을 높임)", "최근 3시간 비율 기울기 4.2%p/시간(확률을 높임)", "mystery_feature 1(확률을 낮춤)"]
+    text = render(r)
+    assert "원인 확정이 아니라 모델이 본 근거 후보" in text and "판정 경고: 지금 비율이 기준의 80% 이상(규칙)" in text
+
+
+def test_cause_without_explanation_falls_back_to_rule(pgdb):
+    _seed(pgdb, explain=False)
+    r = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S1:1", "pollutant": "nox", "view": "cause"})
+    assert r.status == "ok" and r.summary["has_explanation"] is False and "모델 설명이 없어 규칙 판정 이유만" in render(r)
+
+
+def test_no_decisions_yet_is_empty_with_reason(pgdb):
+    r = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S1:1"})
+    assert r.status == "empty" and "추론 실행 기록 없음" in render(r)
+
+
+def test_stale_decision_is_announced(pgdb):
+    _seed(pgdb, at=OLD, rows=[("S1", "1", "nox", "주의", "current_caution", 71.0, 0.4, None)])
+    r = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S1:1", "pollutant": "nox"})
+    assert r.summary["stale"] and "180분 늦습니다" in render(r)
+
+
+def test_other_pollutants_have_no_decision(pgdb):
+    _seed(pgdb)
+    r = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S1:1", "pollutant": "dust"})
+    assert r.status == "empty" and "NOx, SOx만" in render(r)
+
+
+def test_national_scope_needs_a_target(pgdb):
+    _seed(pgdb)
+    assert call(pgdb, "decision_status", {"scope": "national"}).status == "error"
+
+
+# ── 곧 넘을 곳 ───────────────────────────────────────────────
+def test_forecast_orders_by_stage_then_probability_and_counts(pgdb):
+    _seed(pgdb)
+    r = call(pgdb, "forecast", {"scope": "national", "pollutant": "nox"})
+    assert [x["stage"] for x in r.rows] == ["초과", "경고", "주의", "정상"]  # 판단 보류는 뺀다, 정상은 확률이 있을 때만
+    assert r.rows[0]["prob_pct"] is None and r.rows[3]["prob_pct"] == 55
+    assert r.summary == {"n": 5, "n_alert": 3, "n_prob": 3, "threshold_pct": 50, "top_n": 10}
+    assert "주의 이상 3곳, 60분 안 진입 확률 50% 이상 3곳(모델 추정, 참고)" in render(r)
+
+
+def test_forecast_region_and_top_n(pgdb):
+    _seed(pgdb)
+    r = call(pgdb, "forecast", {"scope": "region", "region": "경기", "pollutant": "nox", "top_n": 1})
+    assert [x["stack"] for x in r.rows] == ["사아정유 굴뚝 1"] and r.summary["n"] == 3
+
+
+def test_forecast_uses_only_the_latest_time(pgdb):
+    _seed(pgdb, at=OLD, rows=[("S2", "1", "nox", "위험", "current_danger", 92.0, 0.9, None)])
+    _seed(pgdb, rows=[("S2", "1", "nox", "정상", "normal", 20.0, 0.1, None)])
+    r = call(pgdb, "forecast", {"scope": "national", "pollutant": "nox"})
+    assert [x["stage"] for x in r.rows] == ["정상"] and r.meta.as_of == T
+
+
+def test_forecast_empty_when_nothing(pgdb):
+    r = call(pgdb, "forecast", {"scope": "national", "pollutant": "sox"})
+    assert r.status == "empty" and "추론 실행 기록 없음" in render(r)
+
+
+@pytest.mark.parametrize("prob,pred", [(None, None), (0.3, None), (None, 88.0), (0.7, 95.5)])
+def test_any_empty_combination_does_not_break(pgdb, prob, pred):
+    _seed(pgdb, rows=[("S1", "1", "nox", "주의", "current_caution", 75.0, prob, pred)], explain=prob is not None)
+    for view in ("status", "cause"):
+        r = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S1:1", "pollutant": "nox", "view": view})
+        assert r.status == "ok" and render(r)
+    r = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S1:1", "pollutant": "nox"})
+    assert ("pred_pct" in r.rows[0]) == (pred is not None)
+
+
+# ── 꼬리물기(카드) ──────────────────────────────────────────
+def _next(db, card, args):
+    from app.tools.card_runner import follow_up, run_card
+
+    ctx = Ctx(db, NOW, [])
+    res, prep = run_card({"card": card, "args": args}, ctx=lambda: ctx)
+    return res, follow_up(res, prep, frozenset(), db)
+
+
+def test_decision_card_leads_to_cause_then_trend(pgdb):
+    _seed(pgdb)
+    res, nxt = _next(pgdb, "decision", {"scope": "stack_selected", "target": "S1:1", "pollutant": "nox"})
+    assert res.status == "ok" and nxt["plan"]["card"] == "alert_cause" and nxt["plan"]["args"]["target"] == "S1:1"
+    assert nxt["title"] == "가나에너지(주) 굴뚝 1 경고 원인"
+    res2, nxt2 = _next(pgdb, "alert_cause", nxt["plan"]["args"])
+    assert res2.summary["view"] == "cause" and nxt2["plan"]["card"] == "trend"
+
+
+def test_normal_decision_leads_to_trend(pgdb):
+    _seed(pgdb)
+    _, nxt = _next(pgdb, "decision", {"scope": "stack_selected", "target": "S1:1", "pollutant": "sox"})
+    assert nxt["plan"]["card"] == "trend"
+
+
+def test_forecast_card_leads_to_cause_of_the_first(pgdb):
+    _seed(pgdb)
+    res, nxt = _next(pgdb, "forecast", {"scope": "national", "pollutant": "nox"})
+    assert res.rows[0]["stack"] == "사아정유 굴뚝 1" and nxt["plan"]["card"] == "alert_cause" and nxt["plan"]["args"]["target"] == "S4:1"
+
+
+# ── 자유 입력(모델 도구, 2026-12-04 연결) ───────────────────────
+def test_free_input_decision_cause_answers_from_the_table_with_one_model_call(pgdb):
+    from app.chat import AskInput, ask
+    from tests.test_chat import FakeBedrock, use
+
+    _seed(pgdb)
+    bd = FakeBedrock(use(("decision_status", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "nox", "view": "cause"})))
+    out = ask(AskInput(message="가나에너지 1번 굴뚝 왜 경고야?", sub="test-sub"), db=pgdb, bedrock=bd, now=NOW, favorites=[], guardrail=None)
+    assert "최근 3시간 최고 비율 95%" in out["text"] and "근거 후보" in out["text"] and "판정 기준입니다" in out["text"]
+    assert len(bd.calls) == 1  # 결과가 정상이면 모델을 다시 부르지 않는다
+
+
+def test_free_input_forecast_then_cause_of_the_first(pgdb):
+    from app.chat import AskInput, ask
+    from tests.test_chat import FakeBedrock, use
+
+    _seed(pgdb)
+    bd = FakeBedrock(use(("forecast", {"scope": "national", "then": {"tool": "decision_status", "pick": 1}})))
+    out = ask(AskInput(message="곧 넘을 곳 1위 판정 상태", sub="test-sub"), db=pgdb, bedrock=bd, now=NOW, favorites=[], guardrail=None)
+    assert [r["tool"] for r in out["results"]] == ["forecast", "decision_status"]
+    assert out["results"][1]["rows"][0]["stack"] == "사아정유 굴뚝 1"
+    assert out["results"][1]["summary"]["view"] == "status"
+
+
+def test_free_input_forecast_then_cause_view(pgdb):
+    from app.chat import AskInput, ask
+    from tests.test_chat import FakeBedrock, use
+
+    _seed(pgdb)
+    bd = FakeBedrock(use(("forecast", {"scope": "national", "then": {"tool": "decision_status", "pick": 2, "view": "cause"}})))
+    out = ask(AskInput(message="곧 넘을 곳 2위 왜 경고야", sub="test-sub"), db=pgdb, bedrock=bd, now=NOW, favorites=[], guardrail=None)
+    second = out["results"][1]
+    assert second["summary"]["view"] == "cause" and second["rows"][0]["stack"] == "가나에너지(주) 굴뚝 1" and "근거 후보" in out["text"]
+
+
+def test_a_form_for_the_decision_tool_opens_the_screen_card(pgdb):
+    """모델은 도구 이름(decision_status)으로 폼을 연다. 화면 카드 id로 바꿔 보낸다: 근거면 alert_cause, 아니면 decision(spec 325 시험에서 발견)."""
+    from app.chat import AskInput, ask
+    from tests.test_chat import FakeBedrock, use
+
+    for known, card in (({"view": "cause"}, "alert_cause"), ({}, "decision")):
+        bd = FakeBedrock(use(("request_form", {"card": "decision_status", "missing": ["name"], "known": known})))
+        out = ask(AskInput(message="이 굴뚝 왜 경고야?", sub="t"), db=pgdb, bedrock=bd, now=NOW, favorites=[], guardrail=None)
+        assert out["status"] == "form" and out["form"]["card"] == card
+    from app.tools import catalog as C
+
+    assert C.prepare({"card": "decision_status", "args": {"scope": "stack_selected", "target": "S1:1"}}).card == "decision"  # 별칭
+
+
+def test_then_can_switch_the_pollutant(pgdb):
+    """'1위 굴뚝 SOx 추이': 이어 보기에서 물질을 바꿀 수 있다(사용자 흉내 시나리오에서 발견, 2026-12-04)."""
+    from app.chat import AskInput, ask
+    from tests.test_chat import FakeBedrock, use
+
+    bd = FakeBedrock(use(("rank", {"scope": "national", "period": "yesterday", "then": {"tool": "trend", "pick": 1, "pollutant": "sox"}})))
+    out = ask(AskInput(message="어제 1위 굴뚝 SOx 추이", sub="t"), db=pgdb, bedrock=bd, now=NOW, favorites=[], guardrail=None)
+    assert [r["tool"] for r in out["results"]][0] == "rank_stacks" and "SOx" in out["results"][1]["title"]
+    assert len([c for c in bd.calls if "toolConfig" in c]) == 1  # 도구 고르기는 1회(나머지는 연결 요약)

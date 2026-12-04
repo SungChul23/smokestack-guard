@@ -1,0 +1,241 @@
+"""오케스트레이션(spec 326): 고정 계획·Supervisor·분야 Agent·디스패처 풀기·넘기기·한 번 더 고르기·기록. 모델은 가짜(분야별 응답 대기열)."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+
+import pytest
+
+from app.chat import AskInput, ask
+from app.orch.graph import normalize
+from app.orch.prompts import AGENTS, R_SUP, size_report
+from app.orch.route import code_route, fixed_plan
+from app.prompt import SYSTEM
+from app.tools.core import PsycopgDb
+from app.tools.llm_schema import build_tools
+from tests.conftest import NOW
+
+BASE = len(SYSTEM) + len(json.dumps(build_tools(), ensure_ascii=False))
+
+
+def _resp(parts):
+    return {"output": {"message": {"content": parts}}, "usage": {"inputTokens": 50, "outputTokens": 5}}
+
+
+def q(tool, i=0, **args):
+    return {"toolUse": {"toolUseId": f"{tool}{i}", "name": "q", "input": {"tool": tool, **args}}}
+
+
+def tu(name, i=0, **args):
+    return {"toolUse": {"toolUseId": f"{name}{i}", "name": name, "input": args}}
+
+
+class OrchBedrock:
+    """시스템 프롬프트로 어느 Agent인지 알아보고 그 대기열에서 답한다."""
+
+    def __init__(self, **queues):
+        self.q = {k: (v if isinstance(v, Exception) else list(v)) for k, v in queues.items()}
+        self.calls = []
+
+    def _who(self, system: str) -> str:
+        if system == R_SUP:
+            return "route"
+        for name, (rules, _) in AGENTS.items():
+            if system == rules:
+                return name
+        return "legacy" if "toolConfig" in self.kw_last else "compose"  # 도구 없는 호출은 연결 요약
+
+    def converse(self, **kw):
+        self.kw_last = kw
+        who = self._who(kw["system"][0]["text"])
+        self.calls.append((who, kw))
+        if isinstance(self.q.get(who), Exception):
+            raise self.q[who]
+        items = self.q.get(who) or []
+        return _resp(items.pop(0)) if items else _resp([{"text": "끝"}])
+
+
+@pytest.fixture()
+def orch_on(monkeypatch):
+    monkeypatch.setenv("AGENT_ORCH", "1")
+
+
+def who(bd):
+    return [w for w, _ in bd.calls if w != "compose"]
+
+
+def run(pgdb, bd, message, **kw):
+    return ask(AskInput(message=message, sub="test-sub", **kw), db=PsycopgDb(pgdb.conn), bedrock=bd, now=NOW, favorites=[], guardrail=None)
+
+
+# ── 코드만(DB 없음) ─────────────────────────────────────────
+@pytest.mark.parametrize(("question", "prev", "want", "by"), [
+    ("측정기 고장 나면 언제까지 신고해야 해?", None, ["law"], "code"),
+    ("제일 위험한 곳", None, ["decision"], "code"),
+    ("가나에너지 1번 굴뚝 판정 상태", None, ["decision"], "code"),
+    ("어제 초과한 굴뚝 목록이랑 초과하면 해야 하는 조치", None, ["law", "data"], "code"),
+    ("표준산소농도가 뭔지랑 대왕페이퍼 1번 굴뚝 지금 값", None, ["law", "data"], "code"),
+    ("굴뚝 연기 영상 판정", None, ["video", "decision"], "code"),
+    ("그럼 SOx는?", "data", ["data"], "follow"),
+    ("그럼 SOx는?", None, [], ""),
+    ("안녕 반가워요 모키", None, [], ""),
+    ("수신 확인 방법 알려줘", None, ["data"], "code"),  # '방법'의 '법'은 법령이 아니다
+    ("경고 났을 때 해야 할 일", None, ["law"], "code"),  # 경고가 났을 때의 의무는 법령(판정 조회가 아니다)
+    ("대기환경보전법상 측정기 고장 신고 기한", None, ["law"], "code"),
+])
+def test_code_route_table(question, prev, want, by):
+    assert code_route(question, prev) == (want, by)
+
+
+def test_fixed_plan_only_for_vague_whole_status():
+    assert [c["tool"] for c in fixed_plan("지금 괜찮아?")] == ["attention", "attention", "reception"]
+    assert fixed_plan("가나에너지 1번 지금 괜찮아?") is None
+
+
+def test_every_call_is_at_most_about_a_tenth_of_the_single_prompt():
+    sizes = size_report()
+    assert sizes["supervisor"] < BASE * 0.02 and sizes["law"] < BASE * 0.03
+    assert max(sizes["data"], sizes["decision"]) < BASE * 0.11 and sizes["general"] < BASE * 0.13  # research 11 R2: 10~12%
+
+
+def test_normalize_fills_scope_and_period_and_form_missing():
+    now = datetime(2026, 11, 26, 10, 0)
+    assert normalize({"tool": "value", "args": {"name": "가나에너지 1번"}}, now)["args"]["scope"] == "stack_named"
+    assert normalize({"tool": "rank", "args": {"region": "경기"}}, now)["args"]["scope"] == "region"
+    assert normalize({"tool": "rank", "args": {}}, now)["args"]["scope"] == "national"
+    v = normalize({"tool": "value", "args": {"name": "A 1번", "date": "2026-11-17"}}, now)["args"]
+    assert v["period"] == "date" and v["date"] == "2026-11-17"
+    s = normalize({"tool": "site_view", "args": {"name": "대왕페이퍼", "date": "2026-11-25"}}, now)["args"]  # R3: date 칸이 없는 도구
+    assert s.get("period") == "yesterday" and "date" not in s
+    assert normalize({"tool": "request_form", "args": {"card": "value"}}, now)["args"]["missing"] == []
+    assert "bogus" not in normalize({"tool": "value", "args": {"name": "A 1번", "bogus": 1}}, now)["args"]
+
+
+# ── 질문 하나 끝까지(시험 DB) ──────────────────────────────────
+def test_on_by_default_and_the_off_switch_uses_the_single_prompt(pgdb, monkeypatch):
+    from app.orch import enabled
+
+    monkeypatch.delenv("AGENT_ORCH", raising=False)
+    assert enabled()
+    monkeypatch.setenv("AGENT_ORCH", "0")
+    bd = OrchBedrock()
+    run(pgdb, bd, "어제 NOx 초과한 곳")
+    assert who(bd) == ["legacy"]
+
+
+def test_data_question_goes_to_data_agent_with_one_small_tool(pgdb, orch_on):
+    bd = OrchBedrock(data=[[q("attention", condition="exceed", period="yesterday")]])
+    out = run(pgdb, bd, "어제 NOx 초과한 곳")
+    who, kw = bd.calls[0]
+    assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["q", "request_form", "pass"]
+    assert out["status"] == "ok" and "허용기준을 넘은 굴뚝은 1곳입니다" in out["text"]
+    assert out["plan"]["card"] == "attention" and out["orch"] == {"domains": ["data"], "by": "code", "passed": False, "steps": 1}
+    assert [c.get("stage") for c in out["_ledger"]["calls"] if c.get("purpose") == "tool_choice"] == ["data"]
+
+
+def test_fixed_plan_calls_no_model(pgdb, orch_on):
+    bd = OrchBedrock()
+    out = run(pgdb, bd, "지금 괜찮아?")
+    assert who(bd) == [] and [r["tool"] for r in out["results"]][:1] == ["list_by_condition"] and out["orch"]["by"] == "fixed"
+
+
+def test_unknown_words_use_the_short_route_call_then_the_agent(pgdb, orch_on):
+    bd = OrchBedrock(route=[[tu("route", d=["data"])]], data=[[q("value", name="가나에너지(주) 1번", period="latest")]])
+    out = run(pgdb, bd, "가나에너지 거기 좀 봐줘")
+    assert who(bd) == ["route", "data"] and out["orch"]["by"] == "model"
+    assert len(bd.calls[0][1]["toolConfig"]["tools"]) == 2  # route 하나 + 캐시 표시
+
+
+def test_route_failure_falls_back_to_general_agent(pgdb, orch_on):
+    bd = OrchBedrock(route=TimeoutError("read timeout"), general=[[q("attention", condition="exceed")]])
+    out = run(pgdb, bd, "음 그거 좀")
+    assert who(bd) == ["route", "general"] and out["orch"]["by"] == "fallback" and out["status"] == "ok"
+
+
+def test_pass_goes_to_general_once(pgdb, orch_on):
+    bd = OrchBedrock(law=[[tu("pass")]], general=[[q("attention", condition="exceed", period="yesterday")]])
+    out = run(pgdb, bd, "규정상 그거 어떻게 해")
+    assert who(bd) == ["law", "general"] and out["orch"]["passed"] is True and out["plan"]["card"] == "attention"
+
+
+def test_mixed_question_runs_both_agents_and_answers_both(pgdb, orch_on):
+    bd = OrchBedrock(law=[[tu("search_law", query="배출허용기준 초과 보고")]], data=[[q("attention", condition="exceed", period="yesterday")]])
+    out = run(pgdb, bd, "어제 초과한 굴뚝 목록이랑 초과하면 해야 하는 조치")
+    assert sorted(who(bd)) == ["data", "law"] and out["orch"]["domains"] == ["law", "data"]
+    assert {r["tool"] for r in out["results"]} >= {"list_by_condition"}
+
+
+def test_find_result_gets_one_more_pick_from_the_same_agent(pgdb, orch_on):
+    bd = OrchBedrock(data=[[q("find", query="가나에너지")], [q("site_view", name="가나에너지(주)", period="latest")]])
+    out = run(pgdb, bd, "가나에너지 굴뚝들 지금 비교")
+    assert who(bd) == ["data", "data"]
+    second = bd.calls[1][1]["messages"]
+    assert second[-1]["role"] == "user" and "toolResult" in second[-1]["content"][0]  # find 결과를 보고 다시 고름
+    assert "한 번 더 고르기" in [s["stage"] for s in out["trace"]["steps"]]
+
+
+def test_bad_call_is_sent_back_to_the_agent_that_made_it(pgdb, orch_on):
+    bd = OrchBedrock(data=[[q("attention", condition="warning")], [q("attention", condition="exceed")]])
+    out = run(pgdb, bd, "초과한 곳")
+    assert who(bd) == ["data", "data"]
+    fb = bd.calls[1][1]["messages"][-1]["content"][0]["toolResult"]
+    assert fb["toolUseId"] == "attention0" and fb["status"] == "error" and out["status"] == "ok"
+
+
+def test_video_is_isolated_and_ready_later(pgdb, orch_on):
+    bd = OrchBedrock()
+    out = run(pgdb, bd, "굴뚝 영상 보여줘")
+    assert bd.calls == [] and "준비 중" in out["text"] and out["results"] == []
+
+
+def test_follow_up_uses_previous_domain(pgdb, orch_on):
+    bd = OrchBedrock(decision=[[q("decision_status", name="가나에너지(주) 1번")]])
+    run(pgdb, bd, "그럼 SOx는?", prev_domain="decision")
+    assert who(bd)[0] == "decision" and set(who(bd)) == {"decision"}  # 결과가 비면 같은 Agent에게 한 번 더 묻는다(지금 경로와 같음)
+
+
+def test_one_agent_failing_keeps_the_other_result(pgdb, orch_on):
+    bd = OrchBedrock(law=RuntimeError("throttled"), data=[[q("attention", condition="exceed", period="yesterday")]])
+    out = run(pgdb, bd, "어제 초과한 굴뚝 목록이랑 초과하면 해야 하는 조치")
+    assert out["status"] == "ok" and out["plan"]["card"] == "attention"
+    errs = [c for c in out["_ledger"]["calls"] if c.get("error")]
+    assert errs and errs[0]["stage"] == "law"
+
+
+def test_state_keeps_last_domain_and_resume_clears_it():
+    from app.conversation_store import next_state, summarize_answer
+
+    ev = summarize_answer({"results": [{"tool": "decision_status", "status": "ok", "rows": []}], "plan": {"card": "decision_status", "args": {}},
+                           "orch": {"domains": ["decision"], "by": "code", "passed": False, "steps": 1}})
+    assert ev["orch"]["domains"] == ["decision"]
+    assert next_state({}, ev, None)["last_domain"] == "decision"
+
+
+def test_model_text_that_copies_an_agent_rule_is_blocked(pgdb, orch_on):
+    from app.orch.prompts import R_DATA
+
+    bd = OrchBedrock(route=[[tu("route", d=["data"])]], data=[[{"text": R_DATA}], [{"text": R_DATA}]])
+    out = run(pgdb, bd, "음 그거 좀")
+    assert out["status"] == "blocked" and R_DATA not in out["text"]
+
+
+def test_specialists_must_pick_a_tool_but_general_and_follow_up_may_answer_in_text(pgdb, orch_on):
+    bd = OrchBedrock(data=[[q("find", query="가나에너지")], [q("site_view", name="가나에너지(주)", period="latest")]])
+    run(pgdb, bd, "가나에너지 굴뚝들 지금 비교")
+    choices = [kw["toolConfig"]["toolChoice"] for w, kw in bd.calls if w == "data"]
+    assert choices == [{"any": {}}, {"auto": {}}]  # 첫 고르기는 꼭 도구, find 결과를 본 뒤는 글도 된다
+    bd2 = OrchBedrock(route=[[tu("route", d=["other"])]], general=[[{"text": "굴뚝 측정값을 물어보세요."}]])
+    run(pgdb, bd2, "음 그거 좀")
+    assert [kw["toolConfig"]["toolChoice"] for w, kw in bd2.calls if w == "general"] == [{"auto": {}}]
+
+
+def test_activity_log_has_orch_and_cost_estimate(pgdb, orch_on, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger="agent")
+    bd = OrchBedrock(data=[[q("attention", condition="exceed", period="yesterday")]])
+    run(pgdb, bd, "어제 NOx 초과한 곳")
+    line = next(json.loads(r.getMessage()) for r in caplog.records if '"agent_ask"' in r.getMessage())
+    assert line["orch"]["domains"] == ["data"] and line["orch"]["by"] == "code"
+    assert line["cost_usd_est"] == round((50 * 1.0 + 5 * 5.0) / 1_000_000, 6)  # 가짜 모델: 호출 1회 입력 50·출력 5 토큰

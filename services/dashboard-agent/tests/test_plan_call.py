@@ -106,9 +106,9 @@ class TestCards:
         near = run(pgdb, "attention", {**base, "condition": "near", "threshold": 90})
         assert [x["stack_key"] for x in near.rows] == [stack_key("S1", "2")]
 
-    def test_attention_warning_is_not_available_yet(self, pgdb):
+    def test_attention_is_measured_only_and_points_stage_words_to_forecast(self, pgdb):
         r = run(pgdb, "attention", {"scope": "national", "pollutant": "nox", "condition": "warning", "period": "today"})
-        assert r.status == "unsupported" and "판정 결과(E)" in r.notices[0]
+        assert r.status == "error" and "곧 넘을 곳(AI 판정)" in r.notices[0]  # 단계(주의·경고)는 판정 도구(spec 324)
 
     def test_rank_defaults(self, pgdb):
         r = run(pgdb, "rank", {"scope": "national", "pollutant": "nox", "period": "yesterday", "measure": "max", "direction": "high", "top_n": 2})
@@ -122,10 +122,10 @@ class TestCards:
         r = run(pgdb, "rank", {"scope": "national", "pollutant": "nox", "period": "date", "measure": "max", "direction": "high", "top_n": 1})
         assert r.status == "error" and "날짜" in r.notices[0]
 
-    def test_gaps_and_why_empty(self, pgdb):
+    def test_gaps_shows_slots_and_reasons(self, pgdb):  # why_empty는 같은 코드라 모델 도구에서 뺐다(spec 325, 카드 별칭은 gaps)
         args = {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "nox", "period": "yesterday"}
-        assert run(pgdb, "gaps", args).summary["n_gap_slots"] == 5
-        assert run(pgdb, "why_empty", args).summary["by_reason"] == {"점검중": 3, "수신 기록 없음": 2}
+        r = run(pgdb, "gaps", args)
+        assert r.summary["n_gap_slots"] == 5 and r.summary["by_reason"] == {"점검중": 3, "수신 기록 없음": 2}
 
     def test_reception(self, pgdb):
         r = run(pgdb, "reception", {"scope": "national", "pollutant": "nox", "period": "yesterday", "view": "missing"})
@@ -169,7 +169,7 @@ class TestPlanChecks:
         def no_db():
             raise AssertionError("기다리는 카드가 DB를 열었습니다")
 
-        for card, wait in (("alert_cause", "E 경고 판정 결과"), ("trust", "C 상태·정정 이력 계약")):
+        for card, wait in (("collection", "B 수집 실행 기록"), ("trust", "C 상태·정정 이력 계약")):  # forecast·alert_cause는 spec 324에서 연결
             r, prep = run_card({"card": card, "args": {}}, ctx=no_db)
             assert r.status == prep.status == "unsupported" and wait in r.notices[0], (card, r.notices)
         r, _ = run_card({"card": "no_such_card", "args": {}}, ctx=no_db)

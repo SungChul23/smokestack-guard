@@ -20,6 +20,7 @@ from app.guard import mask_pii
 
 SHOWN_MAX = 10
 RECENT_MAX = 5
+SEEN_ORDER_MAX = 8
 HISTORY_TURNS = 3
 TITLE_CHARS = 60
 LOCAL_SUBS = {"", "local-dev"}
@@ -95,7 +96,7 @@ def summarize_answer(out: dict, route: str = "ask", chosen: dict | None = None) 
     nxt = out.get("next")
     plans = out.get("plans") or []
     # 표 다시 보기(대화 불러오기): 표·그래프 자료는 저장하지 않고 결과마다 실행 계획(도구·칸)만 남긴다. 법령 결과는 근거 표를 짧게 남긴다(다시 부르지 않게)
-    replays = [{**pl, "title": r.get("title") or ""} for r, pl in zip(results, plans, strict=False)
+    replays = [{**pl, "title": r.get("title") or "", "shown_ids": [s["id"] for s in _shown(r) if s.get("id")]} for r, pl in zip(results, plans, strict=False)
                if pl and r.get("status") in ("ok", "empty") and r.get("tool") != "search_law"] if plans else []
     law = [{"title": r.get("title"), "rows": [{"n": x.get("n"), "source": x.get("source"), "excerpt": str(x.get("excerpt") or "")[:160]} for x in (r.get("rows") or [])[:5]],
             "notices": list(r.get("notices") or [])[:3]} for r in results if r.get("tool") == "search_law" and r.get("status") == "ok"]
@@ -113,6 +114,7 @@ def summarize_answer(out: dict, route: str = "ask", chosen: dict | None = None) 
         "pick": {"options": pick.get("options"), "chosen": None} if pick else ({"options": None, "chosen": chosen} if chosen else None),
         "next": {"card": (nxt.get("plan") or {}).get("card"), "title": nxt.get("title")} if isinstance(nxt, dict) else None,
         "used_selection": out.get("used_selection"),
+        "orch": out.get("orch"),  # 오케스트레이션(spec 326): 분야·분류 방식·넘기기
     }
 
 
@@ -121,8 +123,11 @@ def _shown(res: dict | None, n: int = SHOWN_MAX) -> list[dict]:
     for i, r in enumerate((res or {}).get("rows") or [], 1):
         if i > n:
             break
-        label = r.get("subject") or r.get("display_name") or r.get("site_name") or r.get("name") or ""
-        shown.append({"rank": i, "id": r.get("stack_key") or r.get("site_id"), "label": str(label)[:60], "value": _num(r)})
+        label = r.get("subject") or r.get("display_name") or r.get("site_name") or r.get("name") or r.get("stack") or ""
+        ident = r.get("stack_key") or r.get("site_id")
+        if not ident and not label:  # 굴뚝·사업장이 아닌 행(추이의 시각 행 등)은 '보여 준 대상'이 아니다
+            continue
+        shown.append({"rank": i, "id": ident, "label": str(label)[:60], "value": _num(r)})
     return shown
 
 
@@ -139,24 +144,43 @@ def _result_text(ev: dict) -> str:
         lines = []
         for i, p in enumerate(ev["parts"], 1):
             line = f"({i}) [{p.get('status') or '-'}] {p.get('tool')}: {p.get('title') or ''}".strip()
-            if p.get("shown") and len(p["shown"]) > 1:
-                line += " · 보여 준 대상: " + " / ".join(f"{s['rank']}. {s['label']}" for s in p["shown"])
+            if p.get("shown"):
+                line += " · 보여 준 대상: " + " / ".join(f"{s['rank']}. {s['label']}" for s in p["shown"] if s.get("label"))
             lines.append(line)
         return " ".join(lines)
     res = ev.get("result") or {}
     parts = [f"[{res.get('status') or '-'}] {res.get('title') or ''}".strip()]
     if pick.get("chosen"):
         parts.append(f"사용자가 고른 대상: {pick['chosen'].get('label')}")
-    if ev.get("shown") and len(ev["shown"]) > 1:
-        parts.append("보여 준 대상: " + " / ".join(f"{s['rank']}. {s['label']}" + (f" {s['value']}" if s.get("value") is not None else "") for s in ev["shown"]))
+    if ev.get("shown"):  # 1행 목록도 보인다('마지막 거' = 그 하나). 굴뚝 하나 도구(값·요약·추이)는 보여 준 대상이 원래 비어 있다
+        parts.append("보여 준 대상: " + " / ".join(f"{s['rank']}. {s['label']}" + (f" ({s['value']})" if s.get("value") is not None else "") for s in ev["shown"] if s.get("label")))  # 값은 괄호로(이름의 번호와 섞이지 않게)
     return " · ".join(parts)
 
 
 # ── 맥락 읽기 ─────────────────────────────────────────────────
-def load_context(conn: Any, conversation_id: str, state: dict) -> tuple[list[dict], list[str], tuple[str, str] | None] | None:
-    """(직전 대화 최근 3턴, 맥락 줄들, 직전 대상(id, 이름)). DB 실패면 None."""
+def _canonical_shown(conn: Any, ev: dict) -> tuple[dict, dict[str, str]]:
+    """기록의 '보여 준 대상'을 정식 이름으로 바꾸고 이름 → 대상 id 짝을 만든다(app/targets.canonical_shown). 실패하면 저장된 이름 그대로."""
+    from app import targets
+    from app.tools.core import PsycopgDb
+
     try:
-        rows = _rows(conn, "SELECT seq, role, body_masked, evidence FROM app.message WHERE conversation_id = %s ORDER BY seq DESC LIMIT %s", [conversation_id, HISTORY_TURNS * 2])
+        ev2, known = targets.canonical_shown(PsycopgDb(conn), ev)
+        return ev2, dict(known)
+    except Exception:  # noqa: BLE001 읽기 실패로 트랜잭션이 깨지지 않게 되돌린다
+        _rollback(conn)
+        return ev, {}
+
+
+def load_context(conn: Any, conversation_id: str, state: dict, today: Any = None) -> tuple[list[dict], list[str], tuple[str, str] | None, dict[str, str]] | None:
+    """(직전 대화 최근 3턴, 맥락 줄들, 직전 대상(id, 이름), 다시 본 표의 이름 → 대상 id). DB 실패면 None.
+    불러온 대화(resume_conversation)는 그 지점 뒤의 턴만 맥락으로 쓰고, 그 앞은 사용자가 '표 다시 보기'로 다시 연 표만 보인다(2026-12-04 결정 A).
+    today(KST 날짜)를 주면 오늘이 아닌 턴에 날짜를 붙이고, 대화가 오늘 전에 멈췄으면 그 사실을 맥락 첫 줄에 적는다(불러온 지난 대화에서
+    '어제·오늘'을 그때 기준으로 이어 받지 않게, 2026-12-03)."""
+    from zoneinfo import ZoneInfo
+
+    try:
+        rows = _rows(conn, "SELECT seq, role, body_masked, evidence, created_at FROM app.message WHERE conversation_id = %s AND seq >= %s ORDER BY seq DESC LIMIT %s",
+                     [conversation_id, int(state.get("context_from_seq") or 0), HISTORY_TURNS * 2])
         _commit(conn)
     except Exception:  # noqa: BLE001
         _rollback(conn)
@@ -169,56 +193,46 @@ def load_context(conn: Any, conversation_id: str, state: dict) -> tuple[list[dic
         t = by_turn[k]
         if "user" not in t or "assistant" not in t:
             continue
-        ev = t["assistant"]["evidence"] or {}
+        ev, shown_targets = _canonical_shown(conn, t["assistant"]["evidence"] or {})
         plan = ev.get("plan") or {}
-        history.append({"q": t["user"]["body_masked"], "tool": plan.get("card") or "", "args": plan.get("args") or {}, "result": _result_text(ev)})
+        h = {"q": t["user"]["body_masked"], "tool": plan.get("card") or "", "args": plan.get("args") or {}, "result": _result_text(ev), "shown_targets": shown_targets}
+        day = t["assistant"]["created_at"].astimezone(ZoneInfo("Asia/Seoul")).date()
+        if today is not None and day < today:  # 오늘보다 앞선 턴만(시험의 고정 '지금'보다 뒤에 저장된 행은 오늘로 본다)
+            h["day"] = f"{day:%m-%d}({'월화수목금토일'[day.weekday()]})"
+            h["_date"] = day
+        history.append(h)
     lines = []
+    last_day = history[-1].get("_date") if history else None
+    if last_day is not None:
+        lines.append(f"[지난 대화] 이 대화는 {last_day.isoformat()}({'월화수목금토일'[last_day.weekday()]})에 멈췄던 것을 이어 갑니다. "
+                     "직전 대화의 '어제·오늘·지금'은 그날 기준이었고, 이번 질문의 기간 말은 [현재 시각] 기준으로 해석합니다.")
+    for h in history:
+        h.pop("_date", None)
     last = state.get("last_target") or {}
     if last.get("label"):
         lines.append(f"[직전 대상] {last['label']}")
-    older = [t["label"] for t in state.get("recent_targets") or [] if t.get("label") and t.get("label") != last.get("label")][:RECENT_MAX]
-    if older:
-        lines.append(f"[앞서 본 대상] {', '.join(older)}")
-    prev = (last["id"], last["label"]) if last.get("id") and ":" in str(last["id"]) and last.get("label") else None
-    return history, lines, prev
+    seen_order = [t["label"] for t in state.get("seen_order") or [] if t.get("label")]
+    if len(seen_order) > 1:  # '처음 본 굴뚝'·'두 번째로 본 굴뚝'을 순번으로(처음 본 순서, 다시 봐도 그대로)
+        lines.append("[본 대상 순서] " + " / ".join(f"{i}. {x}" + (" (직전)" if x == last.get("label") else "") for i, x in enumerate(seen_order, 1)))
+    pairs: dict[str, str] = {}
+    seen = state.get("seen_tables") or []
+    if seen:  # 표마다 한 줄(여러 표가 한 줄에 이어지면 이름과 다음 표 번호의 경계가 애매하다)
+        lines.append("[다시 본 표] 사용자가 불러온 대화에서 화면에 다시 연 표입니다(답했던 때 기준).")
+        for i, tb in enumerate(seen, 1):
+            items = " / ".join(f"{x['rank']}. {x['label']}" for x in tb.get("items") or [])
+            lines.append(f"[다시 본 표 {i}] {tb.get('title') or ''} · {tb.get('as_of') or '-'} 기준 · {items or '굴뚝 목록이 아닌 표'}")
+            pairs.update({"".join(str(x["label"]).split()): x["target"] for x in tb.get("items") or [] if x.get("target")})
+    prev = (str(last["id"]), last["label"]) if last.get("id") and last.get("label") else None  # 굴뚝('사업장:번호')·사업장(id) 모두
+    return history, lines, prev, pairs
 
 
 # ── 상태 갱신 ─────────────────────────────────────────────────
-def _resolve_name(conn: Any, name: str, card: str, want: str) -> str | None:
-    """이름으로 부른 대상 → '사업장id:굴뚝번호'(굴뚝) 또는 사업장id. 서버가 실행할 때와 같은 이름 해석을 쓴다."""
-    from datetime import datetime
-
-    from app.tools.core import PsycopgDb, Scope
-    from app.tools.plan_call import Ctx, resolve_scope
-
-    r = resolve_scope(Ctx(PsycopgDb(conn), datetime.now(), []), {"scope": "stack_named" if want == "stack" else "site_named", "name": name}, card, want=want)
-    if not isinstance(r, Scope):
-        return None
-    if r.stack_key:
-        rows = _rows(conn, "SELECT site_id, stack_code FROM ref.v_stack WHERE stack_key = %s", [r.stack_key])
-        return f"{rows[0]['site_id']}:{rows[0]['stack_code']}" if rows else None
-    return r.site_ids[0] if r.site_ids else None
-
-
 def _target_of(conn: Any, ev: dict, want: str | None) -> dict | None:
-    """이 턴이 대상 하나를 실행했으면 {id: '사업장id:굴뚝번호' 또는 사업장id, label: 굴뚝·사업장 이름}.
-    표시 이름은 결과 제목이 아니라 대상 이름으로 통일한다(같은 굴뚝이 '…추이'·'…요약'으로 겹쳐 쌓이지 않게)."""
-    from app.chat import selected_label
+    """이 턴이 실행한 대상 {id, label}(app/targets.turn_target)."""
+    from app import targets
     from app.tools.core import PsycopgDb
 
-    plan = ev.get("plan") or {}
-    args = plan.get("args") or {}
-    res = ev.get("result") or {}
-    if res.get("status") not in ("ok", "empty") or want not in ("stack", "site"):
-        return None
-    target = str(args.get("target") or "")
-    if not target and args.get("name"):
-        target = _resolve_name(conn, str(args["name"]), str(plan.get("card") or ""), want) or ""
-    if target:
-        return {"id": target, "label": selected_label(PsycopgDb(conn), target) or res.get("title") or target}
-    if args.get("name"):
-        return {"id": None, "label": str(args["name"])}
-    return None
+    return targets.turn_target(PsycopgDb(conn), ev, want)
 
 
 def next_state(state: dict, ev: dict, target: dict | None) -> dict:
@@ -229,6 +243,9 @@ def next_state(state: dict, ev: dict, target: dict | None) -> dict:
     new = dict(state)
     args = (ev.get("plan") or {}).get("args") or {}
     new["last_tool"] = (ev.get("plan") or {}).get("card")
+    dom = [d for d in ((ev.get("orch") or {}).get("domains") or []) if d in ("data", "decision", "law")]
+    if dom:
+        new["last_domain"] = dom[0]  # 분야 말 없는 이어지는 질문은 이 분야로(spec 326 FR-005)
     if args.get("period"):
         new["last_period"] = args["period"]
     if args.get("pollutant"):
@@ -238,6 +255,10 @@ def next_state(state: dict, ev: dict, target: dict | None) -> dict:
         key = target.get("id") or target["label"]
         recent = [target] + [t for t in state.get("recent_targets") or [] if (t.get("id") or t.get("label")) != key and t.get("label") != target["label"]]
         new["recent_targets"] = recent[:RECENT_MAX]
+        order = [t for t in state.get("seen_order") or [] if t.get("label")]  # 처음 본 순서(다시 봐도 자리를 옮기지 않는다): '처음 본·두 번째로 본'
+        if not any((t.get("id") or t.get("label")) == key or t.get("label") == target["label"] for t in order):
+            order = (order + [target])[-SEEN_ORDER_MAX:]
+        new["seen_order"] = order
     return new
 
 
@@ -369,31 +390,59 @@ def write_turn(
 
 
 # ── 내 최근 대화 불러오기(spec 323 후속, 2026-12-03) ─────────────────
-PINNABLE = ("yesterday", "today")
-
-
-def pin_plan(pl: dict, answered_on: Any) -> dict | None:
-    """저장한 계획 → 다시 조회할 계획 + 안내. 어제·오늘은 답한 날 기준 날짜로 고정하고(도구가 날짜 칸을 받을 때),
-    지금·최근 N시간처럼 되돌릴 수 없는 기간은 '지금 기준'이라고 알린다. 모르는 도구면 None. answered_on: 답을 저장한 KST 날짜."""
-    from datetime import timedelta
-
+def pin_plan(pl: dict, answered_at: Any) -> dict | None:
+    """저장한 계획 → 다시 그릴 계획. **답했던 시각(answered_at, KST)을 '지금'으로** 다시 조회해 그때의 표를 재현한다(2026-12-04).
+    그래야 다시 그린 표와 기록의 '보여 준 대상'(모델이 '3번째'를 찾는 목록)이 같은 순서다. 지금 값은 다시 물으면 된다. 모르는 도구면 None."""
     from app.tools.plan_call import TOOLS
 
     tool = str(pl.get("tool") or "")
-    h = TOOLS.get(tool)
-    if h is None or not isinstance(pl.get("args"), dict):
+    if TOOLS.get(tool) is None or not isinstance(pl.get("args"), dict):
         return None
-    args = dict(pl["args"])
-    period = str(args.get("period") or "")
-    if period in PINNABLE and "date" in h.args:
-        day = answered_on - timedelta(days=1) if period == "yesterday" else answered_on
-        args.update(period="date", date=day.isoformat())
-        note = f"그때 본 날({day.isoformat()}) 기준으로 다시 조회했습니다."
-    elif period in ("month", "last_month", "date"):
-        note = "같은 조건으로 다시 조회했습니다" + (" (이번 달은 지금까지의 값)." if period == "month" else ".")
-    else:
-        note = "지금 기준으로 다시 조회했습니다. 답할 때와 값이 다를 수 있습니다."
-    return {"tool": tool, "args": args, "note": note}
+    note = f"답했을 때({answered_at:%m-%d %H:%M}) 기준으로 다시 그린 표입니다. 지금 값은 다시 물어보십시오."
+    return {"tool": tool, "args": dict(pl["args"]), "now": answered_at, "note": note, "shown_ids": list(pl.get("shown_ids") or [])}
+
+
+SEEN_TABLES_MAX = 3
+
+
+def resume_conversation(conn: Any, conversation_id: str, sub: str) -> bool:
+    """대화 불러오기(결정 A): 지금 지점부터의 턴만 맥락으로 쓰고, 직전 대상·본 대상 순서·다시 본 표를 비운다. 기록은 같은 대화에 이어 쌓인다."""
+    try:
+        got = _rows(conn, "UPDATE app.conversation SET state = (COALESCE(state, '{}'::jsonb) - 'last_target' - 'recent_targets' - 'seen_tables' - 'seen_order' - 'last_domain')"
+                          " || jsonb_build_object('context_from_seq', next_seq) WHERE conversation_id = %s AND user_sub = %s RETURNING next_seq",
+                    [conversation_id, sub])
+        _commit(conn)
+        return bool(got)
+    except Exception:  # noqa: BLE001
+        _rollback(conn)
+        return False
+
+
+def note_seen_table(conn: Any, conversation_id: str, sub: str, result: Any, as_of: Any) -> None:
+    """'표 다시 보기'로 화면에 다시 연 표를 대화 상태에 남긴다(다음 질문의 '[다시 본 표]', 정식 이름 → 대상 id). 실패해도 표는 보인다."""
+    from psycopg.types.json import Jsonb
+
+    from app import targets
+    from app.tools.core import PsycopgDb
+
+    try:
+        db = PsycopgDb(conn)
+        items = []
+        for i, r in enumerate((result.rows or [])[:SHOWN_MAX], 1):
+            label, target = targets.row_target(db, r)
+            if label:  # 굴뚝·사업장이 아닌 행(추이의 시각 행 등)은 가리킬 대상이 아니다
+                items.append({"rank": i, "label": label, "target": target})
+        entry = {"title": result.title, "as_of": f"{as_of:%m-%d %H:%M}", "items": items}
+        rows = _rows(conn, "SELECT state FROM app.conversation WHERE conversation_id = %s AND user_sub = %s", [conversation_id, sub])
+        if not rows:
+            _commit(conn)
+            return
+        state = dict(rows[0]["state"] or {})
+        state["seen_tables"] = ([x for x in state.get("seen_tables") or [] if x.get("title") != entry["title"]] + [entry])[-SEEN_TABLES_MAX:]
+        _rows(conn, "UPDATE app.conversation SET state = %s WHERE conversation_id = %s AND user_sub = %s", [Jsonb(state), conversation_id, sub])
+        _commit(conn)
+    except Exception:  # noqa: BLE001
+        _rollback(conn)
 
 
 def replay_list(ev: dict) -> list[dict]:
@@ -420,7 +469,7 @@ def replay_plan(conn: Any, conversation_id: str, user_sub: str, seq: int, i: int
     plans = (rows[0]["evidence"] or {}).get("replays") or []
     if not 0 <= int(i) < min(len(plans), 5):
         return None
-    return pin_plan(plans[int(i)], rows[0]["created_at"].astimezone(ZoneInfo("Asia/Seoul")).date())
+    return pin_plan(plans[int(i)], rows[0]["created_at"].astimezone(ZoneInfo("Asia/Seoul")).replace(tzinfo=None))
 
 
 
