@@ -106,6 +106,37 @@ def test_build_day_keeps_the_same_shape_and_grows_with_the_item_list():
     assert not any(k.endswith("LimitAt") for k in five)
 
 
+def test_build_decisions_uses_screen_keys_and_keeps_nulls():
+    keys = dashboard.stack_keys(STACKS)
+    rows = [
+        ("a|S1|1", "nox", "경고", "current_warn", 0.64, 83.1, LATEST, "v1"),
+        ("a|S1|1", "sox", "판단 보류", "status_not_ok", None, None, LATEST, "v1"),
+        (
+            "zz|X|9",
+            "nox",
+            "초과",
+            "current_exceed",
+            None,
+            120.0,
+            LATEST,
+            "v1",
+        ),  # 사업장 연결 없는 굴뚝
+    ]
+    d = dashboard.build_decisions(rows, keys)
+    assert list(d["items"]) == ["100:1"] and d["rules_version"] == "v1"
+    assert d["items"]["100:1"]["nox"] == {
+        "stage": "경고",
+        "rule": "current_warn",
+        "prob": 0.64,
+        "ratio": 83.1,
+        "at": dashboard.epoch_ms(LATEST),
+    }
+    assert (
+        d["items"]["100:1"]["sox"]["prob"] is None and d["items"]["100:1"]["sox"]["ratio"] is None
+    )
+    assert d["as_of"] == {"nox": dashboard.epoch_ms(LATEST), "sox": dashboard.epoch_ms(LATEST)}
+
+
 def test_epoch_is_kst():
     assert dashboard.epoch_ms(datetime(1970, 1, 1, 9, 0)) == 0  # 한국 09:00 = UTC 00:00
 
@@ -140,6 +171,10 @@ class FakeConn:
             self.favs.add(tuple(params))
         elif s.startswith("DELETE FROM app.user_favorite"):
             self.favs.discard(tuple(params))
+        elif s.startswith("SELECT item, max(measured_at) FROM ml.decision"):
+            return FakeResult(self.tables.get("decision_latest", []))
+        elif "FROM ml.decision d" in s:
+            return FakeResult(self.tables.get("decisions", []))
         elif s.startswith("SELECT max(measured_at)"):
             return FakeResult([(self.tables.get("latest"),)])
         elif "FROM ref.v_stack WHERE" in s:
@@ -268,3 +303,35 @@ def test_favorites_are_per_user_sub(conn):
 
 def test_favorite_target_is_validated(conn):
     assert client.put("/api/favorites/" + "x" * 300, headers=member()).status_code == 400
+
+
+# ── AI 판정 (spec 324) ──────────────────────────────────────────
+
+
+def test_decisions_need_login(conn):
+    assert client.get("/api/decisions").status_code == 401
+
+
+def test_decisions_empty_before_any_inference(conn):
+    assert client.get("/api/decisions", headers=member()).json() == {
+        "as_of": {},
+        "items": {},
+        "rules_version": None,
+    }
+
+
+def test_decisions_are_cached_per_latest_time(conn):
+    conn.tables["decision_latest"] = [("nox", LATEST)]
+    conn.tables["decisions"] = [
+        ("a|S1|1", "nox", "주의", "current_caution", 0.4, 71.0, LATEST, "v1")
+    ]
+    r = client.get("/api/decisions", headers=member()).json()
+    assert r["items"]["100:1"]["nox"]["stage"] == "주의"
+    client.get("/api/decisions", headers=member())
+    n = sum("FROM ml.decision d" in " ".join(q[0].split()) for q in conn.sql)
+    assert n == 1
+    conn.tables["decision_latest"] = [
+        ("nox", LATEST + timedelta(minutes=30))
+    ]  # 새 판정이 오면 다시 만든다
+    client.get("/api/decisions", headers=member())
+    assert sum("FROM ml.decision d" in " ".join(q[0].split()) for q in conn.sql) == 2

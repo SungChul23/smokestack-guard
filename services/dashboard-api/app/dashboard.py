@@ -6,6 +6,9 @@
                            적재가 30분마다라 최신 시각이 같으면 캐시를 쓴다.
 - GET /api/series?stack=   굴뚝 한 곳의 쌓인 전체 시계열(/api/day와 같은 형식).
                            굴뚝을 눌렀을 때만 부른다.
+- GET /api/decisions        굴뚝별 물질별 최신 AI 판정(spec 324, 019 ml.decision 복사본).
+                           단계는 규칙 파일이, 진입 확률은 모델이 낸다.
+                           최신 판정 시각이 같으면 캐시를 쓴다.
 - GET/PUT/DELETE /api/favorites[/{target}]  Cognito sub 기준 즐겨찾기(app.user_favorite).
 측정값이 없는 칸은 0이 아니라 상태 문구(미수신 등)나 null로 준다(012 data-model).
 모든 라우트는 로그인한 회원만(CurrentUser).
@@ -161,6 +164,30 @@ def build_day(
     return {"times": [epoch_ms(t) for t in slots], "stacks": stacks}
 
 
+def build_decisions(rows: Sequence[tuple], keys: dict[str, tuple[str, str]]) -> dict:
+    """rows: (stack_key, item, 단계, 규칙, 진입 확률, 지금 비율, 기준 시각, 규칙 버전).
+    화면 키(/api/day와 같다) → 물질 → {stage, rule, prob, ratio, at}.
+    빈 값은 null 그대로(0으로 채우지 않음)."""
+    items: dict[str, dict] = {}
+    as_of: dict[str, int] = {}
+    versions: set[str] = set()
+    for stack_key, item, stage, rule, prob, ratio, at, version in rows:
+        k = keys.get(stack_key)
+        if k is None or item not in ITEMS:
+            continue
+        ms = epoch_ms(at)
+        items.setdefault(k[0], {})[item] = {
+            "stage": stage,
+            "rule": rule,
+            "prob": prob,
+            "ratio": ratio,
+            "at": ms,
+        }
+        as_of[item] = max(as_of.get(item, 0), ms)
+        versions.add(version)
+    return {"as_of": as_of, "items": items, "rules_version": ", ".join(sorted(versions)) or None}
+
+
 # ── 캐시: 적재가 30분마다라 같은 시각의 응답은 모두에게 같다 ─────────────
 
 _cache: dict[str, tuple] = {}
@@ -205,6 +232,15 @@ SELECT m.stack_key, m.item, m.measured_at, m.value, m.limit_value,
        c.source_text, c.display_ko, m.status_code
 FROM obs.measurement_30m m JOIN ref.status_code c ON c.code = m.status_code
 WHERE m.measured_at > %s AND m.measured_at <= %s
+"""
+
+
+DECISION_LATEST_SQL = "SELECT item, max(measured_at) FROM ml.decision GROUP BY item"
+DECISION_SQL = """
+SELECT d.stack_key, d.item, d.stage, d.rule, d.entry_prob_60m, d.ratio_pct,
+       d.measured_at, d.rules_version
+FROM ml.decision d
+WHERE (d.item, d.measured_at) IN (SELECT item, max(measured_at) FROM ml.decision GROUP BY item)
 """
 
 
@@ -261,6 +297,23 @@ def series(stack: str, user: CurrentUser, conn: Conn) -> dict:
         return build_day(latest, rows, keys, count)
 
     return _cached(f"series:{stack}", latest, 3600, make, limit=MAX_CACHED_SERIES)
+
+
+@router.get("/decisions")
+def decisions(user: CurrentUser, conn: Conn) -> dict:
+    """굴뚝별 물질별 최신 AI 판정(spec 324). 물질마다 가장 최근 판정 시각의 행만 준다.
+    판정이 아직 없으면 404가 아니라 빈 목록(화면은 배지만 그리지 않는다)."""
+    latest = tuple(
+        sorted((str(i), t) for i, t in _rows(conn, DECISION_LATEST_SQL) if t is not None)
+    )
+    if not latest:
+        return {"as_of": {}, "items": {}, "rules_version": None}
+
+    def make():
+        keys = stack_keys(_rows(conn, STACK_SQL))
+        return build_decisions(_rows(conn, DECISION_SQL), keys)
+
+    return _cached("decisions", latest, 3600, make)
 
 
 # ── 즐겨찾기 (app.user_favorite: user_sub, target) ──────────────────────
