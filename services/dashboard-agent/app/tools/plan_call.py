@@ -216,7 +216,14 @@ def _item(args: dict) -> str:
     return item
 
 
+RANGE_KEYS = ("date_from", "date_to", "time_from", "time_to")
+
+
 def _period(ctx: Ctx, args: dict, default: str, key: str = "period", date_key: str = "date"):
+    """기간. 세세한 날짜·시각 범위(date_from·date_to·time_from·time_to)를 말했을 때만 그 범위(최대 31일, 2026-12-05)."""
+    if key == "period" and any(args.get(k) for k in RANGE_KEYS):
+        day = args.get("date_from") or args.get("date") or ctx.now.date().isoformat()
+        return rr.range_period(day, args.get("date_to") or day, args.get("time_from"), args.get("time_to"), ctx.now, latest_as_of(ctx.db, ctx.now))
     return resolve_period(str(args.get(key) or default), ctx.now, latest_as_of(ctx.db, ctx.now), args.get(date_key))
 
 
@@ -257,7 +264,13 @@ def _card_trend(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_last_ok(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    if a.get("view") == "first":  # 자료가 언제부터 있나(2026-12-05)
+        return q.first_seen(ctx.db, scope, _item(a), _asof(ctx))
     return q.last_ok(ctx.db, scope, _item(a), _asof(ctx))
+
+
+def _card_hour_pattern(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    return q.hour_pattern(ctx.db, scope, _item(a), _period(ctx, a, "week"), _asof(ctx))
 
 
 def _card_margin(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -441,14 +454,15 @@ def _h(fn: Callable[..., ToolResult], want: str | None, *extra: str) -> Handler:
 
 
 HANDLERS: dict[str, Handler] = {
-    "attention": _h(_card_attention, "any", "pollutant", "condition", "threshold", "period", "date"),
-    "value": _h(_card_value, "stack", "pollutant", "period", "date", "measure"),
-    "rank": _h(_card_rank, "any", "pollutant", "period", "date", "measure", "direction", "top_n", "metric"),
-    "site_view": _h(_card_site_view, "site", "pollutant", "period", "measure"),
+    "attention": _h(_card_attention, "any", "pollutant", "condition", "threshold", "period", "date", "date_from", "date_to", "time_from", "time_to"),
+    "value": _h(_card_value, "stack", "pollutant", "period", "date", "measure", "date_from", "date_to", "time_from", "time_to"),
+    "rank": _h(_card_rank, "any", "pollutant", "period", "date", "measure", "direction", "top_n", "metric", "date_from", "date_to", "time_from", "time_to"),
+    "site_view": _h(_card_site_view, "site", "pollutant", "period", "measure", "date_from", "date_to", "time_from", "time_to"),
     "gaps": _h(_card_gaps, "stack", "pollutant", "period", "date"),
-    "reception": _h(_card_reception, "any", "pollutant", "period", "view"),
-    "trend": _h(_card_trend, "stack", "pollutant", "period", "date", "grain"),
-    "last_ok": _h(_card_last_ok, "stack", "pollutant"),
+    "reception": _h(_card_reception, "any", "pollutant", "period", "view", "date_from", "date_to", "time_from", "time_to"),
+    "trend": _h(_card_trend, "stack", "pollutant", "period", "date", "grain", "date_from", "date_to", "time_from", "time_to"),
+    "last_ok": _h(_card_last_ok, "stack", "pollutant", "view"),
+    "hour_pattern": _h(_card_hour_pattern, "any", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to"),
     "margin": _h(_card_margin, "stack", "pollutant", "period"),
     "stack_summary": _h(_card_stack_summary, "stack", "pollutant"),
     "site_info": _h(_card_site_info, "site"),
@@ -463,10 +477,10 @@ HANDLERS: dict[str, Handler] = {
 # 카드 전용 도구: 화면 카드로만 실행하고 모델이 고르는 도구 목록(llm_schema)에는 넣지 않는다.
 # (목록에 넣으면 캐시된 프롬프트와 도구 선택 정확도가 바뀌어 평가를 다시 해야 한다. 자유 입력에 열 때 평가 후 옮긴다.)
 CARD_ONLY: dict[str, Handler] = {
-    "signal": _h(_card_signal, "any", "pollutant", "period", "date", "group_by"),
+    "signal": _h(_card_signal, "any", "pollutant", "period", "date", "group_by", "date_from", "date_to", "time_from", "time_to"),
     "exceed_history": _h(_card_exceed_history, "any", "pollutant", "period", "date"),
     "exceed_duration": _h(_card_exceed_duration, "stack", "pollutant", "period", "date"),
-    "excluded": _h(_card_excluded, "any", "pollutant", "period", "date", "status", "group_by"),
+    "excluded": _h(_card_excluded, "any", "pollutant", "period", "date", "status", "group_by", "date_from", "date_to", "time_from", "time_to"),
     "compare": _h(_card_compare, "stack", "pollutant", "compare_by", "name_b", "target_b", "period_a", "date_a", "period_b", "date_b", "period", "date", "measure"),
     "overnight": _h(_card_overnight, "any", "pollutant", "since"),
     "region_compare": _h(_card_region_compare, "site", "pollutant", "period", "date"),
@@ -477,6 +491,7 @@ CARD_ONLY: dict[str, Handler] = {
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}
+AGENT_ONLY = frozenset({"hour_pattern"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05). 카드를 만들면 여기서 뺀다
 
 
 SLOW_QUERY = "조회가 오래 걸려 멈췄습니다. 범위를 좁혀(굴뚝 하나·지역·짧은 기간) 다시 물어 주십시오."
@@ -515,4 +530,4 @@ def run_plan(plan: dict[str, Any], ctx: Ctx) -> ToolResult:
     return run_tool(str(plan.get("card") or ""), plan.get("args") or {}, ctx)
 
 
-__all__ = ["CARD_ONLY", "HANDLERS", "TOOLS", "Ctx", "Meta", "PlanError", "resolve_scope", "run_plan", "run_tool", "split_name_code"]
+__all__ = ["AGENT_ONLY", "CARD_ONLY", "HANDLERS", "TOOLS", "Ctx", "Meta", "PlanError", "resolve_scope", "run_plan", "run_tool", "split_name_code"]

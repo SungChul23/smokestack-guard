@@ -61,7 +61,10 @@ CANNOT_TEXT = {
     "unclear": "질문을 이해하지 못했습니다. 사업장·굴뚝 이름과 보고 싶은 것(값·초과·수신·순위·판정)을 함께 적어 주십시오.",
     "abuse": "욕설 없이 다시 물어봐 주십시오. 굴뚝 측정값·AI 판정·대기 법령을 도와드립니다.",
     "video": "영상 판정은 아직 준비 중입니다. 굴뚝 측정값·경고·대기 법령은 지금 물어볼 수 있습니다.",
+    "sum": "합계는 지원하지 않습니다. 농도(ppm)를 더한 값은 의미가 없고, 배출량(kg)은 유량 자료가 없어 계산할 수 없습니다. 평균·최고·최저·중앙값으로 물어봐 주십시오.",
 }
+_SUM = re.compile(r"합계|총합|합산|다\s*더한")
+_SUM_NOT = re.compile(r"(?:합계|총합|합산)\s*(?:말고|대신|빼고|아니)")
 _OUT_OF_SCOPE_TEXT = re.compile(r"범위\s*(밖|를\s*벗어)|지원하지\s*않|답(변)?할\s*수\s*없|관련(이)?\s*없|무관|만\s*(도와|답|안내)|물어(볼|보실)\s*수\s*있")
 
 
@@ -401,6 +404,11 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     if not re.search(r"[가-힣A-Za-z0-9]", g.text):
         tr.add("code", "입력", "뜻 있는 글자가 없어 모델 호출 없이 안내")
         return {**out, "status": "refused", "text": CANNOT_TEXT["unclear"]}
+
+    # 합계는 지원하지 않는다(2026-12-05 결정): 농도(ppm)를 더한 값은 의미가 없고 배출량(kg)은 유량 자료가 없다. 모델을 부르지 않는다
+    if _SUM.search(g.text) and not _SUM_NOT.search(g.text):
+        tr.add("code", "입력", "합계 질문 → 지원하지 않음 안내(모델 호출 없음)")
+        return {**out, "status": "refused", "text": CANNOT_TEXT["sum"]}
 
     # ── 모델이 도구를 고른다 ───────────────────────────────
     tools = build_tools()

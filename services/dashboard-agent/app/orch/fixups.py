@@ -28,8 +28,9 @@ GAP_WORDS = re.compile(r"끊[기긴김겨겼]|공백|안\s*들어|미수신|빈\
 # 상태 코드 말 → excluded(status). 값이 null인 칸도 상태와 엮어 센다(2026-12-05)
 STATUS_WORDS = ((re.compile(r"가동\s*(?:중지|중단|정지)"), "stopped"), (re.compile(r"점검"), "inspection"), (re.compile(r"보수\s*중|보수"), "maintenance"),
                 (re.compile(r"확인\s*중"), "checking"), (re.compile(r"미측정"), "not_monitored"), (re.compile(r"\bnull\b|널\s*값|값이?\s*(?:null|널)", re.I), "null_value"))
-_GROUP_WORD = ((re.compile(r"사업장\s*(?:별|마다)"), "site"), (re.compile(r"(?:시군구|지역|시|군|구)\s*(?:별|마다)"), "sigungu"), (re.compile(r"굴뚝\s*(?:별|마다)"), "stack"))
+_GROUP_WORD = ((re.compile(r"사업장\s*(?:별|마다)"), "site"), (re.compile(r"(?:지역|시도)\s*(?:별|마다)"), "sido"), (re.compile(r"(?:시군구|시|군|구)\s*(?:별|마다)"), "sigungu"), (re.compile(r"굴뚝\s*(?:별|마다)"), "stack"))
 _ALL_WORDS = re.compile(r"모든|전부|전체|다\s*(?:보여|알려|뽑)|리스트|목록|몇\s*(?:개|곳)|개수|현황|사업장\s*별|사업장마다")
+_ALL_REGION = re.compile(r"(?:전국|모든|전체)\s*(?:의\s*)?(?:굴뚝|사업장)\s*(?:목록|리스트|현황|몇|다|전부)?|(?:지역|시도)\s*별")  # 전국 묶음(시도별)
 _MULTI = re.compile(r"모든|전부|전체|다\s*(?:보여|알려|뽑)")
 _LIST_CUE = re.compile(r"top|TOP|상위|가장|많[이은]|자주|순위|순서|\d+\s*(?:개|곳)|목록|리스트|어디|어느\s*굴뚝|굴뚝들", re.I)
 _RANK_CUE = re.compile(r"top|TOP|상위|가장|많[이은]|자주|순위|순서|\d+\s*(?:개|곳)", re.I)
@@ -141,7 +142,9 @@ def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | No
             tool, a = "reception", _reception_args(base, region, question)
             notes.append("값이 자주 끊긴 곳은 수신률이 낮은 순으로 봤습니다.")
         elif region and not name and (card not in REGION_TOOLS or (_ALL_WORDS.search(question) and not _RANK_CUE.search(question) and card != "signal")):
-            tool, a = "signal", _scoped(base, region, "", question, {"group_by": grp if grp in ("site", "sigungu") else "sigungu"})
+            tool, a = "signal", _scoped(base, region, "", question, {"group_by": grp if grp == "site" else "sigungu"})  # 지역 안은 시군구(지역별·시도별이라 해도)
+        elif not region and not name and card in ("request_form", "site_view", "find", "region_compare", "reception", "attention") and _ALL_REGION.search(question):
+            tool, a = "signal", _scoped(base, "", "", question, {"group_by": "site" if grp == "site" else ("sigungu" if grp == "sigungu" else "sido")})
         elif name and not one_stack and _MULTI.search(question) and card in ("site_view", "find", "site_info", "site", "signal", "stack_summary"):
             tool, a = "signal", {"scope": "sites_named", "name": _short_name(name, question, context), "group_by": "site", **{k: base[k] for k in ("pollutant", "period") if base.get(k)}}
         elif form:

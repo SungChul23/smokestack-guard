@@ -7,7 +7,7 @@ from datetime import datetime
 
 from app.tools.core import ToolResult
 
-_WORD = {"mean": "평균", "max": "최댓값", "min": "최솟값"}
+_WORD = {"mean": "평균", "max": "최댓값", "min": "최솟값", "median": "중앙값", "stddev": "표준편차"}
 
 
 def _n(v: float | None, digits: int = 2) -> str:
@@ -338,10 +338,18 @@ def render(r: ToolResult) -> str:
             )
             if s["n_listed"]:
                 lines.append(f"정상이 아닌 굴뚝 {s['n_listed']}곳을 보여 드립니다.")
+    elif r.tool == "first_seen":
+        if r.status == "ok":
+            ok = f", 처음 정상 값은 {_t(s['first_ok'])}" if s.get("first_ok") else ", 정상 값은 아직 없습니다"
+            lines.append(f"이 굴뚝 자료는 {_t(s['first_row'])}부터 있습니다{ok}. (모두 {s['n_rows']}칸)")
+    elif r.tool == "hour_pattern":
+        if r.status == "ok":
+            many = f" 굴뚝 {s['n_stacks']}곳을 합쳐 평균했습니다." if s["n_stacks"] > 1 else ""
+            lines.append(f"시간대별 평균으로는 {s['peak_hour']}가 가장 높고({_n(s['peak_mean'])} ppm), {s['low_hour']}가 가장 낮습니다({_n(s['low_mean'])} ppm).{many} (정상 값 {s['n_values']}건)")
     elif r.tool == "signal_groups":
         if r.status == "ok":
             c = s["counts"]
-            word = "사업장" if s["group_by"] == "site" else "시군구"
+            word = {"site": "사업장", "sido": "시도"}.get(s["group_by"], "시군구")
             basis = "가장 최근 정상 값" if s["basis"] == "latest" else "기간 중 최대 비율"
             lines.append(f"굴뚝 {s['n_stacks']}곳(사업장 {s['n_sites']}곳)을 {word} {s['n_groups']}곳으로 묶었습니다. "
                          f"초과 {c['초과']}곳 · 근접 {c['근접']}곳 · 정상 {c['정상']}곳 · 자료 없음 {c['자료 없음']}곳입니다. ({basis} 기준)")

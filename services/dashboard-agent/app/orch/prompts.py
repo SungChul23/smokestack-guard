@@ -22,7 +22,8 @@ DATA_TOOLS = {
     "value": "굴뚝 하나 숫자(measure)",
     "trend": "굴뚝 하나 추이",
     "margin": "기준까지 여유",
-    "last_ok": "마지막 정상 수신 시각",
+    "last_ok": "마지막 정상 수신 시각(view=first면 자료가 언제부터 있나)",
+    "hour_pattern": "시각(0~23시)별 평균('주로 몇 시에 높아')",
     "stack_summary": "굴뚝 한 장 요약(막연할 때)",
     "gaps": "굴뚝 하나의 값이 비는 이유",
     "site_view": "사업장 굴뚝들 상태·비교",
@@ -70,13 +71,14 @@ COMMON = {
     "region": _st(),
     "period": _st(PER, "latest=지금, week=지난 7일(일주일·4~7일), month=이번 달, last_month=지난달"),
     "date": _st(d="YYYY-MM-DD, [날짜표]에서"),
+    "date_from": _st(d="날짜 범위를 말했을 때만"), "date_to": _st(), "time_from": _st(d="HH:MM, 시각을 말했을 때만"), "time_to": _st(),
     "pollutant": _st(POLLUTANTS),
     "then": {"type": "object", "properties": {"tool": _st(CHAIN_TO), "pick": {"type": "integer"}, "period": _st(PER),
                                               "measure": _st(["last", "mean", "max", "min"]), "pollutant": _st(POLLUTANTS)}},
 }
-DATA_ONLY = {"measure": _st(["last", "mean", "max", "min", "ratio", "peak_time"]), "condition": _st(["exceed", "near"]), "threshold": {"type": "number"},
-             "direction": _st(["high", "low"]), "metric": _st(["value", "ratio"]), "top_n": {"type": "integer"}, "view": _st(["missing", "rate"]), "query": _st(),
-             "group_by": _st(["status", "sigungu", "site", "stack", "reason"]),
+DATA_ONLY = {"measure": _st(["last", "mean", "max", "min", "median", "stddev", "ratio", "peak_time"]), "condition": _st(["exceed", "near"]), "threshold": {"type": "number"},
+             "direction": _st(["high", "low"]), "metric": _st(["value", "ratio"]), "top_n": {"type": "integer"}, "view": _st(["missing", "rate", "first"]), "query": _st(),
+             "group_by": _st(["status", "sido", "sigungu", "site", "stack", "reason"]),
              "status": _st(["stopped", "checking", "no_signal", "maintenance", "inspection", "not_monitored", "null_value"], "stopped 가동중지, inspection 점검, maintenance 보수, checking 확인중, null_value 값 없음"),
              "compare_by": _st(["period", "target"]), "name_b": _st(), "period_a": _st(PER), "period_b": _st(PER), "since": _st(["evening", "midnight", "h6"])}
 DEC_ONLY = {"view": _st(["status", "cause"]), "top_n": {"type": "integer"}}
@@ -105,7 +107,8 @@ R_DATA = """- 범위 말 없는 목록은 전국. 막연하면 stack_summary. �
 - 'N위·첫 번째 굴뚝의 X'는 목록 도구 + then{tool: X, pick: N, period·measure: 그 말대로}.
 - 이름을 말했으면 find 없이 그 도구 name에. 사업장 굴뚝들(비교·전부)은 site_view. 이름은 사용자가 쓴 말 그대로(완성하지 않는다).
 - 끊김·공백·미수신 많은 곳은 reception(rate). 가동중지·점검·보수·값 없음은 excluded(status). 최댓값 순위로 대신하지 않는다. '비율'은 rank metric=ratio.
-- 목록·'모든 굴뚝'·몇 개·현황은 나열하지 말고 signal로 묶는다(지역이면 group_by=sigungu, '사업장별'이면 site). '모든 ○○'처럼 이름이 여러 곳이면 scope=sites_named."""
+- 목록·'모든 굴뚝'·몇 개·현황은 나열하지 말고 signal로 묶는다(전국이면 group_by=sido, 지역이면 sigungu, '사업장별'이면 site). '모든 ○○'처럼 이름이 여러 곳이면 scope=sites_named.
+- 합계는 지원하지 않는다(농도 합은 의미 없음). 'N일~M일'·'오전만·N시부터'처럼 세세한 범위만 date_from·date_to·time_from·time_to, 아니면 period."""
 R_DEC = """- 주의·경고·위험·판단 보류는 AI 단계. 여러 곳 목록('곧 넘을 곳')은 forecast, 굴뚝·사업장 하나는 예측(60분 뒤 비율·진입 확률)도 decision_status.
 - '왜'는 view=cause."""
 R_LAW = "질문 중 기준·의무·절차·기한·처분·조치·용어 뜻 부분만(나머지는 다른 Agent) 법령·고시 용어 구로 search_law에. 그런 부분이 있으면 글로 설명하지 말고 꼭 부른다. 말 안 한 조항·수치는 넣지 않는다. 내 분야가 하나도 없으면 pass."

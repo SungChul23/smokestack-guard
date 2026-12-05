@@ -249,3 +249,56 @@ def test_region_list_end_to_end_is_grouped(pgdb, orch_on):
     bd = OrchBedrock(data=[[q("request_form", card="site_view", known={"region": "경기도"})]])
     out = run(pgdb, bd, "그럼 경기도의 모든 굴뚝을 알려줘")
     assert out["status"] == "ok" and out["plan"]["card"] == "signal" and "묶었습니다" in out["text"]
+
+
+# ── 12-05 결정: 표준편차·중앙값, 시간대별 패턴, 자료 첫 수신, 세세한 기간·시각, 시도 묶음·묶음 값, 합계 미지원 ──
+def test_median_and_stddev(pgdb):
+    from app.tools.render import render
+
+    med = _tool(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번", "period": "yesterday", "measure": "median"})
+    sd = _tool(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번", "period": "yesterday", "measure": "stddev"})
+    assert med.status == "ok" and med.summary["value"] is not None and "중앙값" in render(med)
+    assert sd.status == "ok" and sd.summary["value"] is not None and sd.summary["value"] >= 0 and "표준편차" in render(sd)
+
+
+def test_hour_pattern_for_one_stack_and_a_region(pgdb):
+    from app.tools.render import render
+
+    one = _tool(pgdb, "hour_pattern", {"scope": "stack_named", "name": "가나에너지 1번", "period": "yesterday"})
+    assert one.status == "ok" and 20 <= len(one.rows) <= 24 and one.rows[0]["hour"] == "00시" and "가장 높고" in render(one)
+    reg = _tool(pgdb, "hour_pattern", {"scope": "region", "region": "경기도", "period": "yesterday"})
+    assert reg.status == "ok" and reg.summary["n_stacks"] >= 2 and "합쳐 평균" in render(reg)
+
+
+def test_first_seen(pgdb):
+    from app.tools.render import render
+
+    r = _tool(pgdb, "last_ok", {"scope": "stack_named", "name": "가나에너지 1번", "view": "first"})
+    assert r.tool == "first_seen" and r.status == "ok" and r.summary["first_row"] <= r.summary["first_ok"] and "부터 있습니다" in render(r)
+
+
+def test_detailed_date_and_time_range_only_when_given(pgdb):
+    y = (NOW.date() - __import__("datetime").timedelta(days=1)).isoformat()
+    r = _tool(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번", "measure": "mean", "date_from": y, "time_from": "00:00", "time_to": "12:00"})
+    assert r.status == "ok" and r.meta.period_label.endswith("12:00") and r.summary["n_used"] <= 24
+    bad = _tool(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번", "date_from": "2026-01-01", "date_to": "2026-06-01"})
+    assert bad.status == "error"  # 보고와 같은 상한(92일)
+
+
+def test_groups_by_sido_carry_mean_and_max_ratio(pgdb):
+    r = _tool(pgdb, "signal", {"scope": "national", "group_by": "sido", "period": "yesterday"})
+    g = {x["group"]: x for x in r.rows}
+    assert "경기도" in g and g["경기도"]["max_ratio"] is not None and g["경기도"]["max_ratio"] >= g["경기도"]["mean_ratio"]
+
+
+@pytest.mark.parametrize("question", ["가나에너지 1번 굴뚝 어제 NOx 합계", "전국 SOx 총합 알려줘"])
+def test_sum_is_not_supported_without_calling_the_model(pgdb, orch_on, question):
+    bd = OrchBedrock()
+    out = run(pgdb, bd, question)
+    assert bd.calls == [] and out["status"] == "refused" and out["text"] == CANNOT_TEXT["sum"]
+
+
+def test_sum_word_in_a_correction_is_not_blocked(pgdb, orch_on):
+    bd = OrchBedrock(data=[[q("value", name="가나에너지 1번", measure="mean", period="yesterday")]])
+    out = run(pgdb, bd, "합계 말고 평균으로 가나에너지 1번 굴뚝 어제 값")
+    assert out["status"] == "ok"
