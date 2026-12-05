@@ -69,7 +69,9 @@ def _value_lines(r: ToolResult) -> list[str]:
     measure = s.get("measure")
     if r.status == "empty":
         why = ", ".join(f"{x['reason']} {x['n']}칸" for x in s.get("excluded_reasons", []))
-        return [f"{item}의 {period}은 정상 숫자 관측이 없어 값을 계산하지 못했습니다." + (f" (상태: {why})" if why else "")]
+        from app.tools.catalog import josa
+
+        return [f"{item}의 {period}{josa(period, '은는')} 정상 숫자 관측이 없어 값을 계산하지 못했습니다." + (f" (상태: {why})" if why else "")]  # '하루는'(12-05)
     if measure == "last":
         return [f"{item}의 가장 최근 정상 값은 {_n(s['value'])} ppm입니다. ({_t(s.get('at'))} 측정)", _standard(s)]
     if measure == "ratio":
@@ -379,8 +381,12 @@ def render(r: ToolResult) -> str:
         if r.status == "ok":
             word = {"mean": "평균", "max": "최댓값", "min": "최솟값"}[s["measure"]]
             va, vb, diff = s["value_a"], s["value_b"], s["diff"]
-            if diff is None:
-                lines.append(f"{word}을 A와 B 모두에서 계산하지 못해 차이를 말씀드릴 수 없습니다.")
+            if diff is None:  # 어느 쪽이 비었는지 말한다(12-05: 한쪽만 비었는데 '모두'라고 함)
+                if va is None and vb is None:
+                    lines.append(f"{word}을 A와 B 모두에서 계산하지 못해 차이를 말씀드릴 수 없습니다.")
+                else:
+                    gone, have, hv = ("A", "B", vb) if va is None else ("B", "A", va)
+                    lines.append(f"{gone}는 정상 값이 없어 {word}을 계산하지 못했습니다({have}는 {_n(hv)} ppm). 그래서 차이를 말씀드릴 수 없습니다.")
             else:
                 pct = "" if s["diff_pct"] is None else f"({_n(abs(s['diff_pct']), 1)}%)"
                 direction = "높습니다" if diff > 0 else "낮습니다"
@@ -432,6 +438,8 @@ def render(r: ToolResult) -> str:
     if r.status == "empty" and r.tool not in ("stack_value", "list_by_condition"):
         lines += [n for n in r.notices if n not in lines]  # 값이 없을 때는 왜 없는지(도구가 적은 이유)를 그대로 보여 준다
     lines += [n for n in r.notices if "극단값" in n and n not in lines]
+    if (r.summary or {}).get("filter"):  # 표 거르기(2026-12-05): 위 문장의 개수는 거르기 전이라 남긴 수를 꼭 함께 적는다
+        lines += [n for n in r.notices if ("남겼습니다" in n or "조건에 맞는 곳이 없습니다" in n) and n not in lines]
     if r.tool in ("decision_status", "forecast") and r.status == "ok":  # 늦어짐·확률·근거 후보 안내는 항상 적는다
         lines += [n for n in r.notices if n not in lines]
     if r.tool in ("month_card", "complaint") or (r.tool == "period_report" and r.status != "ok"):  # 리포트는 기준·지연 안내·'참고용' 문구를 항상 적는다(spec 322 FR-3). 운영 요약은 받을 내용 줄과 '자세히 보기'에 있다

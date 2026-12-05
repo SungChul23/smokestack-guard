@@ -79,6 +79,8 @@ def _num(row: dict) -> float | None:
         v = row.get(k)
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             return round(float(v), 2)
+    if any(k in row for k in _VALUE_KEYS):  # 값 칸은 있는데 비었다(미수신 등): 다른 숫자 열(사용 건수 0)을 값으로 보이지 않는다(12-05: 0.0)
+        return None
     for k, v in row.items():
         if isinstance(v, (int, float)) and not isinstance(v, bool) and k not in ("stack_code", "rank", "n", "n_ok", "n_rows"):
             return round(float(v), 2)

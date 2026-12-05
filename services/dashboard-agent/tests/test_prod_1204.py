@@ -12,11 +12,13 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from app.chat import CANNOT_TEXT, AskInput, ask
 from app.conversation_store import next_state
-from app.orch.fixups import assumed_note, fix_calls, week_of
+from app.orch.fixups import assumed_note, fix_calls
 from app.orch.prompts import AGENTS, ROUTE
 from app.orch.route import code_route
 from app.tools.core import PsycopgDb
@@ -45,7 +47,7 @@ def orch_on(monkeypatch):
     # 조건만 바꾸는 이어 묻기는 직전 분야로(12-04 반례 점검: 좁힌 규칙이 이것까지 Supervisor로 보냈다)
     ("SOx로 바꿔", "data", (["data"], "follow")),
     ("어제로", "data", (["data"], "follow")),
-    ("합계로 바꿔", "data", (["data"], "follow")),
+    ("합계로 바꿔", "data", (["data"], "code")),  # 12-05: 합계는 데이터 말
     ("오늘 말고 지금 시점으로", "data", (["data"], "follow")),
     ("밤사이", "data", (["data"], "code")),  # 12-05: 밤사이 변화는 데이터 말(overnight)
     ("B는요?", "data", (["data"], "follow")),
@@ -66,63 +68,18 @@ def test_every_agent_but_law_can_say_cannot():
 
 
 # ── 질문 대조(fix_calls) ─────────────────────────────────────
-@pytest.mark.parametrize(("question", "want"), [
-    ("일주일동안 끊긴 굴뚝", ("week", "")),
-    ("최근 7일동안", ("week", "")),
-    ("최근 4일동안의 ppm", ("week", "4일 단위는 없어 지난 7일(어제까지)로 봤습니다.")),
-    ("최근 3일동안", ("h72", "")),
-    ("12월 4일 값", (None, "")),  # 날짜의 '4일'은 기간이 아니다
-])
-def test_period_words(question, want):
-    assert week_of(question) == want
 
 
-def test_gap_top_n_is_reception_rate_not_max_rank_and_not_a_form():
-    for call in ({"tool": "rank", "args": {"scope": "national", "top_n": 5, "period": "h72", "measure": "max"}},
-                 {"tool": "request_form", "args": {"card": "gaps", "known": {"top_n": 5, "period": "h96"}}}):
-        (got,), notes = fix_calls("일주일동안 값이 들어오다 자주 끊긴 굴뚝 top 5를 뽑아줘", [call])
-        assert got["tool"] == "reception" and got["args"] == {"view": "rate", "scope": "national", "period": "week"}
-        assert notes == ["값이 자주 끊긴 곳은 수신률이 낮은 순으로 봤습니다."]
 
 
-def test_one_named_stack_gap_question_stays_gaps():
-    (got,), _ = fix_calls("가나에너지 1번 굴뚝 빈 구간", [{"tool": "gaps", "args": {"name": "가나에너지 1번 굴뚝"}}])
-    assert got["tool"] == "gaps"
 
 
-@pytest.mark.parametrize(("question", "call", "want"), [
-    # 나열은 안 되고 묶어서 준다(2026-12-05): 지역 → 시군구별, '사업장별' → 사업장별, '모든 ○○' → 이름이 맞는 사업장 전부
-    ("강원도권에 속해있는 모든 굴뚝 리스트를 뽑아줘", {"tool": "request_form", "args": {"card": "site_view", "known": {"region": "강원도권"}}},
-     ("signal", {"group_by": "sigungu", "scope": "region", "region": "강원도"})),
-    ("춘천에 있는 굴뚝은 몇개야?", {"tool": "reception", "args": {"scope": "region", "region": "춘천"}}, ("signal", {"group_by": "sigungu", "scope": "region", "region": "춘천"})),
-    ("경기도 내에 있는 사업장별 굴뚝을 보여줄 수 있어?", {"tool": "request_form", "args": {"card": "region_compare", "known": {"region": "경기도"}}},
-     ("signal", {"group_by": "site", "scope": "region", "region": "경기도"})),
-    ("내가 원한건 모든 하이닉스 사업장에 대한 표였어", {"tool": "request_form", "args": {"card": "site_view", "known": {"query": "하이닉스"}}},
-     ("signal", {"scope": "sites_named", "name": "하이닉스", "group_by": "site"})),
-    ("일주일동안 가동중지가 가장 많이 나온 굴뚝은?", {"tool": "rank", "args": {"scope": "national", "period": "h72", "measure": "max"}},
-     ("excluded", {"status": "stopped", "group_by": "stack", "scope": "national", "period": "week"})),
-    ("어제 점검 많았던 사업장별로", {"tool": "attention", "args": {"scope": "national"}}, ("excluded", {"status": "inspection", "group_by": "site", "scope": "national"})),
-    ("null 값 많은 굴뚝", {"tool": "reception", "args": {"scope": "national"}}, ("excluded", {"status": "null_value", "group_by": "stack", "scope": "national"})),
-])
-def test_lists_become_grouped_answers(question, call, want):
-    (got,), _ = fix_calls(question, [call])
-    assert (got["tool"], got["args"]) == want
 
 
-def test_a_ranking_in_a_region_stays_a_ranking():
-    (got,), _ = fix_calls("강원도에서 지금 가장 높은 굴뚝", [{"tool": "rank", "args": {"scope": "region", "region": "강원도", "period": "latest"}}])
-    assert got["tool"] == "rank"
 
 
-def test_ratio_question_ranks_by_ratio():
-    (got,), _ = fix_calls("현재 가장 높은 비율이 나오는 굴뚝은?", [{"tool": "rank", "args": {"period": "latest"}}])
-    assert got["args"]["metric"] == "ratio"
 
 
-def test_law_search_gets_the_pollutant_only_for_standard_questions():
-    (a,), _ = fix_calls("nox 넘으면 처벌 어떻게 받는지", [{"tool": "search_law", "args": {"query": "처벌", "pollutant": "nox"}}])
-    (b,), _ = fix_calls("nox 배출허용기준 얼마야", [{"tool": "search_law", "args": {"query": "배출허용기준", "pollutant": "nox"}}])
-    assert "pollutant" not in a["args"] and b["args"]["pollutant"] == "nox"
 
 
 def test_a_name_the_user_did_not_say_is_cut_back_to_their_words():
@@ -196,11 +153,6 @@ def test_picking_a_stack_after_find_then_value_reruns_the_value_plan(pgdb, orch_
     assert out["status"] == "needs_input" and out["pick"]["plan"]["card"] == "value"  # 12-04 운영: find 계획을 보내 '받지 않는 칸: target'
 
 
-def test_gap_question_end_to_end_is_reception_with_a_note(pgdb, orch_on):
-    bd = OrchBedrock(data=[[q("rank", scope="national", top_n=5, period="h72", measure="max")]])
-    out = run(pgdb, bd, "최근 4일동안 값이 들어오다 자주 끊긴 굴뚝 top 5를 뽑아줘")
-    assert out["plan"]["card"] == "reception" and out["plan"]["args"]["period"] == "week"
-    assert "수신률이 낮은 순으로 봤습니다" in out["text"] and "4일 단위는 없어" in out["text"]
 
 
 def test_ambiguous_short_name_asks_instead_of_guessing(pgdb, orch_on):
@@ -239,16 +191,8 @@ def test_excluded_by_status_and_null_values(pgdb):
     assert nv.status == "ok" and "값 없음" in nv.title
 
 
-def test_stopped_question_end_to_end_is_a_status_count(pgdb, orch_on):
-    bd = OrchBedrock(data=[[q("rank", scope="national", period="h72", measure="max")]])
-    out = run(pgdb, bd, "일주일동안 가동중지가 가장 많이 나온 굴뚝은?")
-    assert out["plan"]["card"] == "excluded" and out["plan"]["args"]["status"] == "stopped" and "가동중지" in out["text"]
 
 
-def test_region_list_end_to_end_is_grouped(pgdb, orch_on):
-    bd = OrchBedrock(data=[[q("request_form", card="site_view", known={"region": "경기도"})]])
-    out = run(pgdb, bd, "그럼 경기도의 모든 굴뚝을 알려줘")
-    assert out["status"] == "ok" and out["plan"]["card"] == "signal" and "묶었습니다" in out["text"]
 
 
 # ── 12-05 결정: 표준편차·중앙값, 시간대별 패턴, 자료 첫 수신, 세세한 기간·시각, 시도 묶음·묶음 값, 합계 미지원 ──
@@ -291,34 +235,13 @@ def test_groups_by_sido_carry_mean_and_max_ratio(pgdb):
     assert "경기도" in g and g["경기도"]["max_ratio"] is not None and g["경기도"]["max_ratio"] >= g["경기도"]["mean_ratio"]
 
 
-@pytest.mark.parametrize("question", ["가나에너지 1번 굴뚝 어제 NOx 합계", "전국 SOx 총합 알려줘"])
-def test_sum_is_not_supported_without_calling_the_model(pgdb, orch_on, question):
-    bd = OrchBedrock()
-    out = run(pgdb, bd, question)
-    assert bd.calls == [] and out["status"] == "refused" and out["text"] == CANNOT_TEXT["sum"]
 
 
-def test_sum_word_in_a_correction_is_not_blocked(pgdb, orch_on):
-    bd = OrchBedrock(data=[[q("value", name="가나에너지 1번", measure="mean", period="yesterday")]])
-    out = run(pgdb, bd, "합계 말고 평균으로 가나에너지 1번 굴뚝 어제 값")
-    assert out["status"] == "ok"
 
 
 # ── 정답 붙은 평가 문항 1,375개 점검(2026-12-05)에서 걸린 유형 ──────────────
-@pytest.mark.parametrize(("question", "call"), [
-    ("점검중이라는 상태가 뭐야?", {"tool": "status_help", "args": {}}),  # 뜻을 묻는 말은 상태 칸 세기가 아니다
-    ("측정기기 점검한다고 며칠 꺼두면 처벌받아?", {"tool": "search_law", "args": {"query": "측정기기 점검 가동 중단 처분"}}),
-    ("가나에너지 굴뚝 전부 오늘 최댓값 표로", {"tool": "site_view", "args": {"name": "가나에너지", "scope": "site_named", "period": "today", "measure": "max"}}),  # 한 사업장의 굴뚝 전부
-])
-def test_question_matching_leaves_right_calls_alone(question, call):
-    (got,), _ = fix_calls(question, [call])
-    assert got["tool"] == call["tool"]
 
 
-def test_last_week_friday_is_one_day_not_seven():
-    assert week_of("지난주 금요일 가나에너지 1번 굴뚝 NOx 평균") == (None, "")
-    assert week_of("지난주 같은 요일") == (None, "")
-    assert week_of("지난주 NOx 평균") == ("week", "")
 
 
 @pytest.mark.parametrize(("question", "want"), [
@@ -336,11 +259,246 @@ def test_code_route_after_the_audit(question, want):
 
 
 # ── Haiku 40문항 측정(12-05) 실패 ─────────────────────────────
-def test_hour_pattern_in_a_region_is_not_turned_into_groups():
-    (got,), _ = fix_calls("경기도 굴뚝들 시간대별 NOx 평균", [{"tool": "hour_pattern", "args": {"region": "경기도", "scope": "region"}}])
-    assert got["tool"] == "hour_pattern"  # 지역 범위 도구 목록을 도구 정의에서 만든다
 
 
-def test_n_percent_list_is_attention_not_groups():
-    (got,), notes = fix_calls("경기도 굴뚝 중 오늘 기준 90% 넘은 곳", [{"tool": "signal", "args": {"region": "경기도", "group_by": "sigungu", "scope": "region"}}])
-    assert got["tool"] == "attention" and got["args"]["condition"] == "near" and got["args"]["threshold"] == 90 and "group_by" not in got["args"] and notes
+
+
+# ── 표 안 질문(12-05): 거르기는 코드가, 직전 표는 도구로 이어받고, 직전 답의 기준은 기록으로 ──
+def test_filter_keeps_rows_by_ratio_region_and_no_data(pgdb):
+    full = _tool(pgdb, "signal", {"scope": "national", "period": "yesterday"})
+    hi = _tool(pgdb, "signal", {"scope": "national", "period": "yesterday", "filter": {"ratio_min": 100}})
+    assert all(r["ratio_pct"] >= 100 for r in hi.rows) and len(hi.rows) <= len(full.rows)
+    assert hi.summary["n_before_filter"] == len(full.rows) and any("남겼습니다" in n for n in hi.notices)
+    gg = _tool(pgdb, "signal", {"scope": "national", "period": "yesterday", "filter": {"region": "경기"}})
+    assert gg.rows and all("경기" in r["region"] for r in gg.rows)
+    nd = _tool(pgdb, "signal", {"scope": "national", "filter": {"no_data": "exclude"}})
+    assert all(r["ratio_pct"] is not None for r in nd.rows)
+
+
+def test_filter_on_value_rank_uses_the_limit(pgdb):
+    r = _tool(pgdb, "rank", {"scope": "national", "period": "yesterday", "top_n": 10, "filter": {"ratio_min": 80}})
+    assert r.status == "ok" and all(x["score"] / x["limit_value"] * 100 >= 80 for x in r.rows)
+
+
+def test_follow_up_filter_end_to_end(pgdb, orch_on):
+    hist = [{"q": "어제 NOx 기준 넘거나 가까운 곳", "tool": "signal", "args": {"scope": "national", "period": "yesterday"}, "result": "-"}]
+    bd = OrchBedrock(data=[[q("signal", scope="national", period="yesterday", filter={"ratio_min": 100})]])
+    out = run(pgdb, bd, "그중 100% 넘는 것만", history=hist)
+    assert out["status"] == "ok" and out["plan"]["card"] == "signal" and "남겼습니다" in out["text"]
+
+
+
+
+
+
+def test_region_said_with_national_scope_becomes_region_scope():
+    (got,), _ = fix_calls("그중 경기도만", [{"tool": "rank", "args": {"scope": "national", "period": "yesterday", "top_n": 10, "region": "경기도"}}])
+    assert got["args"]["scope"] == "region" and got["args"]["region"] == "경기도"
+
+
+@pytest.mark.parametrize("question", ["그중 경기도만", "자료 없음 빼고 보여줘", "이 중 초과한 것만", "거기서 80% 넘는 것만"])
+def test_table_follow_ups_are_follow_ups(question):
+    assert code_route(question, "data")[1] in ("follow", "code") and code_route(question, "data")[0] == ["data"]
+
+
+# ── 복잡한 이어받기 측정(12-05) 실패 3건 ────────────────────────
+def test_then_trend_for_last_week_runs(pgdb, orch_on):
+    hist = [{"q": "어제 초과한 곳", "tool": "attention", "args": {"scope": "national", "period": "yesterday", "condition": "exceed"}, "result": "-"}]
+    bd = OrchBedrock(data=[[q("attention", scope="national", condition="exceed", period="yesterday", then={"tool": "trend", "pick": 1, "period": "week"})]])
+    out = run(pgdb, bd, "그중 1위 굴뚝 지난 7일 추이", history=hist)
+    assert out["status"] == "ok" and any(p and p["tool"] == "trend" and p["args"].get("period") == "week" for p in out["plans"])
+
+
+
+
+
+
+# ── 재설계(12-05): 문구 규칙 대신 칸 정합성 + 칸 덮기 + 도구 설명 예시 ──────────────
+def test_fixups_never_change_the_tool_from_question_wording():
+    # 문구로 도구를 바꾸던 규칙(가동중지→상태 칸, 끊김→수신, 모든 굴뚝→묶음, N%→근접)은 없다. 뜻은 모델이 읽는다
+    for q_, call in [("일주일동안 가동중지가 가장 많이 나온 굴뚝은?", {"tool": "rank", "args": {"scope": "national"}}),
+                     ("자주 끊긴 굴뚝 top5", {"tool": "rank", "args": {"scope": "national"}}),
+                     ("경기도의 모든 굴뚝", {"tool": "rank", "args": {"scope": "region", "region": "경기도"}}),
+                     ("기준 90% 넘은 곳", {"tool": "signal", "args": {"scope": "national"}})]:
+        (got,), _ = fix_calls(q_, [call])
+        assert got["tool"] == call["tool"]
+
+
+def test_tool_descriptions_carry_the_examples_instead():
+    from app.orch.prompts import AGENTS
+
+    rules, tools = AGENTS["data"]
+    text = rules + json.dumps(tools, ensure_ascii=False)
+    for must in ("status=stopped", "group_by=sido", "sites_named", "ratio_min 100", "region_not", "no_data exclude", "view=first", "초과 횟수 합계는 exceed_history", "최근 4~13일"):
+        assert must in text, must
+
+
+def test_stack_name_with_site_scope_becomes_stack_scope_when_the_tool_takes_it():
+    (got,), _ = fix_calls("1위 굴뚝 시간대 패턴", [{"tool": "hour_pattern", "args": {"name": "가나에너지(주) 굴뚝 1", "scope": "site_named"}}])
+    assert got["args"]["scope"] == "stack_named"
+    (site,), _ = fix_calls("가나에너지 굴뚝들 값", [{"tool": "site_view", "args": {"name": "가나에너지(주)", "scope": "site_named"}}])
+    assert site["args"]["scope"] == "site_named"
+
+
+@pytest.mark.parametrize(("question", "call", "want"), [
+    ("그중 경기도만", {"tool": "rank", "args": {"scope": "national"}}, "지역 '경기"),
+    ("경기도 빼고 나머지만", {"tool": "attention", "args": {"scope": "national", "filter": {"region": "경기도"}}}, "빼라고"),
+    ("SOx로", {"tool": "attention", "args": {"scope": "national"}}, "SOx"),
+    ("80% 넘는 것만", {"tool": "signal", "args": {"scope": "national"}}, "80%"),
+    ("5곳만 보여줘", {"tool": "rank", "args": {"scope": "national", "top_n": 10}}, "5곳"),
+    ("오늘 9시부터 11시까지 평균", {"tool": "value", "args": {"name": "가나에너지 1번", "scope": "stack_named"}}, "9시부터"),
+    ("어제 가동중지 많은 굴뚝", {"tool": "rank", "args": {"scope": "national"}}, "가동중지"),
+])
+def test_coverage_flags_known_words_missing_from_the_call(pgdb, question, call, want):
+    from app.orch import coverage
+
+    miss = coverage.missing(question, [call], PsycopgDb(pgdb.conn))
+    assert miss and any(want in m for m in miss)
+
+
+@pytest.mark.parametrize(("question", "call"), [
+    ("그중 경기도만", {"tool": "rank", "args": {"scope": "region", "region": "경기도"}}),
+    ("경기도 빼고 나머지만", {"tool": "attention", "args": {"scope": "national", "filter": {"region_not": "경기"}}}),
+    ("가나에너지 1번 굴뚝 SOx 판정", {"tool": "decision_status", "args": {"name": "가나에너지 1번", "scope": "stack_named"}}),  # 물질을 비우면 둘 다
+    ("점검중이라는 상태가 뭐야?", {"tool": "status_help", "args": {}}),  # 정의 질문은 검사하지 않는다
+    ("80% 넘는 것만", {"tool": "signal", "args": {"scope": "national", "filter": {"ratio_min": 80}}}),
+    ("오늘 9시부터 11시까지 평균", {"tool": "value", "args": {"name": "가나에너지 1번", "scope": "stack_named", "time_from": "09:00", "time_to": "11:00"}}),
+])
+def test_coverage_passes_when_the_call_covers_the_words(pgdb, question, call):
+    from app.orch import coverage
+
+    assert coverage.missing(question, [call], PsycopgDb(pgdb.conn)) == []
+
+
+def test_invented_filter_region_is_dropped(pgdb):
+    from app.orch import coverage
+
+    (c,) = coverage.clean_filters([{"tool": "attention", "args": {"filter": {"region": "exclude_gyeonggi", "ratio_min": 90}}}], PsycopgDb(pgdb.conn))
+    assert c["args"]["filter"] == {"ratio_min": 90}
+
+
+def test_region_not_filter_excludes(pgdb):
+    r = _tool(pgdb, "signal", {"scope": "national", "period": "yesterday", "filter": {"region_not": "경기"}})
+    assert r.rows and all("경기" not in x["region"] for x in r.rows)
+
+
+def test_model_fixes_the_call_after_the_coverage_feedback_once(pgdb, orch_on):
+    hist = [{"q": "어제 NOx 높은 곳", "tool": "rank", "args": {"scope": "national", "period": "yesterday", "top_n": 10}, "result": "-"}]
+    bd = OrchBedrock(data=[[q("rank", scope="national", period="yesterday", top_n=10)],
+                           [q("rank", scope="region", region="경기도", period="yesterday", top_n=10)]])
+    out = run(pgdb, bd, "그중 경기도만", history=hist)
+    assert out["status"] == "ok" and out["plan"]["args"]["scope"] == "region" and any(s["stage"] == "칸 덮기" for s in out["trace"]["steps"])
+    assert [w for w, _ in bd.calls].count("data") == 2  # 다시 고르기는 1회
+
+
+def test_coverage_retry_does_not_apologize_when_the_model_keeps_its_call(pgdb, orch_on):
+    same = [q("rank", scope="national", period="yesterday", top_n=10)]
+    bd = OrchBedrock(data=[same, same])
+    out = run(pgdb, bd, "어제 SOx 말고 NOx 높은 곳")  # 'SOx'가 칸에 없지만 일부러 뺀 것: 같은 호출이면 그대로 실행
+    assert out["status"] == "ok" and out["plan"]["card"] == "rank"
+
+
+# ── 로컬 다리 다턴 시험(12-05)에서 나온 7건 ─────────────────────────
+def test_card_only_tools_and_stack_scope_leave_the_right_target(pgdb):
+    from app import targets
+    from app.main import _want_of
+
+    assert _want_of("compare") == "stack" and _want_of("device_suspect") == "stack"
+    ev = {"plan": {"card": "decision_status", "args": {"scope": "stack_named", "name": "가나에너지 1번"}}, "result": {"status": "empty"}}
+    t = targets.turn_target(PsycopgDb(pgdb.conn), ev, _want_of("decision_status"))
+    assert t and ":" in t["id"] and "굴뚝 1" in t["label"]  # 사업장이 아니라 굴뚝
+
+
+def test_name_with_bare_gulttuk_resolves(pgdb):
+    r = _tool(pgdb, "last_ok", {"scope": "stack_named", "name": "다라화학 굴뚝", "view": "first"})
+    assert r.status in ("ok", "empty") and "찾지 못했습니다" not in " ".join(r.notices)
+
+
+def test_missing_value_is_not_shown_as_zero():
+    from app.conversation_store import _num
+
+    assert _num({"label": "A", "value": None, "n_used": 0}) is None and _num({"value": 3.0}) == 3.0
+
+
+
+
+def test_empty_result_is_final_without_asking_the_model_again(pgdb, orch_on):
+    bd = OrchBedrock(data=[[q("value", name="사아정유 1번", scope="stack_named", period="yesterday")]])
+    out = run(pgdb, bd, "사아정유 1번 어제 NOx 값")
+    assert out["status"] == "ok" and [w for w, _ in bd.calls].count("data") == 1
+
+
+# ── 질문 문구 정규식 점검(12-05): 답을 틀리게 만들던 것 ─────────────────
+@pytest.mark.parametrize(("text", "want"), [("안녕", "SMALLTALK"), ("고마워요!", "SMALLTALK"), ("하이 반가워요 모키", "SMALLTALK"),
+                                            ("안녕 가나에너지 상태", "ALLOW"), ("하이 포항 공장 어때", "ALLOW"), ("감사합니다 그럼 SOx는?", "ALLOW")])
+def test_greeting_only_when_the_whole_message_is_courtesy(text, want):
+    from app.guard import check_input
+
+    assert check_input(text).action == want
+
+
+def test_whole_status_plan_only_for_the_bare_phrase():
+    from app.orch.route import fixed_plan
+
+    assert fixed_plan("지금 괜찮아?") and fixed_plan("다들 괜찮아요?")
+    assert fixed_plan("지금 괜찮아? 가나에너지 1번 굴뚝은") is None
+
+
+def test_period_chosen_by_the_model_is_kept():
+    for q_ in ("지난주 월~수 평균", "지난 7일 중 어제만", "최근 5일 중 가장 높은 날"):
+        (got,), _ = fix_calls(q_, [{"tool": "value", "args": {"name": "가나에너지 1번", "scope": "stack_named", "period": "yesterday"}}])
+        assert got["args"]["period"] == "yesterday"
+    (bad,), _ = fix_calls("최근 4일", [{"tool": "value", "args": {"name": "가나에너지 1번", "scope": "stack_named", "period": "h96"}}])
+    assert "period" not in bad["args"]  # 허용 값이 아닌 기간만 버린다
+
+
+def test_basis_text_for_compare():
+    from app.orch.fixups import basis_text
+
+    t = basis_text([{"tool": "compare", "args": {"compare_by": "period", "period_a": "yesterday", "period_b": "today"}, "result": ""}])
+    assert "물질 NOx" in t and "어제 하루 대 오늘" in t
+
+
+@pytest.mark.parametrize("question", ["이거 NOx야 SOx야?", "기간이 어떻게 돼?", "몇 시 기준 자료예요?"])
+def test_basis_question_any_wording_via_the_model_tool(pgdb, orch_on, question):
+    hist = [{"q": "최근 3일 NOx 높은 곳 10개", "tool": "rank", "args": {"scope": "national", "period": "h72", "top_n": 10}, "result": "전국 NOx 최댓값 높은 순서 · 2026-11-12 11:30 측정분 기준입니다."}]
+    bd = OrchBedrock(route=[[tu("route", d=["data"])]], data=[[tu("last_basis")]])  # 분야 말이 없으면 Supervisor가 고른다
+    out = run(pgdb, bd, question, history=hist)
+    assert out["status"] == "ok" and "직전 답의 기준은 물질 NOx · 기간 최근 3일" in out["text"]
+
+
+def test_basis_and_new_request_together(pgdb, orch_on):
+    hist = [{"q": "어제 NOx 높은 곳", "tool": "rank", "args": {"scope": "national", "period": "yesterday", "top_n": 10}, "result": "-"}]
+    bd = OrchBedrock(data=[[tu("last_basis"), q("rank", scope="national", period="yesterday", top_n=10, pollutant="sox")]])
+    out = run(pgdb, bd, "이게 언제 기준이야? 그리고 SOx로도 보여줘", history=hist)
+    assert out["status"] == "ok" and out["text"].startswith("직전 답의 기준은") and "SOx" in out["text"]
+
+
+def test_sum_is_the_models_cannot_and_count_sums_pass(pgdb, orch_on):
+    bd = OrchBedrock(data=[[tu("cannot", why="sum")]])
+    out = run(pgdb, bd, "가나에너지 1번 어제 NOx 합계")
+    assert out["status"] == "refused" and out["text"] == CANNOT_TEXT["sum"]
+    bd2 = OrchBedrock(data=[[q("exceed_history", scope="national", period="month")]])
+    assert run(pgdb, bd2, "이번 달 초과 횟수 합계")["status"] == "ok"  # 횟수 합은 막지 않는다
+
+
+# ── Haiku 다턴 측정(12-05) ─────────────────────────────────────
+def test_a_bare_trailing_number_is_the_stack_code_only_when_the_whole_name_is_no_site(pgdb):
+    """Haiku는 '가나에너지 1'처럼 번·굴뚝 없이 번호를 붙인다. 이름 전체로 못 찾을 때만 끝 숫자를 굴뚝 번호로 본다."""
+    from app.tools.plan_call import Ctx, resolve_scope
+
+    ctx = Ctx(PsycopgDb(pgdb.conn), NOW, [])
+    for name in ("가나에너지 1", "가나에너지(주) 1"):
+        sc = resolve_scope(ctx, {"scope": "stack_named", "name": name}, "value", want="stack")
+        assert getattr(sc, "stack_key", None), (name, sc)
+    miss = resolve_scope(ctx, {"scope": "stack_named", "name": "없는회사 1"}, "value", want="stack")
+    assert miss.status == "error"
+
+
+def test_a_form_for_a_named_target_runs_the_tool_unless_it_is_card_only():
+    (got,), _ = fix_calls("가나에너지 2번 굴뚝으로", [{"tool": "request_form", "args": {"card": "value", "known": {"name": "가나에너지 2번 굴뚝"}, "missing": []}}])
+    assert got["tool"] == "value" and got["args"] == {"name": "가나에너지 2번 굴뚝", "scope": "stack_named"}
+    (form,), _ = fix_calls("가나에너지 1번 어제랑 비교", [{"tool": "request_form", "args": {"card": "compare", "known": {"name": "가나에너지 1번"}, "missing": []}}])
+    assert form["tool"] == "request_form"
+    (noname,), _ = fix_calls("값 보여줘", [{"tool": "request_form", "args": {"card": "value", "known": {}, "missing": []}}])
+    assert noname["tool"] == "request_form"

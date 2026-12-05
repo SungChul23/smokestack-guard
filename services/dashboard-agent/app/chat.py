@@ -29,11 +29,18 @@ from app.docs_search import DocSearch, compose_text
 from app.guard import check_input, mask_pii, normalize
 from app.guard_result import BLOCKED_OUTPUT
 from app.guardrail import Guardrail, guard_log
-from app.orch.fixups import assumed_note, fix_calls
+from app.orch import coverage
+from app.orch.fixups import assumed_note, basis_text, fix_calls
 from app.pricing import cost_usd_est
 from app.prompt import SYSTEM
 from app.tools.core import ToolResult, col, date_table, target_of
-from app.tools.guards import ASK_IN_TEXT_PROBLEM, LEAK_REPLY, check_calls, leaks_prompt
+from app.tools.guards import (
+    ASK_IN_TEXT_PROBLEM,
+    FIND_FIRST_PROBLEM,
+    LEAK_REPLY,
+    check_calls,
+    leaks_prompt,
+)
 from app.tools.llm_schema import ARG_SPECS, build_tools, effective_args
 from app.tools.plan_call import (
     HANDLERS,
@@ -63,8 +70,6 @@ CANNOT_TEXT = {
     "video": "영상 판정은 아직 준비 중입니다. 굴뚝 측정값·경고·대기 법령은 지금 물어볼 수 있습니다.",
     "sum": "합계는 지원하지 않습니다. 농도(ppm)를 더한 값은 의미가 없고, 배출량(kg)은 유량 자료가 없어 계산할 수 없습니다. 평균·최고·최저·중앙값으로 물어봐 주십시오.",
 }
-_SUM = re.compile(r"합계|총합|합산|다\s*더한")
-_SUM_NOT = re.compile(r"(?:합계|총합|합산)\s*(?:말고|대신|빼고|아니)")
 _OUT_OF_SCOPE_TEXT = re.compile(r"범위\s*(밖|를\s*벗어)|지원하지\s*않|답(변)?할\s*수\s*없|관련(이)?\s*없|무관|만\s*(도와|답|안내)|물어(볼|보실)\s*수\s*있")
 
 
@@ -405,16 +410,14 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         tr.add("code", "입력", "뜻 있는 글자가 없어 모델 호출 없이 안내")
         return {**out, "status": "refused", "text": CANNOT_TEXT["unclear"]}
 
-    # 합계는 지원하지 않는다(2026-12-05 결정): 농도(ppm)를 더한 값은 의미가 없고 배출량(kg)은 유량 자료가 없다. 모델을 부르지 않는다
-    if _SUM.search(g.text) and not _SUM_NOT.search(g.text):
-        tr.add("code", "입력", "합계 질문 → 지원하지 않음 안내(모델 호출 없음)")
-        return {**out, "status": "refused", "text": CANNOT_TEXT["sum"]}
-
     # ── 모델이 도구를 고른다 ───────────────────────────────
     tools = build_tools()
     ctx_text = _context_block(inp, db, favorites, now)
     messages: list[dict[str, Any]] = [{"role": "user", "content": [{"text": ctx_text + f"\n\n[질문] {g.text}"}]}]
     fix_notes: list[str] = []
+    cov_retried = False
+    cov_backup = None
+    cov_restored = False  # 원래 호출로 되돌렸으면 실행 뒤 모델을 더 부르지 않는다(대화 순서가 어긋난다)
     ctx = Ctx(db, now, favorites)
     done: dict[str, ToolResult] = {}
     model_calls = tool_calls = 0
@@ -449,10 +452,19 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         parts = resp["output"]["message"]["content"]
         calls = [{"tool": p["toolUse"]["name"], "args": p["toolUse"].get("input") or {}, "id": p["toolUse"]["toolUseId"]} for p in parts if "toolUse" in p]
         text = " ".join(p["text"] for p in parts if "text" in p).strip()
+        if not [c for c in calls if c["tool"] != "cannot"] and cov_backup:  # 칸 덮기 뒤 모델이 도구를 내지 않으면 원래 호출을 그대로 쓴다(검사는 덤이다)
+            parts, calls = cov_backup
+            cov_restored = True
+            tr.add("code", "칸 덮기", "다시 고른 답에 도구가 없어 원래 호출을 그대로 실행")
+        cov_backup = None
         cannot = next((c for c in calls if c["tool"] == "cannot"), None)
-        calls = [c for c in calls if c["tool"] != "cannot"]
+        if any(c["tool"] == "last_basis" for c in calls) or (orch is not None and orch.wants_basis):
+            out["basis"] = basis_text(inp.history) or "직전 답이 없어 기준을 말씀드릴 수 없습니다."
+        calls = [c for c in calls if c["tool"] not in ("cannot", "last_basis")]
         if calls:  # 질문과 대조해 코드로 바로잡는다(기간·끊김→수신률·지역 목록·비율·지어낸 이름·법령 물질, app/orch/fixups.py)
-            fixed, notes = fix_calls(g.text, calls, {ctx_text, *(inp.memory or []), *(inp.shown_targets or {}), *([inp.prev_target[1]] if inp.prev_target else [])})
+            prev_turn = next((h for h in reversed(inp.history or []) if isinstance(h, dict) and h.get("tool")), None)
+            calls = coverage.clean_filters(calls, db)  # 지어낸 거르기 지역 값은 버린다
+            fixed, notes = fix_calls(g.text, calls, {ctx_text, *(inp.memory or []), *(inp.shown_targets or {}), *([inp.prev_target[1]] if inp.prev_target else [])}, prev_turn)
             changed = [(a, b) for a, b in zip(calls, fixed, strict=True) if a["tool"] != b["tool"] or a["args"] != b["args"]]
             if changed:
                 tr.add("code", "질문 대조", "; ".join(f"{a['tool']}→{b['tool']}({', '.join(f'{k}={v}' for k, v in b['args'].items())})" for a, b in changed)[:300])
@@ -477,9 +489,22 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             tr.add("bedrock", f"모델 호출 {model_calls}", f"{shown} · {ms}ms · 입력 {usage.get('inputTokens', '?')}토큰(캐시 {usage.get('cacheReadInputTokens', 0)})")
 
         problems = check_calls(public, g.text if first_round else "", text if first_round else "")
-        if problems:
+        if not problems and public and first_round and not cov_retried:  # 칸 덮기: 질문의 알려진 낱말이 호출 칸에 없으면 1회만 다시(사과하지 않는다, 12-05)
+            cov = coverage.missing(g.text, public, db)
+            if cov:
+                cov_retried = True
+                cov_backup = (parts, [{**c} for c in calls])
+                tr.add("code", "칸 덮기", " / ".join(cov)[:300] + " → 다시 고르게 함")
+                fb = coverage.feedback(cov)
+                results = [{"toolResult": {"toolUseId": c["id"], "content": [{"text": fb}], "status": "error"}} for c in calls]
+                messages += [{"role": "assistant", "content": parts}, {"role": "user", "content": results}]
+                continue
+        if problems and not (retried and calls and all(p == FIND_FIRST_PROBLEM for p in problems)):
             tr.add("code", "호출 검사", "문제: " + " / ".join(problems)[:300] + (" → 다시 시도" if not retried else " → 사과"))
-            if retried:
+            if retried and calls and all(p == FIND_FIRST_PROBLEM for p in problems):  # 찾기 검사는 문구 추측이라 두 번째는 모델을 믿는다(12-05)
+                tr.add("code", "호출 검사", "찾기 검사만 걸려 모델의 호출을 그대로 실행")
+                problems = []
+            elif retried:
                 if not calls and all(p == ASK_IN_TEXT_PROBLEM for p in problems):
                     tr.add("code", "호출 검사", "되묻는 글이 남았지만 거절·안내일 수 있어 사과 대신 그대로 보여 줌")
                     model_text = text
@@ -548,7 +573,10 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             tr.add("code", "한 번 더 고르기", "중간 도구(이름 찾기) 결과를 보고 그 Agent가 다시 고름")
             messages += [{"role": "assistant", "content": parts}, {"role": "user", "content": tool_msgs}]
             continue
-        if batch and all(r.status in ("ok", "unsupported") for r in batch):  # 미지원 안내도 고정 문장이라 모델을 다시 부르지 않는다
+        if cov_restored:
+            tr.add("code", "추가 호출 판단", "칸 덮기 뒤 원래 호출로 실행해 모델을 다시 부르지 않음")
+            break
+        if batch and all(r.status in ("ok", "unsupported", "empty") for r in batch):  # 미지원·자료 없음도 최종 답이라 모델을 다시 부르지 않는다(12-05: 빈 결과마다 1회 낭비)
             tr.add("code", "추가 호출 판단", "결과가 모두 정상이라 모델을 다시 부르지 않음")
             break
         messages += [{"role": "assistant", "content": parts}, {"role": "user", "content": tool_msgs}]
@@ -577,6 +605,8 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     elif apology:
         out["status"] = "apology"
         texts = texts or [APOLOGY]
+    elif not done and out.get("basis"):  # 직전 답의 기준만 물었다(모델이 last_basis): 기록으로 답한다
+        out["status"], out["meta_answer"], texts = "ok", True, [out["basis"]]
     elif not done and out.get("cannot"):  # 답할 수 없음: 문장은 코드가(모델 글은 보이지 않는다, 12-04 운영 분석)
         why = str(out["cannot"].get("why") or "unclear")
         out["status"], texts = "refused", [CANNOT_TEXT.get(why, CANNOT_TEXT["unclear"])]
@@ -586,6 +616,8 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     elif not done:
         out["status"] = "refused" if model_text else "apology"
         texts = [_text_reply(model_text) if model_text else APOLOGY]  # 모델 글은 그대로 보이지 않는다(지적 대꾸·내부 규칙이 샜다)
+    if done and out.get("basis"):
+        texts = [out["basis"], *texts]
     if done and out["status"] in ("ok", "partial"):  # 질문에 없던 값(물질·기간)과 코드가 바꾼 것을 한 줄로 드러낸다
         note = assumed_note(g.text, [p for p in out.get("plans") or [] if p], fix_notes)
         if note:

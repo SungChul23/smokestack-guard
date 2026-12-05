@@ -15,7 +15,7 @@ from typing import Any
 
 from app.tools import catalog as _cat
 from app.tools.core import PERIOD_IDS
-from app.tools.plan_call import HANDLERS
+from app.tools.plan_call import FILTERABLE, HANDLERS
 
 # 조회할 수 있는 물질 7종(자료가 있는 것은 nox·sox만, 나머지는 도구가 '준비 중'으로 돌려준다)
 POLLUTANTS = ("nox", "sox", "dust", "hcl", "hf", "nh3", "co")
@@ -66,6 +66,10 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
     "grain": {"type": "string", "enum": ["slot", "hour", "day"], "description": "추이 단위: slot 30분, hour 1시간, day 하루."},
     "view": {"type": "string", "enum": ["missing", "rate"], "description": "missing 값이 한 번도 안 들어온 굴뚝, rate 굴뚝별 수신률."},
     "query": {"type": "string", "description": "찾을 이름 또는 지역 일부."},
+    "filter": {"type": "object", "description": "목록 결과 거르기(표 안 질문). 예: '그중 초과한 곳만'→ratio_min 100, '초과·근접만'→ratio_min 90, '80% 넘는 것만'→ratio_min 80, "
+                                                "'수신률 50% 이하'→rate_max 50, '경기도만'→region 경기, '경기도 빼고'→region_not 경기, '자료 없음 빼고'→no_data exclude, '자료 없음인 곳만'→no_data only.",
+               "properties": {"ratio_min": {"type": "number"}, "ratio_max": {"type": "number"}, "rate_min": {"type": "number"}, "rate_max": {"type": "number"},
+                              "region": {"type": "string"}, "region_not": {"type": "string"}, "no_data": {"type": "string", "enum": ["exclude", "only"]}}},
     "date_from": {"type": "string", "description": "세세한 기간의 시작 날짜 YYYY-MM-DD([날짜표]에서). 사용자가 날짜 범위를 말했을 때만."},
     "date_to": {"type": "string", "description": "세세한 기간의 끝 날짜 YYYY-MM-DD(그날 포함). 사용자가 날짜 범위를 말했을 때만."},
     "time_from": {"type": "string", "description": "시작 시각 HH:MM(30분 단위). '오전만'·'밤 10시부터'처럼 시각을 말했을 때만."},
@@ -87,7 +91,9 @@ _ARG_OVERRIDES: dict[str, dict[str, dict[str, Any]]] = {
 }
 
 # 도구별로 고를 수 있는 scope가 want 묶음과 다른 것(판정 상태: 굴뚝 하나 또는 사업장 하나)
-_SCOPES_BY_TOOL = {"decision_status": ["stack_named", "site_named"]}
+_SCOPES_BY_TOOL = {"decision_status": ["stack_named", "site_named"],
+                   # 굴뚝 하나도 되는 범위 도구(12-05 측정: 굴뚝 이름에 사업장 범위를 줘서 사업장 굴뚝을 합침)
+                   **{t: ["stack_named", "national", "region", "favorites", "site_named", "sites_named"] for t in ("hour_pattern", "excluded", "exceed_history")}}
 
 # 카드가 요구하는 범위 종류(Handler.want)별로 고를 수 있는 scope 값
 _SCOPES_BY_WANT = {
@@ -134,8 +140,8 @@ THEN_SPEC: dict[str, Any] = {
     "properties": {
         "tool": {"type": "string", "enum": list(CHAIN_TO), "description": "이어서 부를 굴뚝 하나 도구."},
         "pick": {"type": "integer", "minimum": 1, "maximum": 10, "description": "목록의 몇 번째 굴뚝(1위면 1). [비우면 기본값 1]"},
-        "period": {"type": "string", "enum": list(PERIOD_IDS), "description": "이어서 볼 기간(비우면 그 도구의 기본값)."},
-        "measure": {"type": "string", "enum": ["last", "mean", "max", "min", "ratio", "peak_time"], "description": "value일 때의 집계(비우면 기본값)."},
+        "period": {"type": "string", "enum": [*PERIOD_IDS, "week"], "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일."},
+        "measure": {"type": "string", "enum": ["last", "mean", "max", "min", "median", "stddev", "ratio", "peak_time"], "description": "value일 때의 집계(비우면 기본값)."},
         "view": {"type": "string", "enum": ["status", "cause"], "description": "decision_status일 때: status 판정 상태, cause 판정 근거('1위 굴뚝 왜 경고야'). [비우면 기본값 status]"},
         "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "이어서 볼 물질이 목록과 다를 때만('1위 굴뚝 SOx 추이'). [비우면 목록과 같다]"},
     },
@@ -160,6 +166,8 @@ def build_tools() -> list[dict[str, Any]]:
                 props[arg] = {**props[arg], "description": f"{props[arg]['description']} [비우면 기본값 {dflt}]"}
         if name in CHAIN_FROM:
             props["then"] = THEN_SPEC
+        if name in FILTERABLE:  # 목록 거르기(2026-12-05, 실행기가 결과에 적용)
+            props["filter"] = ARG_SPECS["filter"]
         schema: dict[str, Any] = {"type": "object", "properties": props, "additionalProperties": False}
         if _REQUIRED.get(name):
             schema["required"] = _REQUIRED[name]
@@ -244,8 +252,10 @@ def tool_schema(tool: str) -> dict[str, Any] | None:
     if h is None:
         return None
     props = {a: dict(ARG_SPECS.get(a) or {}) for a in h.args if a != "target"}
-    if "scope" in props and h.want in _SCOPES_BY_WANT:
-        props["scope"]["enum"] = _SCOPES_BY_WANT[h.want]
+    if "scope" in props and (tool in _SCOPES_BY_TOOL or h.want in _SCOPES_BY_WANT):
+        props["scope"]["enum"] = _SCOPES_BY_TOOL.get(tool) or _SCOPES_BY_WANT[h.want]
+    if tool in FILTERABLE:
+        props["filter"] = dict(ARG_SPECS["filter"])
     return {"type": "object", "properties": props}
 
 

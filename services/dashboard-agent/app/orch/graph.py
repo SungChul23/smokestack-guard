@@ -74,7 +74,8 @@ class Orchestrator:
         self.domains: list[str] = []
         self.by = ""
         self.passed = False
-        self.ignored: dict[str, list[str]] = {}  # Agent별로 버린 toolUseId(cannot): 다음 차례 결과에 짝을 채운다
+        self.ignored: dict[str, list[str]] = {}
+        self.wants_basis = False  # 어떤 Agent가 last_basis를 불렀다(직전 답의 기준 문장을 붙인다)  # Agent별로 버린 toolUseId(cannot): 다음 차례 결과에 짝을 채운다
         self.quiet_passes: list[str] = []  # 여러 Agent 중 '내 몫 없음'으로 넘긴 Agent(일반 Agent는 아무도 답하지 않을 때만)
         self.steps = 0
         self._lock = threading.Lock()
@@ -111,7 +112,7 @@ class Orchestrator:
         with self._lock:
             self.native[agent].append({"role": "assistant", "content": parts})
         out_parts, calls, passed = [], [], False
-        real = sum(1 for p in parts if "toolUse" in p and p["toolUse"]["name"] not in ("pass", "cannot"))
+        real = sum(1 for p in parts if "toolUse" in p and p["toolUse"]["name"] not in ("pass", "cannot", "last_basis"))
         for p in parts:
             if "toolUse" not in p:
                 continue
@@ -120,7 +121,10 @@ class Orchestrator:
             if name == "pass":
                 passed = True
                 continue
-            if name == "cannot" and real:  # 실제 조회와 함께 낸 cannot은 버린다(다음 차례에 빈 결과로 짝만 맞춘다)
+            if name == "last_basis":
+                with self._lock:
+                    self.wants_basis = True
+            if name in ("cannot", "last_basis") and real:  # 실제 조회와 함께 낸 cannot은 버린다(다음 차례에 빈 결과로 짝만 맞춘다)
                 with self._lock:
                     self.ignored.setdefault(agent, []).append(tu["toolUseId"])
                 continue

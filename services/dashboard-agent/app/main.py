@@ -224,9 +224,9 @@ def run_card(req: CardRequest, user: CurrentUser, conn: Annotated[object, Depend
 
 
 def _want_of(card: str | None) -> str | None:
-    from app.tools.plan_call import HANDLERS
+    from app.tools.plan_call import TOOLS
 
-    h = HANDLERS.get(card or "")
+    h = TOOLS.get(card or "")  # 카드 전용 도구(비교·측정기 이상 등)도(12-05: 대상이 남지 않아 다음 턴 [직전 대상]이 옛 굴뚝)
     return h.want if h else None
 
 

@@ -57,6 +57,9 @@ _N = r"(\d{1,3}(?:-\d{1,2})?)"  # 겹치는 번호는 화면처럼 '15-2'(core.s
 _CODE = re.compile(_N + r"\s*번\s*굴뚝|굴뚝\s*" + _N + r"|" + _N + r"\s*호기|" + _N + r"\s*번|(?<!제)(?<!\d)" + _N + r"\s*호(?:\s*굴뚝)?(?![가-힣])")
 
 
+_BARE_TAIL = re.compile(r"^(.*\S)\s+" + _N + r"$")  # 끝에 띄어 쓴 번호만: 이름으로 못 찾을 때만 쓴다
+
+
 def split_name_code(text: str) -> tuple[str, str | None]:
     """'S-OIL 온산공장 59번 굴뚝' → ('S-OIL 온산공장', '59')."""
     m = _CODE.search(text)
@@ -131,7 +134,13 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
         if not raw:
             return ToolResult(tool, "error", notices=["이름을 입력해 주십시오."])
         name, code = split_name_code(raw)
+        if not code:
+            name = re.sub(r"\s*굴뚝들?\s*$", "", name) or name  # '사아정유 굴뚝'(번호 없이): 굴뚝은 사업장 이름이 아니다(12-05)
         found = find_sites(db, name, limit=8)
+        if not found and not code:  # '가나에너지 1'(번·굴뚝 없이 끝에 번호만): 이름 전체로 못 찾을 때만 끝 숫자를 굴뚝 번호로(12-05 Haiku)
+            m = _BARE_TAIL.match(name)
+            if m and (alt := find_sites(db, m.group(1), limit=8)):
+                name, code, found = m.group(1), m.group(2), alt
         exact = [s for s in found if s["match_rank"] == 0]
         pick = exact if len(exact) == 1 else (found if len(found) == 1 else None)
         if pick is None:
@@ -494,6 +503,72 @@ TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}
 AGENT_ONLY = frozenset({"hour_pattern"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05). 카드를 만들면 여기서 뺀다
 
 
+FILTERABLE = frozenset({"attention", "rank", "reception", "site_view", "signal", "exceed_history"})
+FILTER_KEYS = ("ratio_min", "ratio_max", "rate_min", "rate_max", "region", "region_not", "no_data")
+
+
+def _row_ratio(row: dict, args: dict) -> float | None:
+    """행의 기준 대비 %. 순위는 측정값 순이면 허용기준으로 환산한다."""
+    for k in ("max_ratio_pct", "ratio_pct", "max_ratio"):
+        if row.get(k) is not None:
+            return float(row[k])
+    if row.get("score") is not None:
+        if args.get("metric") == "ratio":
+            return float(row["score"])
+        if row.get("limit_value"):
+            return float(row["score"]) / float(row["limit_value"]) * 100
+    return None
+
+
+def apply_filter(res: ToolResult, flt: dict, args: dict) -> ToolResult:
+    """목록 결과 거르기(2026-12-05): 모델은 무엇으로 거를지만 정하고 거르기는 코드가 같은 조회 결과에서 한다(숫자는 코드).
+    ratio_min·ratio_max 기준 대비 %, rate_min·rate_max 수신률 %, region 지역 이름 일부, no_data exclude(자료 없음 빼기)·only(자료 없음만)."""
+    if res.status != "ok" or not res.rows:
+        return res
+    flt = {k: v for k, v in flt.items() if k in FILTER_KEYS and v not in (None, "")}
+    if not flt:
+        return res
+    words = []
+
+    def keep(row: dict) -> bool:
+        r = _row_ratio(row, args)
+        if "ratio_min" in flt and (r is None or r < float(flt["ratio_min"])):
+            return False
+        if "ratio_max" in flt and (r is None or r > float(flt["ratio_max"])):
+            return False
+        rate = row.get("rate_pct")
+        if "rate_min" in flt and (rate is None or float(rate) < float(flt["rate_min"])):
+            return False
+        if "rate_max" in flt and (rate is None or float(rate) > float(flt["rate_max"])):
+            return False
+        where = " ".join(str(row.get(k) or "") for k in ("region", "sido", "group", "subject")).replace(" ", "")
+        if "region" in flt and str(flt["region"]).replace(" ", "") not in where:
+            return False
+        if "region_not" in flt and str(flt["region_not"]).replace(" ", "") in where:  # '경기도 빼고'(12-05)
+            return False
+        nd = flt.get("no_data")
+        if "no_data" in row and "n_stacks" in row:  # 묶음 행: 자료 없음 굴뚝이 하나라도 있는 묶음
+            no_data = bool(row["no_data"])
+        else:
+            no_data = r is None if "rate_pct" not in row else not row.get("n_ok")
+        if (nd == "exclude" and no_data) or (nd == "only" and not no_data):
+            return False
+        return True
+
+    for k, w in (("ratio_min", "기준 대비 {}% 이상"), ("ratio_max", "기준 대비 {}% 이하"), ("rate_min", "수신률 {}% 이상"), ("rate_max", "수신률 {}% 이하"), ("region", "'{}' 지역"), ("region_not", "'{}' 제외")):
+        if k in flt:
+            words.append(w.format(flt[k]))
+    if flt.get("no_data"):
+        words.append("자료 없음 빼고" if flt["no_data"] == "exclude" else "자료 없음만")
+    before = len(res.rows)
+    res.rows = [r for r in res.rows if keep(r)]
+    res.summary = {**(res.summary or {}), "filter": flt, "n_before_filter": before, "n_after_filter": len(res.rows)}
+    res.notices.append(f"표는 조건({', '.join(words)})에 맞는 {len(res.rows)}곳만 남겼습니다(거르기 전 {before}곳). 위 문장의 개수는 거르기 전 기준입니다.")
+    if not res.rows:
+        res.notices.append("조건에 맞는 곳이 없습니다.")
+    return res
+
+
 SLOW_QUERY = "조회가 오래 걸려 멈췄습니다. 범위를 좁혀(굴뚝 하나·지역·짧은 기간) 다시 물어 주십시오."
 
 
@@ -504,6 +579,8 @@ def run_tool(tool: str, args: dict[str, Any], ctx: Ctx) -> ToolResult:
     h = TOOLS.get(tool)
     if h is None:
         raise PlanError(f"모르는 도구입니다: {tool or '-'}")
+    flt = args.get("filter") if tool in FILTERABLE else None
+    args = {k: v for k, v in args.items() if k != "filter"} if tool in FILTERABLE else args
     unknown = set(args) - h.args
     if unknown:
         raise PlanError(f"이 도구가 받지 않는 칸입니다: {', '.join(sorted(unknown))}")
@@ -513,7 +590,8 @@ def run_tool(tool: str, args: dict[str, Any], ctx: Ctx) -> ToolResult:
             scope = resolve_scope(ctx, args, tool, want=h.want)
             if isinstance(scope, ToolResult):
                 return scope
-        return h.fn(ctx, args, scope)
+        res = h.fn(ctx, args, scope)
+        return apply_filter(res, flt, args) if isinstance(flt, dict) else res
     except (PeriodError, PlanError) as e:
         return ToolResult(tool, "error", notices=[str(e)])
     except ValueError as e:  # 도구가 사용자에게 보일 말로 거절한 것(예: '사업장 하나를 정해야 합니다'). 500 대신 안내로

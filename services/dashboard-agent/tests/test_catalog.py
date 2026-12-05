@@ -149,6 +149,9 @@ def test_llm_tool_list_unchanged():
     # 2026-12-03 갱신: 카드 전용 목록(request_form 설명)에 AI 판정 카드(forecast·decision·alert_cause, spec 324)가 들어갔다.
     # 2026-12-04 갱신: period에 week(지난 7일), rank에 metric(value·ratio)을 더했다(운영 147턴: 일주일을 3일로 줄임, '비율'을 ppm 순으로 답함).
     # 2026-12-05 갱신: scope에 sites_named(이름이 맞는 사업장 전부, '모든 하이닉스')를 더했다(범위가 any인 도구).
+    # 2026-12-05 갱신: 목록 도구(attention·rank·reception·site_view)에 filter(결과 거르기, 코드가 적용).
+    # 2026-12-05 갱신: filter에 region_not과 예시, hour_pattern 범위에 stack_named(재설계: 문구 규칙 대신 도구 설명 예시).
+    # 2026-12-05 갱신: 이어 보기(then) 기간에 week, 집계에 median·stddev(측정: '그중 1위 굴뚝 지난 7일 추이'가 막힘).
     # 2026-12-05 갱신: hour_pattern(시간대별 패턴), value measure에 median·stddev, last_ok view(first), 세세한 기간·시각 칸(date_from·date_to·time_from·time_to).
     # 도구 선택 정확도는 생성 문항으로 다시 재지 않는다 — 운영 질의 기록(spec 323)의 반응 신호로 본다.
     now = json.loads(json.dumps(build_tools(), ensure_ascii=False, sort_keys=True))

@@ -1,16 +1,15 @@
-"""모델이 고른 호출을 질문과 대조해 코드로 바로잡는다(2026-12-04 운영 기록 147턴 분석).
+"""모델이 고른 호출의 칸 정합성을 코드로 맞춘다(2026-12-05 재설계).
 
-모델(Haiku)은 '말 안 한 칸은 비운다'는 규칙대로 칸을 비우고, 없는 기능은 비슷한 도구로 메우고, 이름은 아는 대로 완성한다.
-이 층은 그 결과를 질문의 말과 맞춰 본다. 모델을 다시 부르지 않는다(비용 0).
+원칙(11-18 '정규식 관문'과 같은 방향): 질문의 뜻은 모델이 읽는다. 여기서는 질문 문구를 정규식으로 읽어 모델의 판단(도구·보기)을
+덮어쓰지 않는다. 문구 규칙은 표현마다 늘어나고 서로 부딪혔다(12-05: '점검이 뭐야'가 상태 칸 세기로, '그중 100% 넘는 것만'이 근접 목록으로).
+뜻을 모델에게 알려 주는 일은 도구 설명의 예시(app/orch/prompts.py)가, 모델이 빠뜨린 것을 찾는 일은 칸 덮기 검사(app/orch/coverage.py)가 한다.
 
-- 기간: '일주일·7일·4일 동안' → week(지난 7일). 3일 단위(h72)로 조용히 줄이지 않는다.
-- 끊김·공백·가동중지·미수신 목록 → reception(수신률 낮은 순). 최댓값 순위로 대신하지 않는다.
-- 지역 굴뚝 목록·현황(그 도구가 지역을 받지 않을 때) → 지역 순위(값) 또는 지역 수신률(목록).
-- '비율' 순위 → 기준 대비 % 순(metric=ratio).
-- 질문에 없는 사업장 이름(포스코 → ㈜포스코 포항제철소)은 질문에 있는 말로 줄여 후보를 고르게 한다.
-- 법령 검색에 물질을 붙이는 것은 기준·농도를 물을 때만.
-- 폼(request_form)의 known에 허용 값이 아닌 값(period=h96·'일주일')은 버린다.
-돌려주는 notes는 답 끝에 '이렇게 봤습니다' 한 줄로 보인다(코드 문장).
+여기 남는 것은 말과 상관없는 칸 정합성과 정해진 정책뿐이다.
+- 칸 정합성: 지역이 있는데 범위가 전국 → 지역 범위, 이름에 굴뚝 번호가 있는데 범위가 사업장 → 굴뚝 범위(그 도구가 받으면),
+  이름 자리에 숫자만('1') + 질문에 'N위' + 직전 답이 목록 → 직전 목록 + 이어 보기, 질문·맥락에 없는 사업장 이름 → 질문의 말로 줄여 후보,
+  그 도구에 없는 기간 칸 버리기, 폼 known의 허용 값이 아닌 기간·물질 버리기, 지역 이름 끝 '권' 떼기.
+- 기간은 모델이 고른 대로 둔다(12-05: 질문 문구로 덮어쓰던 규칙 제거). 허용 값이 아닌 기간만 버린다.
+- 답 끝 안내(assumed_note), 직전 답의 기준 문장(basis_text: 모델이 last_basis를 부르면).
 """
 
 from __future__ import annotations
@@ -22,60 +21,11 @@ from app.tools.core import PERIOD_IDS, norm_name
 from app.tools.llm_schema import ARG_SPECS
 
 WEEK_IDS = (*PERIOD_IDS, "week")
-_WEEK = re.compile(r"일주일|1\s*주일|한\s*주|(?<!지)지난\s*주(?!\s*(?:[월화수목금토일]요일|같은|그\s*요일))|(?:최근|지난)\s*7\s*일|7\s*일\s*(?:동안|간)")
-_NDAYS = re.compile(r"(?:최근|지난)\s*(\d{1,2})\s*일|(\d{1,2})\s*일\s*(?:동안|간|치)")
-GAP_WORDS = re.compile(r"끊[기긴김겨겼]|공백|안\s*들어|미수신|빈\s*(?:구간|칸)|수신\s*[률율이]?\s*(?:낮|나쁜|안\s*좋)")
-# 상태 코드 말 → excluded(status). 값이 null인 칸도 상태와 엮어 센다(2026-12-05)
-STATUS_WORDS = ((re.compile(r"가동\s*(?:중지|중단|정지)"), "stopped"), (re.compile(r"점검"), "inspection"), (re.compile(r"보수\s*중|보수"), "maintenance"),
-                (re.compile(r"확인\s*중"), "checking"), (re.compile(r"미측정"), "not_monitored"), (re.compile(r"\bnull\b|널\s*값|값이?\s*(?:null|널)", re.I), "null_value"))
-_GROUP_WORD = ((re.compile(r"사업장\s*(?:별|마다)"), "site"), (re.compile(r"(?:지역|시도)\s*(?:별|마다)"), "sido"), (re.compile(r"(?:시군구|시|군|구)\s*(?:별|마다)"), "sigungu"), (re.compile(r"굴뚝\s*(?:별|마다)"), "stack"))
-_ALL_WORDS = re.compile(r"모든|전부|전체|다\s*(?:보여|알려|뽑)|리스트|목록|몇\s*(?:개|곳)|개수|현황|사업장\s*별|사업장마다")
-_ALL_REGION = re.compile(r"(?:전국|모든|전체)\s*(?:의\s*)?(?:굴뚝|사업장)\s*(?:목록|리스트|현황|몇|다|전부)?|(?:지역|시도)\s*별")  # 전국 묶음(시도별)
-_MULTI = re.compile(r"모든\s*(?!굴뚝)\S+|(?:사업장|공장)\s*(?:들\s*)?(?:전부|전체|모두|다)|전국\s*(?:에\s*있는\s*)?\S+\s*(?:사업장|공장)")
-_STACKS_ALL = re.compile(r"굴뚝\s*(?:들\s*)?(?:전부|전체|모두|다)|모든\s*굴뚝")  # 한 사업장의 굴뚝 전부
-# 상태 말이 '세기'일 때만 상태 칸 수로(뜻·법을 묻는 '점검이 뭐야'·'점검하면 처벌받아?'는 그대로)
-_COUNT_CUE = re.compile(r"많[이은았]|가장|제일|몇\s*(?:번|칸|곳|시간)|순위|top|상위|어디|목록|리스트|칸\s*수|횟수|얼마나\s*(?:있|됐|많)|별로|별\s|별$", re.I)
-_DEFINE = re.compile(r"뭐야|뭔지|뜻|의미|무슨|처벌|해야|며칠|되나|돼\?|어떻게\s*돼|규정|의무|신고")
-_LIST_CUE = re.compile(r"top|TOP|상위|가장|많[이은]|자주|순위|순서|\d+\s*(?:개|곳)|목록|리스트|어디|어느\s*굴뚝|굴뚝들", re.I)
-_RANK_CUE = re.compile(r"top|TOP|상위|가장|많[이은]|자주|순위|순서|\d+\s*(?:개|곳)", re.I)
-_STATUS_WORDS = re.compile(r"배출|현황|수치|값|ppm|농도|높|낮")
-_RATIO = re.compile(r"비율|기준\s*대비|퍼센트|%")
-_LAW_POLL = re.compile(r"기준|허용|농도|ppm|한도|배출\s*허용")
 POLLUTANT_WORDS = re.compile(r"nox|sox|no[xsk]?\b|so[xn]?\b|질소|황산|황산화|먼지|tsp|염화|불화|암모니아|일산화|hcl|hf|nh3|\bco\b|오염\s*물질", re.I)
 _CORP = re.compile(r"㈜|\(주\)|주식회사|\(사업장\)")
-def _region_tools() -> frozenset[str]:
-    from app.tools.plan_call import TOOLS
-
-    return frozenset(t for t, h in TOOLS.items() if h.want == "any")
-
-
-REGION_TOOLS = _region_tools()  # 지역 범위를 받는 도구(도구 정의에서, 12-05 측정: 손으로 적은 목록에 hour_pattern이 빠졌다)
-_PCT = re.compile(r"(\d{2,3})\s*%\s*(?:이상|넘|초과|근접)")
-STATUS_LABEL = {"stopped": "가동중지", "inspection": "점검중", "maintenance": "보수중", "checking": "확인중", "not_monitored": "미측정", "null_value": "값 없음(null)"}
-
-
-def status_of(question: str) -> str | None:
-    return next((st for rx, st in STATUS_WORDS if rx.search(question)), None)
-
-
-def group_of(question: str) -> str | None:
-    return next((g for rx, g in _GROUP_WORD if rx.search(question)), None)
-
-
-def week_of(question: str) -> tuple[str | None, str]:
-    """질문의 기간 말 → (기간 id, 안내). 3일보다 긴 '최근 N일'은 지난 7일로 본다(쿼리는 week까지)."""
-    if _WEEK.search(question):
-        return "week", ""
-    m = _NDAYS.search(question)
-    if m:
-        n = int(m.group(1) or m.group(2))
-        if n == 1:
-            return "h24", ""
-        if n in (2, 3):
-            return "h72", ("" if n == 3 else "2일 단위는 없어 최근 3일로 봤습니다.")
-        if 4 <= n <= 13:
-            return "week", f"{n}일 단위는 없어 지난 7일(어제까지)로 봤습니다."
-    return None, ""
+_STACK_CODE = re.compile(r"\d{1,3}(?:-\d{1,2})?\s*(?:번|호기?)\s*(?:굴뚝)?|굴뚝\s*\d{1,3}")
+_RANK_REF = re.compile(r"(\d{1,2})\s*(?:위|번째|등)|(첫|두|세|네|다섯)\s*번째")
+_KO_NUM = {"첫": 1, "두": 2, "세": 3, "네": 4, "다섯": 5}
 
 
 def _strip_region(r: str) -> str:
@@ -127,67 +77,19 @@ def _known_ok(known: Any) -> dict:
     return out
 
 
-def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
-    """(바로잡은 호출, 안내). 호출 dict 모양은 {'tool','args', ...}를 유지한다(id 등 다른 키는 그대로)."""
-    context = context or set()
-    notes: list[str] = []
-    per, per_note = week_of(question)
-    gap = bool(GAP_WORDS.search(question))
-    out = []
-    status = status_of(question)
-    grp = group_of(question)
-    for c in calls:
-        tool, a = c["tool"], dict(c.get("args") or {})
-        form = tool == "request_form"
-        card = str(a.get("card") or "") if form else tool
-        base = _known_ok(a.get("known")) if form else dict(a)  # 칸 값(폼이면 known)
-        if per:
-            base["period"] = per
-        region = _strip_region(str(base.get("region") or "")) if base.get("region") else ""
-        name = str(base.get("name") or base.get("query") or "")
-        one_stack = bool(name and re.search(r"\d", name))
-        if (status and card not in ("excluded", "status_help", "search_law") and _COUNT_CUE.search(question) and not _DEFINE.search(question)
-                and not one_stack):
-            tool, a = "excluded", _scoped(base, region, name, question, {"status": status, "group_by": grp or "stack"})
-            notes.append(f"'{STATUS_LABEL[status]}' 칸이 많은 순으로 봤습니다(상태 코드로 센 칸).")
-        elif gap and _LIST_CUE.search(question) and not one_stack and card in ("gaps", "rank", "reception", "attention", "last_ok", "find"):
-            tool, a = "reception", _reception_args(base, region, question)
-            notes.append("값이 자주 끊긴 곳은 수신률이 낮은 순으로 봤습니다.")
-        elif region and not name and (card not in REGION_TOOLS or (_ALL_WORDS.search(question) and not _RANK_CUE.search(question) and card != "signal")):
-            tool, a = "signal", _scoped(base, region, "", question, {"group_by": grp if grp == "site" else "sigungu"})  # 지역 안은 시군구(지역별·시도별이라 해도)
-        elif not region and not name and card in ("request_form", "site_view", "find", "region_compare", "reception", "attention") and _ALL_REGION.search(question):
-            tool, a = "signal", _scoped(base, "", "", question, {"group_by": "site" if grp == "site" else ("sigungu" if grp == "sigungu" else "sido")})
-        elif name and not one_stack and _MULTI.search(question) and not _STACKS_ALL.search(question) and card in ("site_view", "find", "site_info", "site", "signal", "stack_summary"):
-            tool, a = "signal", {"scope": "sites_named", "name": _short_name(name, question, context), "group_by": "site", **{k: base[k] for k in ("pollutant", "period") if base.get(k)}}
-        elif card == "signal" and _PCT.search(question) and not _ALL_WORDS.search(question):
-            n = int(_PCT.search(question).group(1))
-            tool, a = "attention", {k: v for k, v in base.items() if k not in ("group_by",)}
-            a.update(condition="near", threshold=min(max(n, 50), 100))
-            notes.append(f"기준 {n}% 넘은 곳은 근접 목록으로 봤습니다(초과한 곳은 '초과한 곳'으로 물어봐 주십시오).")
-        elif form:
-            a["known"] = base
-        else:
-            a = base
-            if a.get("region"):
-                a["region"] = region
-            if tool == "rank" and _RATIO.search(question) and a.get("metric") != "ratio":
-                a["metric"] = "ratio"
-            if tool == "search_law" and a.get("pollutant") and not _LAW_POLL.search(question):
-                a.pop("pollutant")
-            if a.get("name"):
-                short = _short_name(str(a["name"]), question, context)
-                if short != a["name"]:
-                    a["name"] = short
-                    if a.get("scope") == "stack_named" and not re.search(r"\d", short):
-                        a["scope"] = "site_named"
-            if a.get("scope") == "site_named" and _MULTI.search(question) and not _STACKS_ALL.search(question) and tool in REGION_TOOLS:
-                a["scope"] = "sites_named"
-        if tool != "request_form" and "period" in a and "period" not in _slots(tool):
-            a.pop("period")
-        out.append({**c, "tool": tool, "args": a})
-    if per_note and any("period" in (x["args"] or {}) for x in out):
-        notes.insert(0, per_note)
-    return out, list(dict.fromkeys(notes))
+def _then_from_list(question: str, tool: str, a: dict, prev: dict | None) -> dict | None:
+    """이름 자리에 숫자만 왔는데('1') 질문이 'N위'를 가리키고 직전 답이 목록이면 직전 목록 + 이어 보기로(직전 답에 이름이 없을 때, 12-05 측정)."""
+    from app.tools.llm_schema import CHAIN_FROM, CHAIN_TO, THEN_SPEC
+
+    m = _RANK_REF.search(question)
+    if not (m and prev and prev.get("tool") in CHAIN_FROM and tool in CHAIN_TO):
+        return None
+    name = str(a.get("name") or "").strip()
+    if name and not re.fullmatch(r"\d{1,2}\s*(?:위|번째|등|번)?", name):
+        return None
+    pick = int(m.group(1)) if m.group(1) else _KO_NUM[m.group(2)]
+    then = {"tool": tool, "pick": pick, **{k: v for k, v in a.items() if k in THEN_SPEC["properties"] and k not in ("tool", "pick")}}
+    return {"tool": prev["tool"], "args": {**{k: v for k, v in (prev.get("args") or {}).items() if k != "then"}, "then": then}}
 
 
 def _slots(tool: str) -> set[str]:
@@ -197,35 +99,105 @@ def _slots(tool: str) -> set[str]:
     return set(h.args) if h else set()
 
 
-def _scoped(base: dict, region: str, name: str, question: str, extra: dict) -> dict:
-    """범위 칸: 지역 > 이름(여러 곳이면 sites_named) > 전국. 물질·기간은 그대로."""
-    out = dict(extra)
-    if region:
-        out.update(scope="region", region=region)
-    elif name:
-        out.update(scope="sites_named" if _MULTI.search(question) else (base.get("scope") if base.get("scope") in ("site_named", "stack_named", "sites_named") else "site_named"), name=name)
-    elif base.get("scope") == "favorites":
-        out["scope"] = "favorites"
-    else:
-        out["scope"] = "national"
-    for k in ("pollutant", "period"):
-        if base.get(k):
-            out[k] = base[k]
-    return out
+def _scope_ok(tool: str, scope: str) -> bool:
+    from app.tools.llm_schema import tool_schema
+
+    enum = ((tool_schema(tool) or {}).get("properties", {}).get("scope") or {}).get("enum")
+    return not enum or scope in enum
 
 
-def _reception_args(a: dict, region: str, question: str) -> dict:
-    out = {"view": "rate" if _RANK_CUE.search(question) else "missing"}
-    if region:
-        out.update(scope="region", region=region)
-    elif a.get("scope") in ("site_named", "favorites") or a.get("name"):
-        out.update(scope=a.get("scope") or "site_named", **({"name": a["name"]} if a.get("name") else {}))
+def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | None = None, prev: dict | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+    """(정합성을 맞춘 호출, 안내). 도구는 바꾸지 않는다(이어 보기로 감싸는 경우만 직전 목록 도구). 호출 dict의 다른 키(id 등)는 그대로."""
+    context = context or set()
+    notes: list[str] = []
+    out = []
+    for c in calls:
+        tool, a = c["tool"], dict(c.get("args") or {})
+        chained = _then_from_list(question, tool, a, prev)
+        if chained:
+            notes.append(f"직전 목록의 {chained['args']['then']['pick']}위 굴뚝으로 이어서 봤습니다.")
+            out.append({**c, **chained})
+            continue
+        if tool == "request_form":
+            known = _known_ok(a.get("known"))
+            if known.get("region"):
+                known["region"] = _strip_region(str(known["region"]))
+            a["known"] = known
+            card = str(a.get("card") or "")
+            from app.tools.llm_schema import tool_schema, validate_call
+            from app.tools.plan_call import CARD_ONLY
+
+            if known.get("name") and not a.get("missing") and card not in CARD_ONLY and tool_schema(card):  # 카드 전용(비교 등)은 폼에서 나머지 칸을 받는다  # 대상 이름을 이미 말했는데 폼: 물을 칸이 없으면 그 도구를 바로(12-05 Haiku '가나에너지 2번 굴뚝으로')
+                direct = {k: v for k, v in known.items() if k in ((tool_schema(card) or {}).get("properties") or {})}
+                direct.setdefault("scope", "stack_named" if re.search(r"\d", str(known["name"])) else "site_named")
+                if not _scope_ok(card, direct["scope"]):
+                    direct["scope"] = "site_named"
+                if not validate_call(card, direct):
+                    out.append({**c, "tool": card, "args": direct})
+                    continue
+            out.append({**c, "args": a})
+            continue
+        slots = _slots(tool)
+        if a.get("period") and a["period"] not in WEEK_IDS:  # 허용 값이 아닌 기간(h96·'일주일')은 버린다(기본값으로)
+            a.pop("period")
+        if "period" in a and slots and "period" not in slots:
+            a.pop("period")
+        if a.get("region"):
+            a["region"] = _strip_region(str(a["region"]))
+            if a.get("scope") in (None, "", "national") and "region" in slots:  # 지역이 있는데 범위가 전국이면 지역으로(12-05 측정: '그중 경기도만'에 울산이 섞임)
+                a["scope"] = "region"
+        if a.get("name"):
+            short = _short_name(str(a["name"]), question, context)
+            if short != a["name"]:
+                a["name"] = short
+                if a.get("scope") == "stack_named" and not re.search(r"\d", short):
+                    a["scope"] = "site_named"
+            if a.get("scope") == "site_named" and _STACK_CODE.search(str(a["name"])) and _scope_ok(tool, "stack_named"):  # 굴뚝 번호가 있는데 사업장 범위(12-05 측정: 사업장 굴뚝을 합친 패턴)
+                a["scope"] = "stack_named"
+        out.append({**c, "tool": tool, "args": a})
+    return out, list(dict.fromkeys(notes))
+
+
+_ASOF = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}) (?:측정분|판정) 기준")
+
+
+def basis_text(history: list[dict] | None) -> str:
+    """직전 답의 기준(물질·기간·자료 시각) 문장. 모델이 last_basis를 부르면 쓴다(12-05: 질문 알아보기는 정규식이 아니라 모델이). 직전 답이 없으면 빈 글."""
+    if not history:
+        return ""
+    last = next((h for h in reversed(history) if isinstance(h, dict) and h.get("tool")), None)
+    if not last:
+        return ""
+    from app.tools.core import ITEM_LABEL
+    from app.tools.llm_schema import DEFAULTS
+
+    tool, args = str(last["tool"]), dict(last.get("args") or {})
+    dflt = DEFAULTS.get(tool, {})
+    parts = []
+    from app.tools.plan_call import TOOLS
+
+    h = TOOLS.get(tool)
+    poll = args.get("pollutant") or dflt.get("pollutant") or ("nox" if h and "pollutant" in h.args and tool != "decision_status" else None)
+    if poll:
+        parts.append(f"물질 {ITEM_LABEL.get(str(poll), str(poll).upper())}")
+    if args.get("date_from") or args.get("time_from"):
+        a, b = args.get("date_from") or args.get("date") or "", args.get("date_to") or args.get("date_from") or ""
+        parts.append(f"기간 {a}{' ' + str(args.get('time_from')) if args.get('time_from') else ''} ~ {b}{' ' + str(args.get('time_to')) if args.get('time_to') else ''}")
+    elif args.get("period_a") or args.get("period_b"):  # 비교: 두 기간
+        a, b = (_PERIOD_LABEL.get(str(args.get(k) or ""), str(args.get(k) or "")) for k in ("period_a", "period_b"))
+        parts.append(f"기간 {a} 대 {b}" if args.get("compare_by", "period") == "period" else f"기간 {_PERIOD_LABEL.get(str(args.get('period') or 'yesterday'), '')}")
+    elif args.get("period") == "date" and args.get("date"):
+        parts.append(f"기간 {args['date']} 하루")
     else:
-        out["scope"] = "national"
-    for k in ("pollutant", "period"):
-        if a.get(k):
-            out[k] = a[k]
-    return out
+        per = args.get("period") or dflt.get("period")
+        if per:
+            parts.append(f"기간 {_PERIOD_LABEL.get(str(per), str(per))}")
+    m = _ASOF.search(str(last.get("result") or ""))
+    if m:
+        parts.append(f"자료 기준 시각 {m.group(1)}")
+    if not parts:
+        return ""
+    return "직전 답의 기준은 " + " · ".join(parts) + "입니다. 다르게 보시려면 '지난 7일로'·'SOx로'처럼 이어서 물어봐 주십시오."
 
 
 _PERIOD_WORDS = re.compile(r"지금|현재|최근|최신|오늘|어제|그제|그저께|이번|지난|일주일|주간|\d+\s*(?:일|시간|주|월)|하루|이틀|사흘|달|월\b|\d{1,2}\s*[./-]\s*\d{1,2}|날짜")
@@ -235,7 +207,7 @@ _NO_NOTE_TOOLS = ("find", "site_info", "status_help", "search_law")
 
 
 def assumed_note(question: str, plans: list[dict[str, Any]], notes: list[str]) -> str:
-    """답 끝 한 줄: 질문에 없던 값(물질·기간)을 무엇으로 봤는지 + 코드가 바꾼 것. 없으면 빈 글.
+    """답 끝 한 줄: 질문에 없던 값(물질·기간)을 무엇으로 봤는지 + 코드가 맞춘 것. 없으면 빈 글.
     판정(decision_status)은 물질을 비우면 NOx·SOx를 함께 보이므로 물질을 적지 않는다."""
     from app.tools.core import ITEM_LABEL
     from app.tools.llm_schema import DEFAULTS

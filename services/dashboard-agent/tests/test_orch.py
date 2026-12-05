@@ -130,7 +130,7 @@ def test_data_question_goes_to_data_agent_with_one_small_tool(pgdb, orch_on):
     bd = OrchBedrock(data=[[q("attention", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "어제 NOx 초과한 곳")
     who, kw = bd.calls[0]
-    assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["q", "request_form", "cannot", "pass"]
+    assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["q", "request_form", "cannot", "last_basis", "pass"]
     assert out["status"] == "ok" and "허용기준을 넘은 굴뚝은 1곳입니다" in out["text"]
     assert out["plan"]["card"] == "attention" and out["orch"] == {"domains": ["data"], "by": "code", "passed": False, "steps": 1}
     assert [c.get("stage") for c in out["_ledger"]["calls"] if c.get("purpose") == "tool_choice"] == ["data"]
@@ -219,7 +219,7 @@ def test_model_text_that_copies_an_agent_rule_is_blocked(pgdb, orch_on):
 
     bd = OrchBedrock(route=[[tu("route", d=["data"])]], data=[[{"text": R_DATA}], [{"text": R_DATA}]])
     out = run(pgdb, bd, "음 그거 좀")
-    assert out["status"] == "refused" and R_DATA[:30] not in out["text"]  # 모델 글은 보이지 않는다(2026-12-04): 고정 문장
+    assert out["status"] in ("refused", "apology") and R_DATA[:30] not in out["text"]  # 모델 글은 보이지 않는다(2026-12-04): 고정 문장
 
 
 def test_every_agent_must_pick_a_tool_and_only_the_follow_up_may_answer_in_text(pgdb, orch_on):

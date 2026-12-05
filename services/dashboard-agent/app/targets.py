@@ -144,6 +144,11 @@ def turn_target(db: Any, ev: dict, want: str | None, now: Any = None) -> dict | 
     plan = ev.get("plan") or {}
     args = plan.get("args") or {}
     res = ev.get("result") or {}
+    scope = str(args.get("scope") or "")
+    if scope in ("stack_named", "stack_selected"):
+        want = "stack"  # 실행한 범위가 굴뚝 하나면 굴뚝(12-05: 판정 도구는 want=site라 굴뚝을 사업장으로 남겼다)
+    elif scope in ("site_named", "site_selected") and want in ("any", "site"):
+        want = "site"
     if res.get("status") not in ("ok", "empty") or want not in ("stack", "site"):
         return None
     target = str(args.get("target") or "")
