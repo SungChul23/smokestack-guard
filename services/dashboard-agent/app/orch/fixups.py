@@ -22,7 +22,7 @@ from app.tools.core import PERIOD_IDS, norm_name
 from app.tools.llm_schema import ARG_SPECS
 
 WEEK_IDS = (*PERIOD_IDS, "week")
-_WEEK = re.compile(r"일주일|1\s*주일|한\s*주|지난\s*주|(?:최근|지난)\s*7\s*일|7\s*일\s*(?:동안|간)")
+_WEEK = re.compile(r"일주일|1\s*주일|한\s*주|(?<!지)지난\s*주(?!\s*(?:[월화수목금토일]요일|같은|그\s*요일))|(?:최근|지난)\s*7\s*일|7\s*일\s*(?:동안|간)")
 _NDAYS = re.compile(r"(?:최근|지난)\s*(\d{1,2})\s*일|(\d{1,2})\s*일\s*(?:동안|간|치)")
 GAP_WORDS = re.compile(r"끊[기긴김겨겼]|공백|안\s*들어|미수신|빈\s*(?:구간|칸)|수신\s*[률율이]?\s*(?:낮|나쁜|안\s*좋)")
 # 상태 코드 말 → excluded(status). 값이 null인 칸도 상태와 엮어 센다(2026-12-05)
@@ -31,7 +31,11 @@ STATUS_WORDS = ((re.compile(r"가동\s*(?:중지|중단|정지)"), "stopped"), (
 _GROUP_WORD = ((re.compile(r"사업장\s*(?:별|마다)"), "site"), (re.compile(r"(?:지역|시도)\s*(?:별|마다)"), "sido"), (re.compile(r"(?:시군구|시|군|구)\s*(?:별|마다)"), "sigungu"), (re.compile(r"굴뚝\s*(?:별|마다)"), "stack"))
 _ALL_WORDS = re.compile(r"모든|전부|전체|다\s*(?:보여|알려|뽑)|리스트|목록|몇\s*(?:개|곳)|개수|현황|사업장\s*별|사업장마다")
 _ALL_REGION = re.compile(r"(?:전국|모든|전체)\s*(?:의\s*)?(?:굴뚝|사업장)\s*(?:목록|리스트|현황|몇|다|전부)?|(?:지역|시도)\s*별")  # 전국 묶음(시도별)
-_MULTI = re.compile(r"모든|전부|전체|다\s*(?:보여|알려|뽑)")
+_MULTI = re.compile(r"모든\s*(?!굴뚝)\S+|(?:사업장|공장)\s*(?:들\s*)?(?:전부|전체|모두|다)|전국\s*(?:에\s*있는\s*)?\S+\s*(?:사업장|공장)")
+_STACKS_ALL = re.compile(r"굴뚝\s*(?:들\s*)?(?:전부|전체|모두|다)|모든\s*굴뚝")  # 한 사업장의 굴뚝 전부
+# 상태 말이 '세기'일 때만 상태 칸 수로(뜻·법을 묻는 '점검이 뭐야'·'점검하면 처벌받아?'는 그대로)
+_COUNT_CUE = re.compile(r"많[이은았]|가장|제일|몇\s*(?:번|칸|곳|시간)|순위|top|상위|어디|목록|리스트|칸\s*수|횟수|얼마나\s*(?:있|됐|많)|별로|별\s|별$", re.I)
+_DEFINE = re.compile(r"뭐야|뭔지|뜻|의미|무슨|처벌|해야|며칠|되나|돼\?|어떻게\s*돼|규정|의무|신고")
 _LIST_CUE = re.compile(r"top|TOP|상위|가장|많[이은]|자주|순위|순서|\d+\s*(?:개|곳)|목록|리스트|어디|어느\s*굴뚝|굴뚝들", re.I)
 _RANK_CUE = re.compile(r"top|TOP|상위|가장|많[이은]|자주|순위|순서|\d+\s*(?:개|곳)", re.I)
 _STATUS_WORDS = re.compile(r"배출|현황|수치|값|ppm|농도|높|낮")
@@ -39,7 +43,14 @@ _RATIO = re.compile(r"비율|기준\s*대비|퍼센트|%")
 _LAW_POLL = re.compile(r"기준|허용|농도|ppm|한도|배출\s*허용")
 POLLUTANT_WORDS = re.compile(r"nox|sox|no[xsk]?\b|so[xn]?\b|질소|황산|황산화|먼지|tsp|염화|불화|암모니아|일산화|hcl|hf|nh3|\bco\b|오염\s*물질", re.I)
 _CORP = re.compile(r"㈜|\(주\)|주식회사|\(사업장\)")
-REGION_TOOLS = ("rank", "attention", "reception", "signal", "excluded", "exceed_history", "month_card", "overnight")  # 지역 범위를 받는 도구
+def _region_tools() -> frozenset[str]:
+    from app.tools.plan_call import TOOLS
+
+    return frozenset(t for t, h in TOOLS.items() if h.want == "any")
+
+
+REGION_TOOLS = _region_tools()  # 지역 범위를 받는 도구(도구 정의에서, 12-05 측정: 손으로 적은 목록에 hour_pattern이 빠졌다)
+_PCT = re.compile(r"(\d{2,3})\s*%\s*(?:이상|넘|초과|근접)")
 STATUS_LABEL = {"stopped": "가동중지", "inspection": "점검중", "maintenance": "보수중", "checking": "확인중", "not_monitored": "미측정", "null_value": "값 없음(null)"}
 
 
@@ -135,7 +146,8 @@ def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | No
         region = _strip_region(str(base.get("region") or "")) if base.get("region") else ""
         name = str(base.get("name") or base.get("query") or "")
         one_stack = bool(name and re.search(r"\d", name))
-        if status and card != "excluded" and (_LIST_CUE.search(question) or grp or region or not name) and not one_stack:
+        if (status and card not in ("excluded", "status_help", "search_law") and _COUNT_CUE.search(question) and not _DEFINE.search(question)
+                and not one_stack):
             tool, a = "excluded", _scoped(base, region, name, question, {"status": status, "group_by": grp or "stack"})
             notes.append(f"'{STATUS_LABEL[status]}' 칸이 많은 순으로 봤습니다(상태 코드로 센 칸).")
         elif gap and _LIST_CUE.search(question) and not one_stack and card in ("gaps", "rank", "reception", "attention", "last_ok", "find"):
@@ -145,8 +157,13 @@ def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | No
             tool, a = "signal", _scoped(base, region, "", question, {"group_by": grp if grp == "site" else "sigungu"})  # 지역 안은 시군구(지역별·시도별이라 해도)
         elif not region and not name and card in ("request_form", "site_view", "find", "region_compare", "reception", "attention") and _ALL_REGION.search(question):
             tool, a = "signal", _scoped(base, "", "", question, {"group_by": "site" if grp == "site" else ("sigungu" if grp == "sigungu" else "sido")})
-        elif name and not one_stack and _MULTI.search(question) and card in ("site_view", "find", "site_info", "site", "signal", "stack_summary"):
+        elif name and not one_stack and _MULTI.search(question) and not _STACKS_ALL.search(question) and card in ("site_view", "find", "site_info", "site", "signal", "stack_summary"):
             tool, a = "signal", {"scope": "sites_named", "name": _short_name(name, question, context), "group_by": "site", **{k: base[k] for k in ("pollutant", "period") if base.get(k)}}
+        elif card == "signal" and _PCT.search(question) and not _ALL_WORDS.search(question):
+            n = int(_PCT.search(question).group(1))
+            tool, a = "attention", {k: v for k, v in base.items() if k not in ("group_by",)}
+            a.update(condition="near", threshold=min(max(n, 50), 100))
+            notes.append(f"기준 {n}% 넘은 곳은 근접 목록으로 봤습니다(초과한 곳은 '초과한 곳'으로 물어봐 주십시오).")
         elif form:
             a["known"] = base
         else:
@@ -163,7 +180,7 @@ def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | No
                     a["name"] = short
                     if a.get("scope") == "stack_named" and not re.search(r"\d", short):
                         a["scope"] = "site_named"
-            if a.get("scope") == "site_named" and _MULTI.search(question) and tool in REGION_TOOLS:
+            if a.get("scope") == "site_named" and _MULTI.search(question) and not _STACKS_ALL.search(question) and tool in REGION_TOOLS:
                 a["scope"] = "sites_named"
         if tool != "request_form" and "period" in a and "period" not in _slots(tool):
             a.pop("period")

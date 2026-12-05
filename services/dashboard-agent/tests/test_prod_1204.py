@@ -302,3 +302,45 @@ def test_sum_word_in_a_correction_is_not_blocked(pgdb, orch_on):
     bd = OrchBedrock(data=[[q("value", name="가나에너지 1번", measure="mean", period="yesterday")]])
     out = run(pgdb, bd, "합계 말고 평균으로 가나에너지 1번 굴뚝 어제 값")
     assert out["status"] == "ok"
+
+
+# ── 정답 붙은 평가 문항 1,375개 점검(2026-12-05)에서 걸린 유형 ──────────────
+@pytest.mark.parametrize(("question", "call"), [
+    ("점검중이라는 상태가 뭐야?", {"tool": "status_help", "args": {}}),  # 뜻을 묻는 말은 상태 칸 세기가 아니다
+    ("측정기기 점검한다고 며칠 꺼두면 처벌받아?", {"tool": "search_law", "args": {"query": "측정기기 점검 가동 중단 처분"}}),
+    ("가나에너지 굴뚝 전부 오늘 최댓값 표로", {"tool": "site_view", "args": {"name": "가나에너지", "scope": "site_named", "period": "today", "measure": "max"}}),  # 한 사업장의 굴뚝 전부
+])
+def test_question_matching_leaves_right_calls_alone(question, call):
+    (got,), _ = fix_calls(question, [call])
+    assert got["tool"] == call["tool"]
+
+
+def test_last_week_friday_is_one_day_not_seven():
+    assert week_of("지난주 금요일 가나에너지 1번 굴뚝 NOx 평균") == (None, "")
+    assert week_of("지난주 같은 요일") == (None, "")
+    assert week_of("지난주 NOx 평균") == ("week", "")
+
+
+@pytest.mark.parametrize(("question", "want"), [
+    ("즐겨찾기한 곳 중 오늘 근접한 데", ["data"]),  # '즐겨찾기한'의 '기한'은 법령이 아니다
+    ("표준산소농도가 뭐야?", ["law", "data"]),
+    ("배출허용기준 초과하면 바로 법 위반이야?", ["law", "data"]),
+    ("넌 누구야 이름이 뭐야", []),
+    ("가나에너지 1번 허용기준까지 얼마나 남았어", ["data"]),  # 분명한 데이터 말은 Supervisor를 부르지 않는다
+    ("가나에너지 1번 어제 그래프로 보여줘", ["data"]),
+    ("기준 90% 넘은 곳", ["data"]),
+    ("대왕페이퍼 경고가 왜 난 거야?", ["decision"]),
+])
+def test_code_route_after_the_audit(question, want):
+    assert code_route(question, None)[0] == want
+
+
+# ── Haiku 40문항 측정(12-05) 실패 ─────────────────────────────
+def test_hour_pattern_in_a_region_is_not_turned_into_groups():
+    (got,), _ = fix_calls("경기도 굴뚝들 시간대별 NOx 평균", [{"tool": "hour_pattern", "args": {"region": "경기도", "scope": "region"}}])
+    assert got["tool"] == "hour_pattern"  # 지역 범위 도구 목록을 도구 정의에서 만든다
+
+
+def test_n_percent_list_is_attention_not_groups():
+    (got,), notes = fix_calls("경기도 굴뚝 중 오늘 기준 90% 넘은 곳", [{"tool": "signal", "args": {"region": "경기도", "group_by": "sigungu", "scope": "region"}}])
+    assert got["tool"] == "attention" and got["args"]["condition"] == "near" and got["args"]["threshold"] == 90 and "group_by" not in got["args"] and notes

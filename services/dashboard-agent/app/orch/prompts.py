@@ -31,7 +31,7 @@ DATA_TOOLS = {
     "find": "이름 찾기(query). 이름을 말했으면 쓰지 않는다",
     "status_help": "상태 코드 뜻 표",
     # 카드 전용이던 기능(2026-12-05: 모델이 폼만 열 수 있어 화면 선택으로 엉뚱하게 채워졌다)
-    "signal": "범위 굴뚝을 상태별로 센다. group_by=sigungu 시군구별·site 사업장별 묶음(목록·모든 굴뚝·몇 개·현황)",
+    "signal": "범위 굴뚝을 상태별로 센다. group_by=sigungu 시군구별·site 사업장별 묶음(모든 굴뚝·몇 개·현황). '기준 N% 넘은 곳'은 attention",
     "excluded": "상태 코드·값 없음 칸 수(status 하나만, group_by stack·site·sigungu·reason). 가동중지·점검 많은 곳",
     "exceed_history": "기간 안 초과 횟수·이어진 구간",
     "exceed_duration": "굴뚝 하나 초과가 이어진 시간",
@@ -108,7 +108,7 @@ R_DATA = """- 범위 말 없는 목록은 전국. 막연하면 stack_summary. �
 - 이름을 말했으면 find 없이 그 도구 name에. 사업장 굴뚝들(비교·전부)은 site_view. 이름은 사용자가 쓴 말 그대로(완성하지 않는다).
 - 끊김·공백·미수신 많은 곳은 reception(rate). 가동중지·점검·보수·값 없음은 excluded(status). 최댓값 순위로 대신하지 않는다. '비율'은 rank metric=ratio.
 - 목록·'모든 굴뚝'·몇 개·현황은 나열하지 말고 signal로 묶는다(전국이면 group_by=sido, 지역이면 sigungu, '사업장별'이면 site). '모든 ○○'처럼 이름이 여러 곳이면 scope=sites_named.
-- 합계는 지원하지 않는다(농도 합은 의미 없음). 'N일~M일'·'오전만·N시부터'처럼 세세한 범위만 date_from·date_to·time_from·time_to, 아니면 period."""
+- 합계는 지원하지 않는다(농도 합은 의미 없음). 내일·다음 주처럼 먼 앞날의 값·예측은 cannot(unsupported)(AI 판정은 60분 안만). 'N일~M일'·'오전만·N시부터'처럼 세세한 범위만 date_from·date_to·time_from·time_to, 아니면 period."""
 R_DEC = """- 주의·경고·위험·판단 보류는 AI 단계. 여러 곳 목록('곧 넘을 곳')은 forecast, 굴뚝·사업장 하나는 예측(60분 뒤 비율·진입 확률)도 decision_status.
 - '왜'는 view=cause."""
 R_LAW = "질문 중 기준·의무·절차·기한·처분·조치·용어 뜻 부분만(나머지는 다른 Agent) 법령·고시 용어 구로 search_law에. 그런 부분이 있으면 글로 설명하지 말고 꼭 부른다. 말 안 한 조항·수치는 넣지 않는다. 내 분야가 하나도 없으면 pass."
