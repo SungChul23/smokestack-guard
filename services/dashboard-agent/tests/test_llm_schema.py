@@ -120,28 +120,10 @@ def test_invalid_enum_feedback_lists_the_allowed_values():
     assert any("허용: national, region, favorites, site_named" in p for p in problems)
 
 
-def test_find_before_a_named_lookup_is_sent_back_but_real_find_requests_pass():
-    from app.tools.guards import FIND_FIRST_PROBLEM, check_calls
-
-    find = [{"tool": "find", "args": {"query": "대왕페이퍼"}}]
-    for q in ["대왕페이퍼 어제 SOx 평균", "가나에너지 굴뚝 전부 오늘 최댓값 표로", "한울화학 2번 굴뚝 지금 SOx 얼마야", "대왕페이퍼 1번 굴뚝 최근 3일 추이"]:
-        assert FIND_FIRST_PROBLEM in check_calls(find, q, ""), q
-    for q in ["S-OIL 어디 있어?", "화성 지역 사업장 찾아줘", "울산에 사업장 뭐 있어?", "대왕페이퍼 위치 알려줘"]:
-        assert FIND_FIRST_PROBLEM not in check_calls(find, q, ""), q
-
-
 def test_stack_tools_accept_a_site_name_scope_because_the_server_finds_the_stack():
     assert validate_call("value", {"scope": "site_named", "name": "대왕페이퍼 1번 굴뚝"}) == []
     assert validate_call("last_ok", {"scope": "site_named", "name": "대왕페이퍼"}) == []
     assert validate_call("rank", {"scope": "site_named", "name": "대왕페이퍼"}) == []
-
-
-def test_find_guard_also_covers_vague_lookups_like_info_and_status():
-    from app.tools.guards import FIND_FIRST_PROBLEM, check_calls
-
-    find = [{"tool": "find", "args": {"query": "현대석회"}}]
-    for q in ["현대석회 1번 굴뚝 정보 알려줘", "대용산업 굴뚝 어때?", "현대석회 현황 보여줘"]:
-        assert FIND_FIRST_PROBLEM in check_calls(find, q, ""), q
 
 
 def test_situation_questions_without_a_tool_are_sent_back_to_search_law():

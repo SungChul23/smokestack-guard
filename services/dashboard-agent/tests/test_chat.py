@@ -128,14 +128,14 @@ def test_a_named_scope_without_a_name_opens_a_form_instead_of_guessing(pgdb):
     assert "폼 요청" in stages(out)
 
 
-def test_request_form_for_a_slot_with_a_default_is_retried(pgdb):
-    bd = FakeBedrock(use(("request_form", {"card": "rank", "missing": ["pollutant"]})), use(("rank", {"scope": "national", "period": "yesterday"})), say("끝"))
+def test_request_form_for_a_slot_with_a_default_is_an_apology_without_another_call(pgdb):
+    """12-06: 형식 검사에 걸린 호출은 모델을 다시 부르지 않고 짧은 사과로 끝낸다."""
+    from app.chat import APOLOGY
+
+    bd = FakeBedrock(use(("request_form", {"card": "rank", "missing": ["pollutant"]})), use(("rank", {"scope": "national", "period": "yesterday"})))
     out = run(pgdb, bd, "순위")
-    assert out["status"] == "ok" and out["result"]["tool"] == "rank_stacks"
-    assert any("다시 시도" in s["detail"] for s in out["trace"]["steps"] if s["stage"] == "호출 검사")
-    # 다시 시킬 때 이유가 도구 결과(오류)로 들어간다
-    fbs = [c["toolResult"] for m in bd.calls[-1]["messages"] if m["role"] == "user" for c in m["content"] if "toolResult" in c and c["toolResult"].get("status") == "error"]
-    assert fbs and "묻지 말고 rank" in fbs[0]["content"][0]["text"]
+    assert out["status"] == "apology" and out["text"] == APOLOGY and len(bd.calls) == 1
+    assert any("사과(모델 다시 안 부름)" in s["detail"] for s in out["trace"]["steps"] if s["stage"] == "호출 검사")
 
 
 def test_still_wrong_after_one_retry_is_an_apology(pgdb):
@@ -144,11 +144,12 @@ def test_still_wrong_after_one_retry_is_an_apology(pgdb):
     assert out["status"] == "apology" and out["text"] == APOLOGY and out["results"] == []
 
 
-def test_law_question_answered_from_memory_is_sent_back_to_search(pgdb):
-    bd = FakeBedrock(say("표준산소농도는 산소 함량을 통일하는 개념입니다."), use(("search_law", {"query": "표준산소농도"})), say("끝"))
+def test_law_question_answered_from_memory_is_an_apology_not_the_model_text(pgdb):
+    from app.chat import APOLOGY
+
+    bd = FakeBedrock(say("표준산소농도는 산소 함량을 통일하는 개념입니다."), use(("search_law", {"query": "표준산소농도"})))
     out = run(pgdb, bd, "표준산소농도가 뭐야?")
-    assert out["status"] == "ok" and "연결되지 않았습니다" in out["text"] and "개념입니다" not in out["text"]
-    assert "법령 검색 요청" in stages(out)
+    assert out["text"] == APOLOGY and "개념입니다" not in out["text"] and len(bd.calls) == 1
 
 
 def test_model_text_is_never_shown_even_when_it_copies_the_system_prompt(pgdb):
@@ -165,11 +166,11 @@ def test_refusal_text_is_shown_when_no_tool_fits(pgdb):
 
 
 def test_tool_calls_are_cut_at_five_and_repeats_are_not_rerun(pgdb):
-    calls = [use(("attention", {**ATTENTION, "pollutant": "dust", "period": p})) for p in ("today", "yesterday", "h24", "h72", "latest", "month", "last_month")]  # 오류 결과라 모델이 계속 다시 부른다
-    out = run(pgdb, FakeBedrock(*calls), "전부 보여줘")
+    many = use(*[("attention", {**ATTENTION, "pollutant": "nox", "period": p}) for p in ("today", "yesterday", "h24", "h72", "latest", "month", "last_month")])
+    out = run(pgdb, FakeBedrock(many), "전부 보여줘")
     assert len(out["results"]) == 5 and any(s["stage"] == "도구 호출 한도" for s in out["trace"]["steps"])
-    same = use(("attention", {**ATTENTION, "pollutant": "dust"}))
-    out2 = run(pgdb, FakeBedrock(same, same, say("끝")), "초과")
+    same = use(("attention", ATTENTION), ("attention", ATTENTION))
+    out2 = run(pgdb, FakeBedrock(same), "초과")
     assert len(out2["results"]) == 1
 
 
@@ -239,10 +240,11 @@ def test_missing_scope_uses_the_schema_default_and_ok_results_skip_the_second_mo
     assert any(s["stage"] == "추가 호출 판단" for s in out["trace"]["steps"])
 
 
-def test_unfinished_question_gets_another_round(pgdb):
+def test_a_tool_error_is_final_without_another_model_call(pgdb):
+    """12-06: 도구 오류 결과를 모델에게 넘겨 다시 부르지 않는다. 도구의 고정 안내가 답이다."""
     bd = FakeBedrock(use(("attention", {**ATTENTION, "pollutant": "dust"})), use(("attention", ATTENTION)))
     out = run(pgdb, bd, "먼지 초과한 곳")
-    assert len(bd.calls) == 2 and [r["status"] for r in out["results"]] == ["error", "ok"]
+    assert len(bd.calls) == 1 and [r["status"] for r in out["results"]] == ["error"]
 
 
 PREV = [{"q": "S1 1번 굴뚝 지금 NOx", "tool": "value", "args": {"scope": "stack_named", "name": "가나에너지 1번 굴뚝"}, "result": "45.2 ppm"}]
@@ -358,13 +360,13 @@ def test_agent_ask_record_line_reaches_stdout_as_one_json_line(pgdb, capsys):
     assert len(lines) == 1 and json.loads(lines[0])["status"] == "smalltalk"
 
 
-def test_a_question_left_in_text_after_the_retry_becomes_the_fixed_unclear_sentence(pgdb):
-    from app.chat import CANNOT_TEXT
+def test_a_question_left_in_text_is_an_apology_without_another_call(pgdb):
+    from app.chat import APOLOGY
 
     ask_again = say("혹시 어떤 굴뚝의 값을 알고 싶으신가요?")
-    out = run(pgdb, FakeBedrock(ask_again, ask_again), "주식 추천해줘")
-    assert out["status"] == "refused" and out["text"] == CANNOT_TEXT["unclear"]  # 모델 글 대신 고정 문장(2026-12-04)
-    assert any("사과 대신" in s["detail"] for s in out["trace"]["steps"] if s["stage"] == "호출 검사")
+    bd = FakeBedrock(ask_again, ask_again)
+    out = run(pgdb, bd, "주식 추천해줘")
+    assert out["status"] == "apology" and out["text"] == APOLOGY and len(bd.calls) == 1  # 모델 글은 보이지 않는다
 
 
 def test_identical_error_sentences_are_shown_once(pgdb):
@@ -454,7 +456,7 @@ def test_screen_selection_is_ignored_and_a_missing_name_opens_a_form(pgdb):
 def test_selected_scopes_are_not_offered_to_the_model(pgdb):
     bd = FakeBedrock(use(("value", {"scope": "stack_selected"})), use(("value", {"scope": "stack_named", "name": "가나에너지 1번", "period": "latest"})))
     out = run(pgdb, bd, "가나에너지 1번 지금 값", selected="S2:1")
-    assert out["status"] == "ok" and len(bd.calls) == 2 and "가나에너지" in out["result"]["title"]  # 첫 호출은 스키마 검사에 걸려 다시 시킨다
+    assert out["status"] == "apology" and len(bd.calls) == 1  # 화면 선택 범위는 스키마에 없다: 형식 검사에 걸려 사과(다시 부르지 않음)
 
 
 def test_history_targets_are_shown_to_the_model_by_name(pgdb):
@@ -513,24 +515,36 @@ def test_model_failure_on_the_first_call_gives_a_guided_message_not_500(pgdb):
 
     out = run(pgdb, _Down(fail_from=1), "어제 초과한 굴뚝")
     assert out["status"] == "unavailable" and out["text"] == MODEL_DOWN and out["results"] == []
-    assert any(s["stage"] == "모델 호출 1" and "실패(TimeoutError)" in s["detail"] for s in out["trace"]["steps"])
+    assert any(s["stage"] == "모델 호출 1" and "실패(TimeoutError" in s["detail"] for s in out["trace"]["steps"])
     assert out["_ledger"]["calls"][0] == {"n": 1, "purpose": "tool_choice", "error": "TimeoutError", "tools": [], "text": ""}
 
 
-def test_model_failure_after_some_results_keeps_them_with_an_apology(pgdb):
+def test_model_failure_after_some_results_keeps_them_with_an_apology(pgdb, monkeypatch):
+    """모델을 다시 부르는 건 이름 찾기(find) 뒤 한 번뿐이다. 그 호출이 실패하면 받은 결과 + 짧은 사과."""
     from app.chat import PARTIAL_NOTE
+    from tests.test_orch import OrchBedrock, q
 
-    bad = use(("attention", {**ATTENTION, "pollutant": "dust"}))  # 오류 결과라 모델을 다시 부르게 된다
-    out = run(pgdb, _Down(bad, fail_from=2), "먼지 초과")
+    monkeypatch.setenv("AGENT_ORCH", "1")
+
+    class FailSecond(OrchBedrock):
+        def converse(self, **kw):
+            if len(self.calls) >= 1:
+                self.calls.append(("x", kw))
+                raise TimeoutError("read timeout")
+            return super().converse(**kw)
+
+    out = run(pgdb, FailSecond(data=[[q("find", query="가나에너지")]]), "가나에너지 굴뚝들 지금 비교")
     assert out["status"] == "partial" and out["text"].endswith(PARTIAL_NOTE) and len(out["results"]) == 1
 
 
 def test_time_budget_stops_new_model_calls(pgdb, monkeypatch):
+    from tests.test_orch import OrchBedrock, q
+
+    monkeypatch.setenv("AGENT_ORCH", "1")
     monkeypatch.setenv("AGENT_TIME_BUDGET", "0")
-    bad = use(("attention", {**ATTENTION, "pollutant": "dust"}))
-    bd = FakeBedrock(bad, bad)
-    out = run(pgdb, bd, "먼지 초과")
-    assert len(bd.calls) == 1 and out["status"] == "partial"
+    bd = OrchBedrock(data=[[q("find", query="가나에너지")], [q("site_view", name="가나에너지(주)")]])
+    out = run(pgdb, bd, "가나에너지 굴뚝들 지금 비교")
+    assert len(bd.calls) == 1 and out["status"] == "partial"  # find 뒤 한 번 더 고르기도 시간 상한이면 부르지 않는다
     assert any(s["stage"] == "시간 상한" for s in out["trace"]["steps"])
 
 

@@ -99,7 +99,7 @@ def test_cause_shows_top3_as_candidates_and_keeps_unknown_feature_names(pgdb):
 def test_cause_without_explanation_falls_back_to_rule(pgdb):
     _seed(pgdb, explain=False)
     r = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S1:1", "pollutant": "nox", "view": "cause"})
-    assert r.status == "ok" and r.summary["has_explanation"] is False and "모델 설명이 없어 규칙 판정 이유만" in render(r)
+    assert r.status == "ok" and r.summary["has_explanation"] is False and "규칙 판정 이유만" in render(r)
 
 
 def test_no_decisions_yet_is_empty_with_reason(pgdb):
@@ -200,7 +200,7 @@ def test_free_input_decision_cause_answers_from_the_table_with_one_model_call(pg
     _seed(pgdb)
     bd = FakeBedrock(use(("decision_status", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "nox", "view": "cause"})))
     out = ask(AskInput(message="가나에너지 1번 굴뚝 왜 경고야?", sub="test-sub"), db=pgdb, bedrock=bd, now=NOW, favorites=[], guardrail=None)
-    assert "최근 3시간 최고 비율 95%" in out["text"] and "근거 후보" in out["text"] and "판정 기준입니다" in out["text"]
+    assert "최근 3시간 최고 비율 95%" in out["text"] and "근거 후보" in out["text"] and "판정 기준(" in out["text"]
     assert len(bd.calls) == 1  # 결과가 정상이면 모델을 다시 부르지 않는다
 
 

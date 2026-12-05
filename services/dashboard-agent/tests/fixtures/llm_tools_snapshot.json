@@ -1484,6 +1484,13 @@
     "json": {
      "additionalProperties": false,
      "properties": {
+      "docs": {
+       "description": "[문서 목록]이 있으면 그 id 1~3개(답할 문서). 없으면 비운다.",
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
       "pollutant": {
        "description": "특정 물질에 관한 것일 때만.",
        "enum": [

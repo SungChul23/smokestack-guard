@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import time
 from datetime import datetime
-from types import SimpleNamespace
 
 import pytest
 
-from app import compose as cp
 from app.tools.core import PeriodError, resolve_period
 from tests.test_chat import FakeBedrock, run, say, use
 
@@ -39,22 +36,25 @@ def test_then_picks_the_nth_row_and_carries_period(pgdb, monkeypatch):
 
 def test_then_is_skipped_when_the_list_has_no_such_row(pgdb, monkeypatch):
     monkeypatch.setenv("AGENT_COMPOSE", "0")
+    from app.chat import CHAIN_FAIL
+
     out = run(pgdb, FakeBedrock(use(("rank", {**RANK1, "then": {"tool": "trend", "pick": 3}}))), "3위 추이")
-    assert len(out["results"]) == 1 and "건너뜀" in stages(out)["이어 보기"]
+    assert out["results"] == [] and out["status"] == "apology" and out["text"] == CHAIN_FAIL  # 연계가 끊기면 앞 결과(순위)도 빼고 사과 한 번(12-06)
 
 
-def test_then_on_a_tool_that_cannot_chain_is_rejected_and_retried(pgdb):
+def test_then_on_a_tool_that_cannot_chain_is_rejected_with_an_apology(pgdb):
     bd = FakeBedrock(use(("value", {"scope": "stack_named", "name": "가나에너지 1번", "then": {"tool": "trend"}})), use(("value", {"scope": "stack_named", "name": "가나에너지 1번"})))
     out = run(pgdb, bd, "가나에너지 1번 값")
-    assert len(bd.calls) == 2 and out["status"] == "ok"
+    assert len(bd.calls) == 1 and out["status"] == "apology"
     assert any(s["stage"] == "호출 검사" and "then" in s["detail"] for s in out["trace"]["steps"])
 
 
-def test_then_result_feeds_the_lead_when_both_are_ok(pgdb):
+def test_then_result_is_shown_without_a_summary_on_top(pgdb):
+    """맨 위 연결 요약은 쓰지 않는다(12-05: 쓸데없는 요약). 두 결과를 이어 보이고 모델은 한 번만 부른다."""
     bd = FakeBedrock(use(("rank", {**RANK1, "then": {"tool": "margin"}})), say("짧음"))
     out = run(pgdb, bd, "어제 1위 굴뚝 기준까지 여유")
-    assert len(bd.calls) == 2 and out["lead"]["by"] == "template"  # 두 결과가 정상 → 연결 요약을 시도(여기서는 짧아서 코드 틀)
-    assert "Bedrock 2회" in stages(out)["요약"]
+    assert len(bd.calls) == 1 and "lead" not in out and len(out["results"]) == 2 and not out["text"].startswith("질문하신")
+    assert "Bedrock 1회" in stages(out)["요약"]
 
 
 # ── 상대 날짜 ──────────────────────────────────────────────────
@@ -89,50 +89,15 @@ def test_future_or_malformed_date_is_refused():
     assert resolve_period("date", now, None, "2026-11-03").label == "2026-11-03(화) 하루"
 
 
-# ── 연결 요약: 법령은 첫 문단만, 조건은 통째로 ───────────────────
-HEAD = "결함 등으로 배출허용기준을 넘으면 먼저 개선명령을 받습니다. 정상 측정된 30분 평균치가 연속 3회 이상 또는 1주 8회 이상 기준을 넘을 때 처분 대상이 됩니다."
-LAW = HEAD + "\n- 개선명령을 받으면 15일 이내에 개선계획서를 내야 합니다. (시행령 제21조제1항)"
-DATA = "가나에너지(주) 굴뚝 1\nNOx의 2026-11-11 하루 최댓값은 60.00 ppm입니다."
-
-
-def law_check(lead):
-    return cp.verify(lead, "초과면 처분은?", DATA, "", [], [HEAD], LAW)
-
-
-def test_law_condition_must_be_carried_whole():
-    part = "가나에너지(주) 굴뚝 1의 어제 최댓값은 60.00 ppm입니다. 30분 평균치가 연속 3회 이상 넘으면 처분 대상이 될 수 있으니 아래 조문과 관할 기관에서 확인하세요."
-    assert any("일부만" in e for e in law_check(part))
-    whole = part.replace("연속 3회 이상 넘으면", "연속 3회 이상 또는 1주 8회 이상 넘으면")
-    assert law_check(whole) == []
-
-
-def test_law_detail_numbers_stay_in_the_quoted_list():
-    lead = "가나에너지(주) 굴뚝 1의 어제 최댓값은 60.00 ppm입니다. 개선명령을 받으면 15일 이내에 계획서를 내야 할 수 있으니 아래 조문을 참고하세요."
-    assert any("15일" in e for e in law_check(lead))
-
-
-def test_slow_lead_falls_back_to_template(monkeypatch):
-    monkeypatch.setenv("AGENT_COMPOSE_TIMEOUT", "0.05")
-
-    class Slow:
-        def converse(self, **kw):
-            time.sleep(0.5)
-            return say("가나에너지(주) 굴뚝 1의 값은 아래와 같습니다. 자세한 것은 아래 표에서 확인하세요.")
-
-    monkeypatch.setattr(cp, "material", lambda q, rs: ("질문", "", "", [], ""))
-    c = cp.compose(Slow(), "m", "질문", [SimpleNamespace(title="가", tool="x"), SimpleNamespace(title="나", tool="y")])
-    assert c.by == "template" and c.errors == ["시간 초과"]
-
-
 # ── 질의 기록: 이 질문의 Bedrock 호출 전부(purpose) ─────────────
 def test_ledger_lists_every_bedrock_call_by_purpose(pgdb):
     from tests.test_chat import FakeGuardrail
 
     two = use(("value", {"scope": "stack_named", "name": "가나에너지 1번", "pollutant": "nox"}), ("value", {"scope": "stack_named", "name": "가나에너지 1번", "pollutant": "sox"}))
-    out = run(pgdb, FakeBedrock(two, say("가나에너지(주) 굴뚝 1의 값은 아래와 같습니다. 자세한 것은 아래 표에서 확인하세요.")), "NOx랑 SOx", guardrail=FakeGuardrail())
+    out = run(pgdb, FakeBedrock(two), "NOx랑 SOx", guardrail=FakeGuardrail())
     purposes = [c["purpose"] for c in out["_ledger"]["calls"]]
-    assert purposes == ["tool_choice", "compose", "guardrail_input", "guardrail_output"]
-    assert out["_ledger"]["tokens"]["in"] == 200  # 도구 고르기 100 + 연결 요약 100(가짜 모델)
+    assert purposes == ["tool_choice", "guardrail_input"]  # 연결 요약 호출은 없다(12-05). 코드 문장이라 출력 가드레일도 건너뛴다
+    assert out["_ledger"]["tokens"]["in"] == 100
 
 
 def test_law_usage_counts_retrieve_summary_and_guardrail():

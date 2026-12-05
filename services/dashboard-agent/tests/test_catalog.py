@@ -153,6 +153,7 @@ def test_llm_tool_list_unchanged():
     # 2026-12-05 갱신: filter에 region_not과 예시, hour_pattern 범위에 stack_named(재설계: 문구 규칙 대신 도구 설명 예시).
     # 2026-12-05 갱신: 이어 보기(then) 기간에 week, 집계에 median·stddev(측정: '그중 1위 굴뚝 지난 7일 추이'가 막힘).
     # 2026-12-05 갱신: hour_pattern(시간대별 패턴), value measure에 median·stddev, last_ok view(first), 세세한 기간·시각 칸(date_from·date_to·time_from·time_to).
+    # 2026-12-06 갱신: search_law에 docs(법령 Agent가 [문서 목록]에서 고른 문서 id, 검색 시험 20문항 19→23/32).
     # 도구 선택 정확도는 생성 문항으로 다시 재지 않는다 — 운영 질의 기록(spec 323)의 반응 신호로 본다.
     now = json.loads(json.dumps(build_tools(), ensure_ascii=False, sort_keys=True))
     before = json.loads((FIX / "llm_tools_snapshot.json").read_text(encoding="utf-8"))

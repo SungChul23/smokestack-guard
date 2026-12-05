@@ -391,22 +391,28 @@ def ask_agent(req: AskRequest, user: CurrentUser, conn: Annotated[object, Depend
     db = PsycopgDb(conn)
     favorites = _favorites(db, user)
     selected = (req.context.selectedTarget or "").strip() or None
-    history, memory, prev, opened, note = req.history[-6:], [], None, None, ""
+    opened, note, load = None, "", None
+    history = req.history[-6:]  # 로컬(기록 저장 꺼짐): 화면이 보낸 직전 턴
     if store_enabled(sub):
-        # 운영: 직전 대화는 서버 기록으로만 만든다(화면이 보낸 글은 버린다). 읽기가 실패하면 직전 대화 없이 답한다.
+        # 운영: 직전 대화는 서버 기록으로만 만든다(화면이 보낸 글은 버린다). 대화 열기는 막힌 질문도 기록하려고 먼저 하고,
+        # 맥락 읽기는 입력 가드·가드레일을 통과한 뒤에 한다(12-06). 읽기가 실패하면 직전 대화 없이 답한다.
         history = []
         opened = open_conversation(conn, sub, req.conversation_id)
-        got = load_context(conn, opened[0], opened[1], _now_kst().date()) if opened else None
-        seen_pairs: dict = {}
-        if got is None:
-            note = "대화 기록 읽기 실패 → 직전 대화 없이 답함"
-        else:
-            history, memory, prev, seen_pairs = got
-            note = f"서버 기록 {len(history)}턴" + (" · 새 대화" if opened[2] else "")
+        note = "새 대화" if opened and opened[2] else ""
+
+        def load() -> dict:
+            nonlocal note
+            got = load_context(conn, opened[0], opened[1], _now_kst().date()) if opened else None
+            if got is None:
+                note = "대화 기록 읽기 실패 → 직전 대화 없이 답함"
+                return {}
+            hist, memory, prev, seen_pairs = got
+            note = f"서버 기록 {len(hist)}턴" + (" · 새 대화" if opened[2] else "")
+            return {"history": hist, "memory": memory, "prev_target": prev, "shown_targets": seen_pairs}
+
     inp = AskInput(message=req.message, history=history, sub=sub, username=user.get("username"), selected=selected,
-                   selection_changed=req.context.selectionChanged, memory=memory, prev_target=prev, shown_targets=seen_pairs if store_enabled(sub) else {},
-                   prev_domain=(opened[1] or {}).get("last_domain") if opened else None)
-    out = ask(inp, db=db, bedrock=bedrock, now=_now_kst(), favorites=favorites, guardrail=get_guardrail(), docs=get_docsearch(), model_id="local-bridge" if os.environ.get("AGENT_LOCAL_BRIDGE_DIR") else (os.environ.get("AGENT_MODEL_ID") or "global.anthropic.claude-haiku-4-5-20251001-v1:0"))
+                   selection_changed=req.context.selectionChanged, prev_domain=(opened[1] or {}).get("last_domain") if opened else None)
+    out = ask(inp, db=db, bedrock=bedrock, now=_now_kst(), favorites=favorites, guardrail=get_guardrail(), docs=get_docsearch(), load=load, model_id="local-bridge" if os.environ.get("AGENT_LOCAL_BRIDGE_DIR") else (os.environ.get("AGENT_MODEL_ID") or "global.anthropic.claude-haiku-4-5-20251001-v1:0"))
     ledger = out.pop("_ledger", {}) or {}
     if opened:
         cid, state, _ = opened

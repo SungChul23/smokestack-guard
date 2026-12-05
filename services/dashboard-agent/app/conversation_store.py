@@ -21,7 +21,7 @@ from app.guard import mask_pii
 SHOWN_MAX = 10
 RECENT_MAX = 5
 SEEN_ORDER_MAX = 8
-HISTORY_TURNS = 3
+HISTORY_TURNS = 10  # 맥락 D(12-05): 직전 3턴 원문 + 그 앞 7턴 한 줄 흐름
 TITLE_CHARS = 60
 LOCAL_SUBS = {"", "local-dev"}
 _VALUE_KEYS = ("value", "score", "ratio_pct", "pct", "max", "mean", "last", "rate")
@@ -224,6 +224,9 @@ def load_context(conn: Any, conversation_id: str, state: dict, today: Any = None
             items = " / ".join(f"{x['rank']}. {x['label']}" for x in tb.get("items") or [])
             lines.append(f"[다시 본 표 {i}] {tb.get('title') or ''} · {tb.get('as_of') or '-'} 기준 · {items or '굴뚝 목록이 아닌 표'}")
             pairs.update({"".join(str(x["label"]).split()): x["target"] for x in tb.get("items") or [] if x.get("target")})
+    for t in state.get("seen_order") or []:  # 본 순서의 대상도 짝으로(번호표·정확 매칭, 12-05)
+        if t.get("id") and t.get("label"):
+            pairs.setdefault("".join(str(t["label"]).split()), str(t["id"]))
     prev = (str(last["id"]), last["label"]) if last.get("id") and last.get("label") else None  # 굴뚝('사업장:번호')·사업장(id) 모두
     return history, lines, prev, pairs
 

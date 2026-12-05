@@ -181,6 +181,7 @@ def build_tools() -> list[dict[str, Any]]:
                 "properties": {
                     "query": {"type": "string", "description": "찾을 내용을 한국어 구로. 상황은 법령·고시 용어로 바꾼다(핵심 명사는 사용자 말 그대로 두고 처분·의무·기한·신고 같은 말을 더한다). 사용자가 말하지 않은 조항 번호·수치는 넣지 않는다. 예: 배출허용기준, 측정기기 고장 처분, 정도검사 주기"},
                     "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "특정 물질에 관한 것일 때만."},
+                    "docs": {"type": "array", "items": {"type": "string"}, "description": "[문서 목록]이 있으면 그 id 1~3개(답할 문서). 없으면 비운다."},
                 },
                 "required": ["query"],
                 "additionalProperties": False,
@@ -273,6 +274,19 @@ def validate_call(tool: str, args: dict[str, Any]) -> list[str]:
         p = props.get(k)
         if k == "then" and p:
             problems += [f"then.{x}" for x in _then_problems(v)]
+            continue
+        if p and p.get("type") == "object" and p.get("properties"):  # 안쪽 칸도 정의대로(12-05: strict tool use는 칸 48개로 Bedrock 한도 24 초과라 코드로 같은 검사)
+            if not isinstance(v, dict):
+                problems.append(f"{k}는 객체여야 함")
+                continue
+            inner = p["properties"]
+            problems += [f"{k}.{x}는 없는 칸(허용: {', '.join(inner)})" for x in v if x not in inner]
+            for x, xv in v.items():
+                q = inner.get(x) or {}
+                if "enum" in q and xv not in q["enum"]:
+                    problems.append(f"{k}.{x}={xv!r}은 허용 값이 아님(허용: {', '.join(map(str, q['enum']))})")
+                elif q.get("type") == "number" and (isinstance(xv, bool) or not isinstance(xv, (int, float))):
+                    problems.append(f"{k}.{x}={xv!r}은 숫자가 아님")
             continue
         if p and "enum" in p and v not in p["enum"]:
             problems.append(f"{k}={v!r}은 허용 값이 아님(허용: {', '.join(map(str, p['enum']))})")

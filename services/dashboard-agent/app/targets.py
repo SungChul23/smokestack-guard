@@ -69,8 +69,12 @@ class Known(dict):
 
     @classmethod
     def build(cls, db: Any, history: list, prev_target: tuple[str, str] | None = None, extra: dict[str, str] | None = None) -> Known:
-        """직전 대화의 호출 대상(target)과 기록의 '보여 준 대상'(shown_targets), 서버 기록의 [직전 대상], 다시 본 표의 짝."""
+        """직전 대화의 호출 대상(target)과 기록의 '보여 준 대상'(shown_targets), 서버 기록의 [직전 대상], 다시 본 표의 짝.
+        번호표(T1·T2…, refs)도 짝에 넣는다: 모델이 name에 번호만 써도 그 대상이다(12-05: 이름을 바꿔 써서 짝이 안 맞던 것)."""
         k = cls()
+        for ref, target, _label in refs(db, history, prev_target, extra):
+            k[norm(ref)] = target
+            k[norm(ref).lower()] = target
         for h in history or []:
             if not isinstance(h, dict):
                 continue
@@ -83,6 +87,41 @@ class Known(dict):
             k.add(prev_target[1], prev_target[0])
         k.update(extra or {})
         return k
+
+
+REFS_MAX = 20
+
+
+def refs(db: Any, history: list, prev_target: tuple[str, str] | None = None, extra: dict[str, str] | None = None) -> list[tuple[str, str, str]]:
+    """대화에 나온 대상의 번호표 [(T1, 대상 id, 정식 이름)]: 오래된 것부터(직전 대화의 호출 대상·보여 준 대상 → 다시 본 표·본 순서 → 직전 대상).
+    같은 입력이면 같은 번호다(맥락에 보이는 번호와 실행 때 찾는 번호가 같아야 한다). 많으면 최근 REFS_MAX개."""
+    ids: list[str] = []
+    for h in history or []:
+        if not isinstance(h, dict):
+            continue
+        t = str((h.get("args") or {}).get("target") or "")
+        ids += [t] if t else []
+        ids += [str(v) for v in (h.get("shown_targets") or {}).values() if v]
+    ids += [str(v) for v in (extra or {}).values() if v]
+    if prev_target:
+        ids.append(str(prev_target[0]))
+    uniq = list(dict.fromkeys(i for i in ids if i))[-REFS_MAX:]
+    out = []
+    for i, t in enumerate(uniq, 1):
+        label = label_of(db, t)
+        if label:
+            out.append((f"T{i}", t, label))
+    return out
+
+
+def refs_line(db: Any, history: list, prev_target: tuple[str, str] | None = None, extra: dict[str, str] | None = None) -> str:
+    """모델 맥락의 [대상 번호] 한 줄. 대상이 없으면 빈 글."""
+    rs = refs(db, history, prev_target, extra)
+    if not rs:
+        return ""
+    last = str(prev_target[0]) if prev_target else ""
+    body = " / ".join(f"{r} {label}" + (" (직전)" if t == last else "") for r, t, label in rs)
+    return f"[대상 번호] 대화에 나온 대상을 가리키면 name에 번호만 쓴다(예: T1). {body}"
 
 
 def pin(args: dict[str, Any], known: Known) -> str | None:

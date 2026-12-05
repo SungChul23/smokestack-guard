@@ -97,7 +97,7 @@ def test_fixed_plan_only_for_vague_whole_status():
 
 def test_every_call_is_at_most_about_a_tenth_of_the_single_prompt():
     sizes = size_report()
-    assert sizes["supervisor"] < BASE * 0.02 and sizes["law"] < BASE * 0.03
+    assert sizes["supervisor"] < BASE * 0.02 and sizes["law"] < BASE * 0.10  # 12-06: 법령 Agent에 [문서 목록](41개, 약 2.4천 자, 캐시) — 사용자 말과 법령 말이 달라 문서를 고르게 했다
     assert max(sizes["data"], sizes["decision"]) < BASE * 0.18 and sizes["general"] < BASE * 0.20  # research 11 R2: 10~12% → 12-04 운영 보강 13~14% → 12-05 카드 전용 기능 10개 열기 17~19%
 
 
@@ -130,7 +130,7 @@ def test_data_question_goes_to_data_agent_with_one_small_tool(pgdb, orch_on):
     bd = OrchBedrock(data=[[q("attention", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "어제 NOx 초과한 곳")
     who, kw = bd.calls[0]
-    assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["q", "request_form", "cannot", "last_basis", "pass"]
+    assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["q", "again", "request_form", "cannot", "last_basis", "pass"]
     assert out["status"] == "ok" and "허용기준을 넘은 굴뚝은 1곳입니다" in out["text"]
     assert out["plan"]["card"] == "attention" and out["orch"] == {"domains": ["data"], "by": "code", "passed": False, "steps": 1}
     assert [c.get("stage") for c in out["_ledger"]["calls"] if c.get("purpose") == "tool_choice"] == ["data"]
@@ -149,16 +149,21 @@ def test_unknown_words_use_the_short_route_call_then_the_agent(pgdb, orch_on):
     assert len(bd.calls[0][1]["toolConfig"]["tools"]) == 2  # route 하나 + 캐시 표시
 
 
-def test_route_failure_falls_back_to_general_agent(pgdb, orch_on):
+def test_route_failure_ends_with_the_model_down_message(pgdb, orch_on):
+    """12-06: Supervisor 호출 예외는 일반 Agent로 넘기지 않고(Bedrock 더 안 부름) 짧은 안내로 끝낸다."""
+    from app.chat import MODEL_DOWN
+
     bd = OrchBedrock(route=TimeoutError("read timeout"), general=[[q("attention", condition="exceed")]])
     out = run(pgdb, bd, "음 그거 좀")
-    assert who(bd) == ["route", "general"] and out["orch"]["by"] == "fallback" and out["status"] == "ok"
+    assert who(bd) == ["route"] and out["status"] == "unavailable" and out["text"] == MODEL_DOWN
 
 
-def test_pass_goes_to_general_once(pgdb, orch_on):
+def test_pass_ends_with_the_unclear_sentence_without_the_general_agent(pgdb, orch_on):
+    from app.chat import CANNOT_TEXT
+
     bd = OrchBedrock(law=[[tu("pass")]], general=[[q("attention", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "규정상 그거 어떻게 해")
-    assert who(bd) == ["law", "general"] and out["orch"]["passed"] is True and out["plan"]["card"] == "attention"
+    assert who(bd) == ["law"] and out["orch"]["passed"] is True and out["text"] == CANNOT_TEXT["unclear"]
 
 
 def test_mixed_question_runs_both_agents_and_answers_both(pgdb, orch_on):
@@ -177,12 +182,12 @@ def test_find_result_gets_one_more_pick_from_the_same_agent(pgdb, orch_on):
     assert "한 번 더 고르기" in [s["stage"] for s in out["trace"]["steps"]]
 
 
-def test_bad_call_is_sent_back_to_the_agent_that_made_it(pgdb, orch_on):
+def test_bad_call_is_an_apology_without_sending_it_back(pgdb, orch_on):
+    from app.chat import APOLOGY
+
     bd = OrchBedrock(data=[[q("attention", condition="warning")], [q("attention", condition="exceed")]])
     out = run(pgdb, bd, "초과한 곳")
-    assert who(bd) == ["data", "data"]
-    fb = bd.calls[1][1]["messages"][-1]["content"][0]["toolResult"]
-    assert fb["toolUseId"] == "attention0" and fb["status"] == "error" and out["status"] == "ok"
+    assert who(bd) == ["data"] and out["status"] == "apology" and out["text"] == APOLOGY
 
 
 def test_video_is_isolated_and_ready_later(pgdb, orch_on):
@@ -244,11 +249,15 @@ def test_activity_log_has_orch_and_cost_estimate(pgdb, orch_on, caplog):
     assert line["cost_usd_est"] == round((50 * 1.0 + 5 * 5.0) / 1_000_000, 6)  # 가짜 모델: 호출 1회 입력 50·출력 5 토큰
 
 
-def test_forecast_on_one_stack_becomes_decision_status():
+def test_normalize_does_not_change_the_tool_the_model_chose():
+    """12-05: 코드가 모델의 도구를 바꾸지 않는다(예전: 굴뚝 이름이 있는 forecast → decision_status). 이름 별칭(first_seen)과 '최근 N일'만 옮긴다."""
     now = datetime(2026, 12, 4, 15, 0)
-    c = normalize({"tool": "forecast", "args": {"name": "한국지역난방공사 청주지사 굴뚝 4", "pollutant": "nox", "top_n": 10}}, now)
-    assert c["tool"] == "decision_status" and c["args"]["name"].endswith("굴뚝 4") and "top_n" not in c["args"]
-    assert normalize({"tool": "forecast", "args": {"region": "경기"}}, now)["tool"] == "forecast"
+    assert normalize({"tool": "forecast", "args": {"name": "한국지역난방공사 청주지사 굴뚝 4", "pollutant": "nox"}}, now)["tool"] == "forecast"
+    first = normalize({"tool": "first_seen", "args": {"name": "사아정유"}}, now)
+    assert first["tool"] == "last_ok" and first["args"]["view"] == "first"
+    four = normalize({"tool": "value", "args": {"name": "가나에너지 1번", "days": 4, "measure": "max"}}, now)
+    assert (four["args"]["date_from"], four["args"]["date_to"]) == ("2026-12-01", "2026-12-04") and "period" not in four["args"]
+    assert normalize({"tool": "margin", "args": {"name": "가나에너지 1번", "days": 4}}, now)["args"]["period"] == "week"  # 날짜 범위를 못 받는 도구는 덮는 기간
 
 
 def test_a_form_from_one_agent_is_dropped_when_another_agent_answers(pgdb, orch_on):
@@ -275,12 +284,14 @@ def test_card_plan_for_decision_maps_view_to_the_right_card():
 
 
 def test_a_quiet_pass_does_not_call_general_when_another_agent_answered(pgdb, orch_on):
+    from app.chat import CANNOT_TEXT
+
     bd = OrchBedrock(law=[[tu("search_law", query="배출허용기준 초과 시 조치")]], data=[[tu("pass")]])
     out = run(pgdb, bd, "초과하면 뭘 해야 해?")
     assert "general" not in who(bd) and out["orch"]["passed"] is False
     bd2 = OrchBedrock(law=[[tu("pass")]], data=[[tu("pass")]], general=[[q("attention", condition="exceed")]])
     out2 = run(pgdb, bd2, "초과하면 뭘 해야 해?")
-    assert who(bd2).count("general") == 1 and out2["orch"]["passed"] is True
+    assert "general" not in who(bd2) and out2["orch"]["passed"] is True and out2["text"] == CANNOT_TEXT["unclear"]
 
 
 def test_slow_query_is_cut_with_a_friendly_message():

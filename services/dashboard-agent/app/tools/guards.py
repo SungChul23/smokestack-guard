@@ -39,13 +39,6 @@ NO_TOOL_DATA_PROBLEM = (
     "도구 없이 측정값·시각을 말했거나 직전 대화의 값을 되풀이했습니다. 값은 직전 대화에 있어도 말하지 말고, "
     "해당 도구를 불러 새로 조회하십시오(직전 대화는 대상·기간·물질을 알아내는 데만 씁니다). 맞는 도구가 없으면 이유만 짧게 말하십시오."
 )
-# 이름이 정해진 조회를 find로 먼저 찾으려는 호출(이름 해석은 시스템이 한다). 조회 단어는 있고 '찾아·어디·목록' 같은 찾기 단어는 없을 때만 되돌린다.
-DATA_CUES = re.compile(r"값|추이|평균|최댓값|최솟값|최고|최저|여유|수신|비어|결측|순위|상태|요약|지난달|어제|오늘|최근|얼마|몇|전부|전체|정보|어때|괜찮|상황|현황")
-FIND_CUES = re.compile(r"찾|어디|위치|주소|어떤|무슨|목록|뭐 있|뭐가 있")
-FIND_FIRST_PROBLEM = (
-    "이름이 정해진 조회는 find로 먼저 찾지 말고, 값·추이·여유 등은 해당 도구(value·trend·margin·last_ok·gaps·stack_summary)의 name 칸에, "
-    "사업장 굴뚝 전부는 site_view(scope=site_named)에 사용자가 말한 이름을 그대로 넣어 바로 부르십시오(이름 해석은 시스템이 합니다)."
-)
 NORM_PROBLEM = (
     "해야 할 일·허용 여부·받는 처분·기한을 묻는 질문에 도구 없이 글로 답했습니다. 범위 밖이나 준비 중이라고 미리 거절하지 말고 "
     "search_law를 부르십시오(문서에 근거가 없으면 검색 결과가 그렇게 알려 줍니다). query는 상황을 법령·고시 용어로 바꾼 한국어 구로 만드십시오."
@@ -71,8 +64,6 @@ def check_calls(calls: list[dict[str, Any]], question: str = "", text: str = "")
     for c in calls:
         tool, args = c["tool"], c.get("args") or {}
         problems += [f"{tool}: {p}" for p in validate_call(tool, args)]
-        if tool == "find" and question and DATA_CUES.search(question) and not FIND_CUES.search(question):
-            problems.append(FIND_FIRST_PROBLEM)
         if tool == "request_form":
             card, missing = str(args.get("card") or ""), list(args.get("missing") or [])
             if pointless_form(card, missing):

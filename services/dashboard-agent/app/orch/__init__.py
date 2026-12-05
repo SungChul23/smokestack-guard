@@ -8,5 +8,10 @@ Agent는 도구만 고르고, 고른 호출은 기존 도구 이름·칸으로 �
 import os
 
 
+def open_mode() -> bool:
+    """진단 시험 전용(12-05, AGENT_OPEN=1): 분야 나누기·코드 보정·맥락 자르기를 끄고 일반 Agent(도구 전체)에게 그대로 맡긴다. 운영에서는 켜지 않는다."""
+    return os.environ.get("AGENT_OPEN") == "1"
+
+
 def enabled() -> bool:
     return os.environ.get("AGENT_ORCH", "1") != "0"

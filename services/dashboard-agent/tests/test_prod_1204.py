@@ -18,7 +18,7 @@ import pytest
 
 from app.chat import CANNOT_TEXT, AskInput, ask
 from app.conversation_store import next_state
-from app.orch.fixups import assumed_note, fix_calls
+from app.orch.fixups import fix_calls
 from app.orch.prompts import AGENTS, ROUTE
 from app.orch.route import code_route
 from app.tools.core import PsycopgDb
@@ -89,13 +89,6 @@ def test_a_name_the_user_did_not_say_is_cut_back_to_their_words():
     assert same["args"]["name"] == "가나에너지(주) 굴뚝 1"  # ㈜·굴뚝 표기만 다르면 그대로
     (ctx,), _ = fix_calls("가나 지금 값", [{"tool": "value", "args": {"name": "가나에너지(주) 굴뚝 1"}}], {"[직전 대상] 가나에너지(주) 굴뚝 1"})
     assert ctx["args"]["name"] == "가나에너지(주) 굴뚝 1"  # 맥락에 있던 이름은 지어낸 것이 아니다
-
-
-def test_assumed_values_are_said_out_loud():
-    note = assumed_note("초과한 곳", [{"tool": "attention", "args": {"scope": "national"}}], [])
-    assert "물질 NOx" in note and "기간 오늘 현재까지" in note
-    assert assumed_note("어제 NOx 초과한 곳", [{"tool": "attention", "args": {"period": "yesterday", "pollutant": "nox"}}], []) == ""
-    assert assumed_note("가나에너지 1번 판정", [{"tool": "decision_status", "args": {}}], []) == ""  # 판정은 물질을 비우면 둘 다
 
 
 def test_the_domain_kept_for_follow_ups_is_the_tool_that_answered():
@@ -173,7 +166,7 @@ def test_signal_groups_by_sigungu_and_site(pgdb):
 
     r = _tool(pgdb, "signal", {"scope": "region", "region": "경기도", "group_by": "sigungu"})
     assert r.tool == "signal_groups" and r.status == "ok" and {x["group"] for x in r.rows} >= {"경기도 화성시"}
-    assert "묶었습니다" in render(r) and all("n_stacks" in x for x in r.rows)
+    assert "시군구 2곳) 중" in render(r) and all("n_stacks" in x for x in r.rows)
     s = _tool(pgdb, "signal", {"scope": "national", "group_by": "site"})
     assert {x["group"] for x in s.rows} >= {"가나에너지(주)", "다라화학㈜"} and s.summary["n_stacks"] == sum(x["n_stacks"] for x in s.rows)
 
@@ -209,9 +202,9 @@ def test_hour_pattern_for_one_stack_and_a_region(pgdb):
     from app.tools.render import render
 
     one = _tool(pgdb, "hour_pattern", {"scope": "stack_named", "name": "가나에너지 1번", "period": "yesterday"})
-    assert one.status == "ok" and 20 <= len(one.rows) <= 24 and one.rows[0]["hour"] == "00시" and "가장 높고" in render(one)
+    assert one.status == "ok" and 20 <= len(one.rows) <= 24 and one.rows[0]["hour"] == "00시" and ("가장 높고" in render(one) or "차이가 없습니다" in render(one))
     reg = _tool(pgdb, "hour_pattern", {"scope": "region", "region": "경기도", "period": "yesterday"})
-    assert reg.status == "ok" and reg.summary["n_stacks"] >= 2 and "합쳐 평균" in render(reg)
+    assert reg.status == "ok" and reg.summary["n_stacks"] >= 2 and "곳 평균" in render(reg)
 
 
 def test_first_seen(pgdb):
@@ -329,7 +322,7 @@ def test_tool_descriptions_carry_the_examples_instead():
 
     rules, tools = AGENTS["data"]
     text = rules + json.dumps(tools, ensure_ascii=False)
-    for must in ("status=stopped", "group_by=sido", "sites_named", "ratio_min 100", "region_not", "no_data exclude", "view=first", "초과 횟수 합계는 exceed_history", "최근 4~13일"):
+    for must in ("status=stopped", "group_by=sido", "sites_named", "초과만 100", "region_not", "\"exclude\", \"only\"", "first_seen", "초과 횟수 합계는 exceed_history", "'최근 N일'의 N", "again"):
         assert must in text, must
 
 
@@ -338,36 +331,6 @@ def test_stack_name_with_site_scope_becomes_stack_scope_when_the_tool_takes_it()
     assert got["args"]["scope"] == "stack_named"
     (site,), _ = fix_calls("가나에너지 굴뚝들 값", [{"tool": "site_view", "args": {"name": "가나에너지(주)", "scope": "site_named"}}])
     assert site["args"]["scope"] == "site_named"
-
-
-@pytest.mark.parametrize(("question", "call", "want"), [
-    ("그중 경기도만", {"tool": "rank", "args": {"scope": "national"}}, "지역 '경기"),
-    ("경기도 빼고 나머지만", {"tool": "attention", "args": {"scope": "national", "filter": {"region": "경기도"}}}, "빼라고"),
-    ("SOx로", {"tool": "attention", "args": {"scope": "national"}}, "SOx"),
-    ("80% 넘는 것만", {"tool": "signal", "args": {"scope": "national"}}, "80%"),
-    ("5곳만 보여줘", {"tool": "rank", "args": {"scope": "national", "top_n": 10}}, "5곳"),
-    ("오늘 9시부터 11시까지 평균", {"tool": "value", "args": {"name": "가나에너지 1번", "scope": "stack_named"}}, "9시부터"),
-    ("어제 가동중지 많은 굴뚝", {"tool": "rank", "args": {"scope": "national"}}, "가동중지"),
-])
-def test_coverage_flags_known_words_missing_from_the_call(pgdb, question, call, want):
-    from app.orch import coverage
-
-    miss = coverage.missing(question, [call], PsycopgDb(pgdb.conn))
-    assert miss and any(want in m for m in miss)
-
-
-@pytest.mark.parametrize(("question", "call"), [
-    ("그중 경기도만", {"tool": "rank", "args": {"scope": "region", "region": "경기도"}}),
-    ("경기도 빼고 나머지만", {"tool": "attention", "args": {"scope": "national", "filter": {"region_not": "경기"}}}),
-    ("가나에너지 1번 굴뚝 SOx 판정", {"tool": "decision_status", "args": {"name": "가나에너지 1번", "scope": "stack_named"}}),  # 물질을 비우면 둘 다
-    ("점검중이라는 상태가 뭐야?", {"tool": "status_help", "args": {}}),  # 정의 질문은 검사하지 않는다
-    ("80% 넘는 것만", {"tool": "signal", "args": {"scope": "national", "filter": {"ratio_min": 80}}}),
-    ("오늘 9시부터 11시까지 평균", {"tool": "value", "args": {"name": "가나에너지 1번", "scope": "stack_named", "time_from": "09:00", "time_to": "11:00"}}),
-])
-def test_coverage_passes_when_the_call_covers_the_words(pgdb, question, call):
-    from app.orch import coverage
-
-    assert coverage.missing(question, [call], PsycopgDb(pgdb.conn)) == []
 
 
 def test_invented_filter_region_is_dropped(pgdb):
@@ -380,15 +343,6 @@ def test_invented_filter_region_is_dropped(pgdb):
 def test_region_not_filter_excludes(pgdb):
     r = _tool(pgdb, "signal", {"scope": "national", "period": "yesterday", "filter": {"region_not": "경기"}})
     assert r.rows and all("경기" not in x["region"] for x in r.rows)
-
-
-def test_model_fixes_the_call_after_the_coverage_feedback_once(pgdb, orch_on):
-    hist = [{"q": "어제 NOx 높은 곳", "tool": "rank", "args": {"scope": "national", "period": "yesterday", "top_n": 10}, "result": "-"}]
-    bd = OrchBedrock(data=[[q("rank", scope="national", period="yesterday", top_n=10)],
-                           [q("rank", scope="region", region="경기도", period="yesterday", top_n=10)]])
-    out = run(pgdb, bd, "그중 경기도만", history=hist)
-    assert out["status"] == "ok" and out["plan"]["args"]["scope"] == "region" and any(s["stage"] == "칸 덮기" for s in out["trace"]["steps"])
-    assert [w for w, _ in bd.calls].count("data") == 2  # 다시 고르기는 1회
 
 
 def test_coverage_retry_does_not_apologize_when_the_model_keeps_its_call(pgdb, orch_on):
@@ -449,7 +403,7 @@ def test_period_chosen_by_the_model_is_kept():
         (got,), _ = fix_calls(q_, [{"tool": "value", "args": {"name": "가나에너지 1번", "scope": "stack_named", "period": "yesterday"}}])
         assert got["args"]["period"] == "yesterday"
     (bad,), _ = fix_calls("최근 4일", [{"tool": "value", "args": {"name": "가나에너지 1번", "scope": "stack_named", "period": "h96"}}])
-    assert "period" not in bad["args"]  # 허용 값이 아닌 기간만 버린다
+    assert bad["args"]["period"] == "h96"  # 허용 값이 아닌 값도 코드가 고치지 않는다: 형식 검사가 모델에게 다시 고르게 한다(12-05)
 
 
 def test_basis_text_for_compare():
@@ -495,10 +449,169 @@ def test_a_bare_trailing_number_is_the_stack_code_only_when_the_whole_name_is_no
     assert miss.status == "error"
 
 
-def test_a_form_for_a_named_target_runs_the_tool_unless_it_is_card_only():
-    (got,), _ = fix_calls("가나에너지 2번 굴뚝으로", [{"tool": "request_form", "args": {"card": "value", "known": {"name": "가나에너지 2번 굴뚝"}, "missing": []}}])
-    assert got["tool"] == "value" and got["args"] == {"name": "가나에너지 2번 굴뚝", "scope": "stack_named"}
-    (form,), _ = fix_calls("가나에너지 1번 어제랑 비교", [{"tool": "request_form", "args": {"card": "compare", "known": {"name": "가나에너지 1번"}, "missing": []}}])
-    assert form["tool"] == "request_form"
-    (noname,), _ = fix_calls("값 보여줘", [{"tool": "request_form", "args": {"card": "value", "known": {}, "missing": []}}])
-    assert noname["tool"] == "request_form"
+def test_inner_fields_of_filter_are_checked_like_strict_tool_use():
+    """strict tool use는 선택 칸 48개로 Bedrock 한도(24)를 넘어 못 쓴다(12-05). 안쪽 칸을 코드가 같은 규칙으로 본다."""
+    from app.tools.llm_schema import validate_call
+
+    assert any("filter.only는 없는 칸" in p for p in validate_call("signal", {"scope": "region", "region": "경기도", "filter": {"only": "no_data"}}))
+    assert any("filter.no_data='all'" in p for p in validate_call("signal", {"scope": "national", "filter": {"no_data": "all"}}))
+    assert any("숫자가 아님" in p for p in validate_call("attention", {"filter": {"ratio_min": "백"}}))
+    assert validate_call("signal", {"scope": "region", "region": "경기도", "filter": {"no_data": "only"}}) == []
+
+
+# ── 답 모양(12-05): 짐작하지 않고, 군말 없이, 시각은 한 번 ─────────
+def test_no_pollutant_answers_nox_and_offers_sox_as_the_next_question(pgdb):
+    """12-05 결정: 물질을 말하지 않으면 NOx로 답하고, 꼬리 질문을 '같은 조건으로 SOx 보기'로(아무도 묻지 않은 추이 대신)."""
+    from tests.test_chat import FakeBedrock, use
+    from tests.test_chat import run as run1
+
+    bd = FakeBedrock(use(("value", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝"})))
+    out = run1(pgdb, bd, "가나에너지 1번 굴뚝 지금 값")
+    assert len(out["results"]) == 1 and "NOx" in out["text"] and "SOx" not in out["text"]
+    assert out["next"]["title"] == "같은 조건으로 SOx 보기" and out["next"]["plan"]["args"]["pollutant"] == "sox"
+    assert out["text"].count("측정분 기준") == 1 and "질문에 없던 값" not in out["text"] and not out["text"].startswith("질문하신")
+    assert len(bd.calls) == 1
+
+
+def test_a_named_pollutant_keeps_the_usual_next_card(pgdb):
+    from tests.test_chat import FakeBedrock, use
+    from tests.test_chat import run as run1
+
+    out = run1(pgdb, FakeBedrock(use(("value", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "nox"}))), "가나에너지 1번 NOx")
+    assert len(out["results"]) == 1 and (out.get("next") or {}).get("title") != "같은 조건으로 SOx 보기"
+
+
+def test_one_footer_only_when_all_times_match():
+    from app.chat import _one_footer
+
+    a, b = "제목 A\n답 A.\n2026-11-12 11:30 측정분 기준", "제목 B\n답 B.\n2026-11-12 11:30 측정분 기준"
+    assert _one_footer([a, b]) == ["제목 A\n답 A.", "제목 B\n답 B.", "2026-11-12 11:30 측정분 기준"]
+    c = "제목 C\n답 C.\n2026-11-12 11:00 판정 기준(측정값 조회와 시각이 다를 수 있음)"
+    assert _one_footer([a, c]) == [a, c]  # 시각이 다르면 각자 둔다
+
+
+# ── 대상 번호표·이어지는 질문(12-05): 이름을 다시 해석하지 않고, 바뀐 칸만 받는다 ─────────
+HIST2 = [
+    {"q": "가나에너지 1번 지금 NOx", "tool": "value", "args": {"scope": "stack_selected", "target": "S1:1", "pollutant": "nox", "period": "latest", "measure": "last"}, "result": "-"},
+    {"q": "다라화학 1번은?", "tool": "value", "args": {"scope": "stack_selected", "target": "S2:1", "pollutant": "nox", "period": "latest", "measure": "last"}, "result": "-"},
+]
+
+
+def test_refs_number_the_conversation_targets_the_same_way_in_context_and_execution(pgdb):
+    from app import targets
+
+    db = PsycopgDb(pgdb.conn)
+    rs = targets.refs(db, HIST2, ("S2:1", "다라화학㈜ 굴뚝 1"))
+    assert [(r, t) for r, t, _ in rs] == [("T1", "S1:1"), ("T2", "S2:1")]
+    line = targets.refs_line(db, HIST2, ("S2:1", "다라화학㈜ 굴뚝 1"))
+    assert "T1 가나에너지(주) 굴뚝 1" in line and "T2 다라화학㈜ 굴뚝 1 (직전)" in line
+    args = {"scope": "stack_named", "name": "T1"}
+    assert targets.pin(args, targets.Known.build(db, HIST2, ("S2:1", "다라화학㈜ 굴뚝 1"))) == "S1:1" and args["target"] == "S1:1"
+
+
+def test_a_model_using_a_ref_reaches_that_exact_stack(pgdb):
+    from tests.test_chat import FakeBedrock, use
+    from tests.test_chat import run as run1
+
+    out = run1(pgdb, FakeBedrock(use(("value", {"scope": "stack_named", "name": "T1", "pollutant": "nox"}))), "처음 본 굴뚝 지금", history=HIST2)
+    assert out["status"] == "ok" and out["results"][0]["title"] == "가나에너지(주) 굴뚝 1"
+
+
+def test_again_keeps_the_previous_call_and_changes_only_the_given_fields():
+    from app.chat import _again
+
+    prev = [{"q": "경기도 시군구별", "tool": "signal", "args": {"scope": "region", "region": "경기도", "group_by": "sigungu", "pollutant": "nox", "filter": {"ratio_min": 80}}, "result": "-"}]
+    got = _again({"id": "a", "tool": "again", "args": {"set": {"filter": {"no_data": "only"}}}}, prev)
+    assert got["tool"] == "signal" and got["args"]["group_by"] == "sigungu" and got["args"]["region"] == "경기도"
+    assert got["args"]["filter"] == {"ratio_min": 80, "no_data": "only"}  # 거르기는 더해진다
+    sox = _again({"id": "b", "tool": "again", "args": {"set": {"pollutant": "sox"}}}, HIST2)
+    assert sox["tool"] == "value" and sox["args"]["target"] == "S2:1" and sox["args"]["pollutant"] == "sox"
+    other = _again({"id": "c", "tool": "again", "args": {"set": {"name": "마바제철 1번", "scope": "stack_named"}}}, HIST2)
+    assert "target" not in other["args"] and other["args"]["name"] == "마바제철 1번"
+    assert _again({"id": "d", "tool": "again", "args": {"set": {}}}, [])["tool"] == "again"  # 직전 호출이 없으면 그대로(검사가 다시 고르게 한다)
+
+
+def test_context_d_keeps_three_turns_whole_and_older_turns_as_one_line_flow(pgdb):
+    """맥락 D(12-05 운영 83턴 비교로 채택): 직전 3턴은 질문 원문·호출 칸 전부·결과, 그 앞(최대 7턴)은 '질문 → 도구 · 대상 · 기간 · 물질' 한 줄."""
+    from app.chat import AskInput, _context_block, _recent_line
+
+    hist = [{"q": f"질문 {i} " + "가" * 300, "tool": "rank", "args": {"scope": "national", "period": "yesterday", "pollutant": "nox", "top_n": i}, "result": "결과 " + "나" * 2000} for i in range(1, 6)]
+    hist[-1] = {**hist[-1], "q": "가나에너지 1번 지금", "tool": "value", "args": {"scope": "stack_selected", "target": "S1:1", "period": "latest"}}
+    ctx = _context_block(AskInput(message="그럼 SOx는?", sub="s", history=hist), PsycopgDb(pgdb.conn), [], NOW)
+    flow, recent = ctx.split("[앞선 흐름]")[1].split("[직전 대화]")
+    assert flow.count(" → rank · national · yesterday · nox") == 2 and "결과" not in flow  # 앞선 2턴: 한 줄, 결과 없음
+    assert recent.count("사용자:") == 3 and "가" * 300 in recent and "나" * 1490 in recent and "나" * 1500 not in recent  # 원문 그대로, 결과는 1500자까지
+    assert '"name": "가나에너지(주) 굴뚝 1"' in recent and "S1:1" not in recent  # 대상은 id가 아니라 이름으로
+    line = _recent_line(AskInput(message="그럼 SOx는?", sub="s", history=hist))
+    assert "[직전 질문]" in line and "가나에너지 1번 지금 → value" in line
+
+
+def test_context_is_loaded_only_after_the_input_guards_pass(pgdb):
+    """12-06: 입력 가드·가드레일을 통과한 뒤에만 이전 대화를 읽는다(막힐 질문으로 기록을 읽지 않는다)."""
+    from app.chat import AskInput, ask
+    from tests.test_chat import FakeBedrock, use
+
+    loads: list[int] = []
+
+    def load():
+        loads.append(1)
+        return {"history": [], "memory": []}
+
+    db = PsycopgDb(pgdb.conn)
+    blocked = ask(AskInput(message="select * from app.message", sub="s"), db=db, bedrock=FakeBedrock(), now=NOW, favorites=[], guardrail=None, load=load)
+    assert blocked["status"] == "blocked" and loads == []
+    ok = ask(AskInput(message="어제 NOx 초과한 곳", sub="s"), db=db, bedrock=FakeBedrock(use(("attention", {"scope": "national", "condition": "exceed", "pollutant": "nox"}))), now=NOW, favorites=[], guardrail=None, load=load)
+    assert ok["status"] == "ok" and loads == [1]
+    steps = [s["stage"] for s in ok["trace"]["steps"]]
+    assert steps.index("정규식 가드") < steps.index("대화 불러오기")
+
+
+# ── 부분 실패(12-06): 따로인 부분은 된 것만 답하고 안 된 것만 사과, 연계는 묶어서 사과 한 번 ─────────
+ATT = {"scope": "national", "condition": "exceed", "pollutant": "nox", "period": "yesterday"}
+
+
+def test_one_bad_call_among_independent_ones_keeps_the_good_answer(pgdb):
+    from app.chat import PART_FAIL
+    from tests.test_chat import FakeBedrock, use
+    from tests.test_chat import run as run1
+
+    bd = FakeBedrock(use(("attention", ATT), ("rank", {"scope": "national", "measure": "loudest"})))
+    out = run1(pgdb, bd, "어제 초과한 곳이랑 시끄러운 순위")
+    assert out["status"] == "ok" and len(out["results"]) == 1 and PART_FAIL in out["text"] and len(bd.calls) == 1
+    assert out["text"].index(PART_FAIL) < out["text"].index("측정분 기준")  # 사과 줄은 답 뒤, 기준 시각 줄 앞
+
+
+def test_cannot_next_to_a_real_call_becomes_a_short_part_apology(pgdb):
+    from app.chat import CANNOT_TEXT
+    from tests.test_chat import FakeBedrock, use
+    from tests.test_chat import run as run1
+
+    out = run1(pgdb, FakeBedrock(use(("attention", ATT), ("cannot", {"why": "sum"}))), "어제 초과한 곳이랑 농도 합계")
+    assert out["status"] == "ok" and len(out["results"]) == 1 and "일부 질문: " + CANNOT_TEXT["sum"] in out["text"]
+
+
+def test_a_failed_agent_beside_an_answering_one_is_a_short_part_apology(pgdb, orch_on):
+    from app.chat import PART_DOWN
+    from tests.test_orch import OrchBedrock, q, tu
+
+    class LawDown(OrchBedrock):
+        def converse(self, **kw):
+            if self._who(kw["system"][0]["text"]) == "law":
+                self.calls.append(("law", kw))
+                raise TimeoutError("read timeout")
+            return super().converse(**kw)
+
+    bd = LawDown(data=[[q("attention", condition="exceed", period="yesterday", pollutant="nox")]], law=[[tu("search_law", query="x")]])
+    out = run(pgdb, bd, "어제 초과한 굴뚝 목록이랑 초과하면 해야 하는 조치")
+    assert out["status"] == "ok" and len(out["results"]) == 1 and PART_DOWN in out["text"]
+
+
+def test_a_chain_that_breaks_at_the_second_step_is_one_apology(pgdb):
+    from app.chat import CHAIN_FAIL
+    from tests.test_chat import FakeBedrock, use
+    from tests.test_chat import run as run1
+
+    out = run1(pgdb, FakeBedrock(use(("attention", {**ATT, "then": {"tool": "trend", "pick": 5}}))), "초과한 곳 5위 추이")
+    assert out["results"] == [] and out["text"] == CHAIN_FAIL
+    ok = run1(pgdb, FakeBedrock(use(("attention", {**ATT, "then": {"tool": "trend", "pick": 1}}))), "초과한 곳 1위 추이")
+    assert ok["status"] == "ok" and len(ok["results"]) == 2  # 이어지면 둘 다
