@@ -79,6 +79,8 @@ def _num(row: dict) -> float | None:
         v = row.get(k)
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             return round(float(v), 2)
+    if any(k in row for k in _VALUE_KEYS):  # 값 칸은 있는데 비었다(미수신 등): 다른 숫자 열(사용 건수 0)을 값으로 보이지 않는다(12-05: 0.0)
+        return None
     for k, v in row.items():
         if isinstance(v, (int, float)) and not isinstance(v, bool) and k not in ("stack_code", "rank", "n", "n_ok", "n_rows"):
             return round(float(v), 2)
@@ -243,7 +245,10 @@ def next_state(state: dict, ev: dict, target: dict | None) -> dict:
     new = dict(state)
     args = (ev.get("plan") or {}).get("args") or {}
     new["last_tool"] = (ev.get("plan") or {}).get("card")
-    dom = [d for d in ((ev.get("orch") or {}).get("domains") or []) if d in ("data", "decision", "law")]
+    from app.orch.prompts import TOOL_DOMAIN
+
+    ran = TOOL_DOMAIN.get(str((ev.get("plan") or {}).get("card") or ""))  # 실제로 답한 도구의 분야(넘겨받은 일반 Agent가 답해도 그 분야, 12-04 운영)
+    dom = [ran] if ran else [d for d in ((ev.get("orch") or {}).get("domains") or []) if d in ("data", "decision", "law")]
     if dom:
         new["last_domain"] = dom[0]  # 분야 말 없는 이어지는 질문은 이 분야로(spec 326 FR-005)
     if args.get("period"):

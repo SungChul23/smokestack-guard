@@ -83,6 +83,8 @@ def run(pgdb, bd, message, **kw):
     ("수신 확인 방법 알려줘", None, ["data"], "code"),  # '방법'의 '법'은 법령이 아니다
     ("경고 났을 때 해야 할 일", None, ["law"], "code"),  # 경고가 났을 때의 의무는 법령(판정 조회가 아니다)
     ("대기환경보전법상 측정기 고장 신고 기한", None, ["law"], "code"),
+    ("예측값좀 알려줘", None, ["decision"], "code"),  # 12-04 운영: '값' 때문에 판정+데이터로 나뉨
+    ("가나에너지 1번 예상치랑 지금 값", None, ["decision", "data"], "code"),  # 진짜 측정값도 물으면 둘 다
 ])
 def test_code_route_table(question, prev, want, by):
     assert code_route(question, prev) == (want, by)
@@ -96,7 +98,7 @@ def test_fixed_plan_only_for_vague_whole_status():
 def test_every_call_is_at_most_about_a_tenth_of_the_single_prompt():
     sizes = size_report()
     assert sizes["supervisor"] < BASE * 0.02 and sizes["law"] < BASE * 0.03
-    assert max(sizes["data"], sizes["decision"]) < BASE * 0.11 and sizes["general"] < BASE * 0.13  # research 11 R2: 10~12%
+    assert max(sizes["data"], sizes["decision"]) < BASE * 0.18 and sizes["general"] < BASE * 0.20  # research 11 R2: 10~12% → 12-04 운영 보강 13~14% → 12-05 카드 전용 기능 10개 열기 17~19%
 
 
 def test_normalize_fills_scope_and_period_and_form_missing():
@@ -128,7 +130,7 @@ def test_data_question_goes_to_data_agent_with_one_small_tool(pgdb, orch_on):
     bd = OrchBedrock(data=[[q("attention", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "어제 NOx 초과한 곳")
     who, kw = bd.calls[0]
-    assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["q", "request_form", "pass"]
+    assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["q", "request_form", "cannot", "last_basis", "pass"]
     assert out["status"] == "ok" and "허용기준을 넘은 굴뚝은 1곳입니다" in out["text"]
     assert out["plan"]["card"] == "attention" and out["orch"] == {"domains": ["data"], "by": "code", "passed": False, "steps": 1}
     assert [c.get("stage") for c in out["_ledger"]["calls"] if c.get("purpose") == "tool_choice"] == ["data"]
@@ -217,17 +219,18 @@ def test_model_text_that_copies_an_agent_rule_is_blocked(pgdb, orch_on):
 
     bd = OrchBedrock(route=[[tu("route", d=["data"])]], data=[[{"text": R_DATA}], [{"text": R_DATA}]])
     out = run(pgdb, bd, "음 그거 좀")
-    assert out["status"] == "blocked" and R_DATA not in out["text"]
+    assert out["status"] in ("refused", "apology") and R_DATA[:30] not in out["text"]  # 모델 글은 보이지 않는다(2026-12-04): 고정 문장
 
 
-def test_specialists_must_pick_a_tool_but_general_and_follow_up_may_answer_in_text(pgdb, orch_on):
+def test_every_agent_must_pick_a_tool_and_only_the_follow_up_may_answer_in_text(pgdb, orch_on):
     bd = OrchBedrock(data=[[q("find", query="가나에너지")], [q("site_view", name="가나에너지(주)", period="latest")]])
     run(pgdb, bd, "가나에너지 굴뚝들 지금 비교")
     choices = [kw["toolConfig"]["toolChoice"] for w, kw in bd.calls if w == "data"]
     assert choices == [{"any": {}}, {"auto": {}}]  # 첫 고르기는 꼭 도구, find 결과를 본 뒤는 글도 된다
-    bd2 = OrchBedrock(route=[[tu("route", d=["other"])]], general=[[{"text": "굴뚝 측정값을 물어보세요."}]])
-    run(pgdb, bd2, "음 그거 좀")
-    assert [kw["toolConfig"]["toolChoice"] for w, kw in bd2.calls if w == "general"] == [{"auto": {}}]
+    bd2 = OrchBedrock(route=[[tu("route", d=["other"])]], general=[[tu("cannot", why="out_of_scope")]])
+    out = run(pgdb, bd2, "음 그거 좀")
+    assert [kw["toolConfig"]["toolChoice"] for w, kw in bd2.calls if w == "general"] == [{"any": {}}]  # 2026-12-04: 일반 Agent도 도구·cannot만
+    assert out["status"] == "refused" and out["text"].startswith("굴뚝 측정값·AI 판정")
 
 
 def test_activity_log_has_orch_and_cost_estimate(pgdb, orch_on, caplog):
@@ -239,3 +242,56 @@ def test_activity_log_has_orch_and_cost_estimate(pgdb, orch_on, caplog):
     line = next(json.loads(r.getMessage()) for r in caplog.records if '"agent_ask"' in r.getMessage())
     assert line["orch"]["domains"] == ["data"] and line["orch"]["by"] == "code"
     assert line["cost_usd_est"] == round((50 * 1.0 + 5 * 5.0) / 1_000_000, 6)  # 가짜 모델: 호출 1회 입력 50·출력 5 토큰
+
+
+def test_forecast_on_one_stack_becomes_decision_status():
+    now = datetime(2026, 12, 4, 15, 0)
+    c = normalize({"tool": "forecast", "args": {"name": "한국지역난방공사 청주지사 굴뚝 4", "pollutant": "nox", "top_n": 10}}, now)
+    assert c["tool"] == "decision_status" and c["args"]["name"].endswith("굴뚝 4") and "top_n" not in c["args"]
+    assert normalize({"tool": "forecast", "args": {"region": "경기"}}, now)["tool"] == "forecast"
+
+
+def test_a_form_from_one_agent_is_dropped_when_another_agent_answers(pgdb, orch_on):
+    bd = OrchBedrock(decision=[[q("decision_status", name="가나에너지(주) 1번")]], data=[[tu("request_form", card="forecast", known={"name": "가나에너지(주) 1번"})]])
+    out = run(pgdb, bd, "가나에너지 1번 예상치랑 지금 값")
+    assert out["form"] is None and out["status"] != "form"
+    assert "폼 생략" in [s["stage"] for s in out["trace"]["steps"]]
+
+
+# ── 12-04 단일 굴뚝 점검에서 나온 것 ─────────────────────────────
+def test_free_answer_gets_a_follow_up_card(pgdb, orch_on):
+    bd = OrchBedrock(data=[[q("value", name="가나에너지(주) 굴뚝 1", period="latest")]])
+    out = run(pgdb, bd, "가나에너지 1번 굴뚝 지금 NOx 값")
+    assert out["status"] == "ok" and out["next"] and out["next"]["plan"]["card"] == "trend"
+
+
+def test_card_plan_for_decision_maps_view_to_the_right_card():
+    from app.chat import _card_plan
+    from app.tools import catalog as C
+
+    assert _card_plan("decision_status", {"scope": "stack_selected", "target": "S1:1", "view": "cause"})["card"] == "alert_cause"
+    p = _card_plan("decision_status", {"scope": "stack_selected", "target": "S1:1", "view": "status"})
+    assert p["card"] == "decision" and "view" not in p["args"] and C.prepare(p).status == "ok"
+
+
+def test_a_quiet_pass_does_not_call_general_when_another_agent_answered(pgdb, orch_on):
+    bd = OrchBedrock(law=[[tu("search_law", query="배출허용기준 초과 시 조치")]], data=[[tu("pass")]])
+    out = run(pgdb, bd, "초과하면 뭘 해야 해?")
+    assert "general" not in who(bd) and out["orch"]["passed"] is False
+    bd2 = OrchBedrock(law=[[tu("pass")]], data=[[tu("pass")]], general=[[q("attention", condition="exceed")]])
+    out2 = run(pgdb, bd2, "초과하면 뭘 해야 해?")
+    assert who(bd2).count("general") == 1 and out2["orch"]["passed"] is True
+
+
+def test_slow_query_is_cut_with_a_friendly_message():
+    from app.tools.plan_call import SLOW_QUERY, Ctx, run_tool
+
+    class QueryCanceled(Exception):
+        pass
+
+    class SlowDb:
+        def query(self, *a, **k):
+            raise QueryCanceled("canceling statement due to statement timeout")
+
+    r = run_tool("forecast", {"scope": "national"}, Ctx(SlowDb(), datetime(2026, 12, 4, 15, 0), []))
+    assert r.status == "error" and r.notices == [SLOW_QUERY]

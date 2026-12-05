@@ -319,7 +319,8 @@ def test_excluded_counts_status_rows_but_not_missing_rows(pgdb):
     assert r.status == "ok" and r.summary["n_slots"] == 3 and r.rows[0]["minutes"] == 90  # 점검 3칸. 행이 없는 2칸은 gaps의 일이다
     site = run(pgdb, "excluded", {"scope": "site_named", "name": "다라화학", "pollutant": "nox", "period": "yesterday"})
     assert site.summary["n_slots"] == 48 and "48칸" in render(site)
-    assert run(pgdb, "excluded", {"scope": "national", "pollutant": "nox"}).status == "error"  # 전국은 받지 않는다
+    nat = run(pgdb, "excluded", {"scope": "national", "pollutant": "nox", "period": "yesterday"})  # 2026-12-05: 전국도 받는다(굴뚝별 칸 수 순)
+    assert nat.status == "ok" and nat.summary["group_by"] == "stack" and nat.rows[0]["slots"] == 48 and "다라화학" in nat.rows[0]["group"]
 
 
 # ── 2단계 뒷부분: 비교 · 밤새 변화 · 같은 지역 위치 · 측정기 이상 단서 ──────────────────
@@ -799,3 +800,22 @@ def test_rates_are_floored_when_shown():
 
     assert [_fr(x) for x in (89.583, 99.96, 100.0, 57.9166, None)] == ["89.5", "99.9", "100.0", "57.9", "-"]
     assert [_fp(x) for x in (99.6, 117.95, 100.0, None)] == ["99", "117", "100", "-"]
+
+
+def test_a_site_with_many_stacks_offers_at_most_ten_and_says_how_to_ask(pgdb):
+    """12-04 점검: 굴뚝이 많은 사업장(포항 등)은 후보 버튼이 화면을 채웠다 → 지금 비율 높은 순 10개 + 번호로 묻는 법."""
+    from app.tools.plan_call import MAX_STACK_OPTIONS, Ctx, run_tool
+    from tests.conftest import NOW
+
+    c = pgdb.conn
+    a, n = c.execute("SELECT area_nm, fact_manage_nm FROM ref.stack WHERE stack_key LIKE 'S1%%' LIMIT 1").fetchone().values()
+    for i in range(3, 43):
+        c.execute("INSERT INTO ref.stack (stack_key, area_nm, fact_manage_nm, stack_code, source) VALUES (%s,%s,%s,%s,'site_list') ON CONFLICT DO NOTHING", (f"{a}|{n}|{i}", a, n, str(i)))
+    try:
+        r = run_tool("value", {"scope": "stack_named", "name": "가나에너지"}, Ctx(pgdb, NOW, []))
+        labels = [o["label"] for o in r.needs["options"]]
+        assert r.status == "needs_input" and len(labels) == MAX_STACK_OPTIONS
+        assert labels[:3] == ["굴뚝 1", "굴뚝 2", "굴뚝 3"]  # 값이 있는 굴뚝 먼저, 나머지는 번호 순
+        assert "42개" in r.needs["message"] and "번호로 물어" in r.needs["message"]
+    finally:
+        c.execute("DELETE FROM ref.stack WHERE stack_key LIKE %s AND stack_code ~ '^[0-9]+$' AND stack_code::int >= 3", (f"{a}|{n}|%",))

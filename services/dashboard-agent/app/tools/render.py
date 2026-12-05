@@ -7,7 +7,7 @@ from datetime import datetime
 
 from app.tools.core import ToolResult
 
-_WORD = {"mean": "평균", "max": "최댓값", "min": "최솟값"}
+_WORD = {"mean": "평균", "max": "최댓값", "min": "최솟값", "median": "중앙값", "stddev": "표준편차"}
 
 
 def _n(v: float | None, digits: int = 2) -> str:
@@ -69,13 +69,15 @@ def _value_lines(r: ToolResult) -> list[str]:
     measure = s.get("measure")
     if r.status == "empty":
         why = ", ".join(f"{x['reason']} {x['n']}칸" for x in s.get("excluded_reasons", []))
-        return [f"{item}의 {period}은 정상 숫자 관측이 없어 값을 계산하지 못했습니다." + (f" (상태: {why})" if why else "")]
+        from app.tools.catalog import josa
+
+        return [f"{item}의 {period}{josa(period, '은는')} 정상 숫자 관측이 없어 값을 계산하지 못했습니다." + (f" (상태: {why})" if why else "")]  # '하루는'(12-05)
     if measure == "last":
         return [f"{item}의 가장 최근 정상 값은 {_n(s['value'])} ppm입니다. ({_t(s.get('at'))} 측정)", _standard(s)]
     if measure == "ratio":
         return [f"{item}의 {period} 허용기준 대비 최대 {_n(s['max_ratio_pct'], 1)}%, 평균 {_n(s['mean_ratio_pct'], 1)}%입니다. {_counts(s)}"]
     if measure == "peak_time":
-        same = f" 같은 값이 {s['n_same']}칸 있어 가장 이른 시각을 보여 드립니다." if s.get("n_same", 1) > 1 else ""
+        same = f" 같은 값이 {s['n_same']}칸 있어 가장 이른 시각을 보여 드립니다." if (s.get("n_same") or 1) > 1 else ""
         return [f"{item}의 {period} 가장 높은 값은 {_n(s['value'])} ppm이고 {_t(s.get('at'))}에 나왔습니다.{same} {_counts(s)}", _standard(s)]
     return [f"{item}의 {period} {_WORD.get(measure, '')}은 {_n(s['value'])} ppm입니다. {_counts(s)}", _standard(s)]
 
@@ -116,7 +118,7 @@ def _peak_line(name: str, p: dict, single: bool) -> str:
     if p["value"] is None:
         return f"{name}는 정상 값이 없어 최고값을 계산하지 못했습니다."
     where = "" if single else f" {p['subject']}에서"
-    same = f" 같은 값이 {p['n_same']}칸이라 가장 이른 시각을 적었습니다." if p.get("n_same", 1) > 1 else ""
+    same = f" 같은 값이 {p['n_same']}칸이라 가장 이른 시각을 적었습니다." if (p.get("n_same") or 1) > 1 else ""
     return f"{name} 최고값은 {_n(p['value'])} ppm이고{where} {_t(p['at'])}에 나왔습니다.{same}"
 
 
@@ -201,7 +203,7 @@ def _report_short(r: ToolResult) -> list[str]:
         if p["value"] is None:
             return f"{_NAMES[i]} 값 없음"
         where = f"{p['subject']}, " if with_subject else ""
-        same = f", 같은 값 {p['n_same']}칸" if p.get("n_same", 1) > 1 else ""
+        same = f", 같은 값 {p['n_same']}칸" if (p.get("n_same") or 1) > 1 else ""
         return f"{_NAMES[i]} {_n(p['value'])} ppm({where}{_t(p['at'])}{same})"
 
     def prev_rate() -> str:
@@ -338,6 +340,21 @@ def render(r: ToolResult) -> str:
             )
             if s["n_listed"]:
                 lines.append(f"정상이 아닌 굴뚝 {s['n_listed']}곳을 보여 드립니다.")
+    elif r.tool == "first_seen":
+        if r.status == "ok":
+            ok = f", 처음 정상 값은 {_t(s['first_ok'])}" if s.get("first_ok") else ", 정상 값은 아직 없습니다"
+            lines.append(f"이 굴뚝 자료는 {_t(s['first_row'])}부터 있습니다{ok}. (모두 {s['n_rows']}칸)")
+    elif r.tool == "hour_pattern":
+        if r.status == "ok":
+            many = f" 굴뚝 {s['n_stacks']}곳을 합쳐 평균했습니다." if s["n_stacks"] > 1 else ""
+            lines.append(f"시간대별 평균으로는 {s['peak_hour']}가 가장 높고({_n(s['peak_mean'])} ppm), {s['low_hour']}가 가장 낮습니다({_n(s['low_mean'])} ppm).{many} (정상 값 {s['n_values']}건)")
+    elif r.tool == "signal_groups":
+        if r.status == "ok":
+            c = s["counts"]
+            word = {"site": "사업장", "sido": "시도"}.get(s["group_by"], "시군구")
+            basis = "가장 최근 정상 값" if s["basis"] == "latest" else "기간 중 최대 비율"
+            lines.append(f"굴뚝 {s['n_stacks']}곳(사업장 {s['n_sites']}곳)을 {word} {s['n_groups']}곳으로 묶었습니다. "
+                         f"초과 {c['초과']}곳 · 근접 {c['근접']}곳 · 정상 {c['정상']}곳 · 자료 없음 {c['자료 없음']}곳입니다. ({basis} 기준)")
     elif r.tool == "exceed_history":
         if r.status == "ok":
             if s["n_exceeding"] == 0:
@@ -356,13 +373,20 @@ def render(r: ToolResult) -> str:
                 lines.append("이 기간에는 상태 코드로 계산에서 빠진 칸이 없습니다.")
             else:
                 why = ", ".join(f"{k} {v}칸" for k, v in s["by_reason"].items())
-                lines.append(f"상태 코드로 계산에서 뺀 칸은 모두 {s['n_slots']}칸({s['n_slots'] * 30}분)입니다. ({why})")
+                lines.append(f"정상 값이 아닌 칸은 모두 {s['n_slots']}칸({s['n_slots'] * 30}분)입니다. ({why})")
+                if s.get("group_by") in ("stack", "site", "sigungu") and r.rows:
+                    top = r.rows[0]
+                    lines.append(f"가장 많은 곳은 {top['group']}로 {top['slots']}칸({top['minutes']}분)입니다.")
     elif r.tool == "compare":
         if r.status == "ok":
             word = {"mean": "평균", "max": "최댓값", "min": "최솟값"}[s["measure"]]
             va, vb, diff = s["value_a"], s["value_b"], s["diff"]
-            if diff is None:
-                lines.append(f"{word}을 A와 B 모두에서 계산하지 못해 차이를 말씀드릴 수 없습니다.")
+            if diff is None:  # 어느 쪽이 비었는지 말한다(12-05: 한쪽만 비었는데 '모두'라고 함)
+                if va is None and vb is None:
+                    lines.append(f"{word}을 A와 B 모두에서 계산하지 못해 차이를 말씀드릴 수 없습니다.")
+                else:
+                    gone, have, hv = ("A", "B", vb) if va is None else ("B", "A", va)
+                    lines.append(f"{gone}는 정상 값이 없어 {word}을 계산하지 못했습니다({have}는 {_n(hv)} ppm). 그래서 차이를 말씀드릴 수 없습니다.")
             else:
                 pct = "" if s["diff_pct"] is None else f"({_n(abs(s['diff_pct']), 1)}%)"
                 direction = "높습니다" if diff > 0 else "낮습니다"
@@ -414,6 +438,8 @@ def render(r: ToolResult) -> str:
     if r.status == "empty" and r.tool not in ("stack_value", "list_by_condition"):
         lines += [n for n in r.notices if n not in lines]  # 값이 없을 때는 왜 없는지(도구가 적은 이유)를 그대로 보여 준다
     lines += [n for n in r.notices if "극단값" in n and n not in lines]
+    if (r.summary or {}).get("filter"):  # 표 거르기(2026-12-05): 위 문장의 개수는 거르기 전이라 남긴 수를 꼭 함께 적는다
+        lines += [n for n in r.notices if ("남겼습니다" in n or "조건에 맞는 곳이 없습니다" in n) and n not in lines]
     if r.tool in ("decision_status", "forecast") and r.status == "ok":  # 늦어짐·확률·근거 후보 안내는 항상 적는다
         lines += [n for n in r.notices if n not in lines]
     if r.tool in ("month_card", "complaint") or (r.tool == "period_report" and r.status != "ok"):  # 리포트는 기준·지연 안내·'참고용' 문구를 항상 적는다(spec 322 FR-3). 운영 요약은 받을 내용 줄과 '자세히 보기'에 있다

@@ -57,6 +57,9 @@ _N = r"(\d{1,3}(?:-\d{1,2})?)"  # 겹치는 번호는 화면처럼 '15-2'(core.s
 _CODE = re.compile(_N + r"\s*번\s*굴뚝|굴뚝\s*" + _N + r"|" + _N + r"\s*호기|" + _N + r"\s*번|(?<!제)(?<!\d)" + _N + r"\s*호(?:\s*굴뚝)?(?![가-힣])")
 
 
+_BARE_TAIL = re.compile(r"^(.*\S)\s+" + _N + r"$")  # 끝에 띄어 쓴 번호만: 이름으로 못 찾을 때만 쓴다
+
+
 def split_name_code(text: str) -> tuple[str, str | None]:
     """'S-OIL 온산공장 59번 굴뚝' → ('S-OIL 온산공장', '59')."""
     m = _CODE.search(text)
@@ -84,6 +87,12 @@ def _favorite_site_ids(db: Db, favorites: list[str]) -> list[str]:
     return sorted(sites)
 
 
+def _short(text: str, n: int = 30) -> str:
+    """입력을 되돌려 보일 때 길이 제한(12-04 점검: 300자 이름이 그대로 화면에)."""
+    t = " ".join(str(text).split())
+    return t if len(t) <= n else t[: n - 1] + "…"
+
+
 def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | ToolResult:
     """want: stack(굴뚝 하나가 꼭 필요) | site(사업장 하나) | any(전국·지역·즐겨찾기 포함)"""
     kind = str(args.get("scope") or "")
@@ -92,10 +101,15 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
     if kind in ("stack_selected", "stack_named", "site_selected", "site_named", "") and target:
         # 화면이 고른 대상, 또는 카드로 후보 중 하나를 고른 뒤 다시 보낸 대상(식별자)
         t = str(target)
+        if ":" in t and kind == "site_selected" and want != "stack":  # 사업장 범위에 굴뚝 id가 온 경우(꼬리물기·후보): 그 굴뚝의 사업장으로(12-04 점검: 500)
+            t = t.split(":", 1)[0]
         if ":" in t:
             sid, code = t.split(":", 1)
             key = stack_key_of(db, sid, code)
             if key is None:
+                name = _site_name(db, sid)
+                if name:  # 사업장은 있는데 번호가 없다: 막다른 안내 대신 그 사업장의 굴뚝 후보(12-04 점검)
+                    return _stack_options(db, tool, sid, name, site_screen_codes(db, sid), f"{name}에 {code}번 굴뚝이 없습니다. 굴뚝을 골라 주십시오.")
                 return ToolResult(tool, "error", notices=["선택한 굴뚝을 찾을 수 없습니다. 다시 선택해 주십시오."])
             return Scope("stack", f"{_site_name(db, sid)} 굴뚝 {code}", stack_key=key)
         name = _site_name(db, t)
@@ -106,17 +120,32 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
         return Scope("site", name, site_ids=[t])
     if kind in ("stack_selected", "site_selected"):
         return ToolResult(tool, "error", notices=["지도에서 굴뚝(또는 사업장)을 먼저 선택해 주십시오."])
+    if kind == "sites_named" and want == "any":  # '모든 하이닉스'·'포스코 전부': 이름이 맞는 사업장 전부(최대 40곳, 2026-12-05)
+        raw = str(args.get("name") or "").replace("(사업장)", "").strip()
+        name, _code = split_name_code(raw)
+        found = find_sites(db, name, limit=40) if name else []
+        if not found:
+            return ToolResult(tool, "error", notices=[f"'{_short(name or raw)}'에 맞는 사업장을 찾지 못했습니다. 이름의 일부만 입력해도 찾습니다."])
+        return Scope("sites", f"'{_short(name)}' 사업장 {len(found)}곳", site_ids=[s["site_id"] for s in found])
+    if kind == "sites_named":
+        kind = "site_named"  # 사업장 하나가 필요한 도구: 보통 이름처럼(여럿이면 후보)
     if kind in ("stack_named", "site_named"):
         raw = str(args.get("name") or "").replace("(사업장)", "").strip()  # 맥락의 사업장 표시('○○(사업장)')를 그대로 쓴 경우
         if not raw:
             return ToolResult(tool, "error", notices=["이름을 입력해 주십시오."])
         name, code = split_name_code(raw)
+        if not code:
+            name = re.sub(r"\s*굴뚝들?\s*$", "", name) or name  # '사아정유 굴뚝'(번호 없이): 굴뚝은 사업장 이름이 아니다(12-05)
         found = find_sites(db, name, limit=8)
+        if not found and not code:  # '가나에너지 1'(번·굴뚝 없이 끝에 번호만): 이름 전체로 못 찾을 때만 끝 숫자를 굴뚝 번호로(12-05 Haiku)
+            m = _BARE_TAIL.match(name)
+            if m and (alt := find_sites(db, m.group(1), limit=8)):
+                name, code, found = m.group(1), m.group(2), alt
         exact = [s for s in found if s["match_rank"] == 0]
         pick = exact if len(exact) == 1 else (found if len(found) == 1 else None)
         if pick is None:
             if not found:
-                return ToolResult(tool, "error", notices=[f"'{name}'에 맞는 사업장을 찾지 못했습니다. 이름의 일부만 입력해도 찾습니다."])
+                return ToolResult(tool, "error", notices=[f"'{_short(name)}'에 맞는 사업장을 찾지 못했습니다. 이름의 일부만 입력해도 찾습니다."])
             return _needs(tool, "target", "어느 사업장입니까?", [_site_option(s) for s in found])
         s = pick[0]
         if want == "stack" or kind == "stack_named":
@@ -137,7 +166,7 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
         _, sp = sc.sql()  # 지역 조건의 바인딩 값(별칭 적용: 충북 → 충청북도)
         n = db.query("SELECT count(*) AS n FROM ref.site si WHERE si.region_sido LIKE %s OR si.region_sigungu LIKE %s", sp)[0]["n"]
         if not n:
-            return ToolResult(tool, "error", notices=[f"'{region}' 지역의 사업장을 찾지 못했습니다. 시·도 또는 시·군·구 이름으로 입력해 주십시오."])
+            return ToolResult(tool, "error", notices=[f"'{_short(region)}' 지역의 사업장을 찾지 못했습니다. 시·도 또는 시·군·구 이름으로 입력해 주십시오."])
         return sc
     if kind == "national":
         return Scope("national", "전국")
@@ -149,21 +178,42 @@ def _site_name(db: Db, site_id: str) -> str:
     return rows[0]["display_name"] if rows else ""
 
 
+MAX_STACK_OPTIONS = 10  # 후보 버튼 상한(12-04 점검: 굴뚝이 많은 사업장은 버튼이 화면을 채웠다)
+
+
+def _stack_options(db: Db, tool: str, site_id: str, name: str, pairs: list[tuple[str, str]], lead: str) -> ToolResult:
+    """사업장의 굴뚝 후보. 많으면 지금 비율이 높은 순 상위 MAX_STACK_OPTIONS개만, 번호로 바로 묻는 법을 함께 알린다."""
+    if len(pairs) > MAX_STACK_OPTIONS:
+        ratio = {r["stack_key"]: r["ratio_pct"] for r in db.query(
+            """SELECT DISTINCT ON (stack_key) stack_key, ratio_pct FROM obs.measurement_30m
+               WHERE stack_key = ANY(%s) AND measured_at >= (SELECT max(measured_at) FROM obs.measurement_30m) - interval '2 hours'
+               ORDER BY stack_key, measured_at DESC""", [[k for _, k in pairs]])}
+        def natural(code: str) -> tuple:  # '2' < '10' < '15-2'
+            return tuple(int(x) if x.isdigit() else x for x in code.replace("-", " ").split())
+
+        top = sorted(pairs, key=lambda p: (ratio.get(p[1]) is None, -(ratio.get(p[1]) or 0), natural(p[0])))[:MAX_STACK_OPTIONS]
+        lead = (f"{lead} 굴뚝이 {len(pairs)}개라 지금 비율이 높은 {len(top)}개만 보여 드립니다. "
+                f"다른 굴뚝은 번호로 물어 주십시오(예: '{name} {pairs[0][0]}번').")
+        pairs = top
+    return _needs(tool, "target", lead, [{"id": f"{site_id}:{c}", "label": f"굴뚝 {c}"} for c, _ in pairs])
+
+
 def _stack_of_site(db: Db, tool: str, site_id: str, name: str, code: str | None, codes: list[str] | None = None) -> Scope | ToolResult:
-    codes = [c for c, _ in site_screen_codes(db, site_id)]  # 화면과 같은 번호(겹치면 '-2'). 넘겨받은 목록은 원래 번호라 겹침을 구분하지 못한다
+    pairs = site_screen_codes(db, site_id)  # 화면과 같은 번호(겹치면 '-2'). 넘겨받은 목록은 원래 번호라 겹침을 구분하지 못한다
+    codes = [c for c, _ in pairs]
     if code is None:
         if len(codes) == 1:
             code = codes[0]
         elif not codes:
             return ToolResult(tool, "error", notices=[f"{name}에 연결된 굴뚝이 없습니다."])
         else:
-            return _needs(tool, "target", f"{name}의 어느 굴뚝입니까?", [{"id": f"{site_id}:{c}", "label": f"굴뚝 {c}"} for c in codes])
+            return _stack_options(db, tool, site_id, name, pairs, f"{name}의 어느 굴뚝입니까?")
     twins = [c for c in codes if c == code or c.startswith(f"{code}-")]
     if len(twins) > 1 and "-" not in code:  # 같은 번호가 둘 이상(운영 4곳): 짐작하지 않고 고르게 한다. 정식 이름(맥락의 '굴뚝 1')은 대화 쪽이 id로 먼저 잇는다
         return _needs(tool, "target", f"{name}에는 {code}번 굴뚝이 {len(twins)}개 있습니다. 어느 굴뚝입니까?", [{"id": f"{site_id}:{c}", "label": f"굴뚝 {c}"} for c in twins])
     key = stack_key_of(db, site_id, code)
     if key is None:
-        return _needs(tool, "target", f"{name}에 {code}번 굴뚝이 없습니다. 굴뚝 번호를 선택해 주십시오.", [{"id": f"{site_id}:{c}", "label": f"굴뚝 {c}"} for c in codes])
+        return _stack_options(db, tool, site_id, name, pairs, f"{name}에 {code}번 굴뚝이 없습니다. 굴뚝 번호를 선택해 주십시오.")
     return Scope("stack", f"{name} 굴뚝 {code}", stack_key=key)
 
 
@@ -175,7 +225,14 @@ def _item(args: dict) -> str:
     return item
 
 
+RANGE_KEYS = ("date_from", "date_to", "time_from", "time_to")
+
+
 def _period(ctx: Ctx, args: dict, default: str, key: str = "period", date_key: str = "date"):
+    """기간. 세세한 날짜·시각 범위(date_from·date_to·time_from·time_to)를 말했을 때만 그 범위(최대 31일, 2026-12-05)."""
+    if key == "period" and any(args.get(k) for k in RANGE_KEYS):
+        day = args.get("date_from") or args.get("date") or ctx.now.date().isoformat()
+        return rr.range_period(day, args.get("date_to") or day, args.get("time_from"), args.get("time_to"), ctx.now, latest_as_of(ctx.db, ctx.now))
     return resolve_period(str(args.get(key) or default), ctx.now, latest_as_of(ctx.db, ctx.now), args.get(date_key))
 
 
@@ -195,7 +252,8 @@ def _card_value(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_rank(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
-    return q.rank_stacks(ctx.db, scope, _item(a), _period(ctx, a, "yesterday"), str(a.get("measure") or "max"), "value", str(a.get("direction") or "high"), int(a.get("top_n") or 5), _asof(ctx))
+    metric = "ratio" if a.get("metric") == "ratio" else "value"  # '비율 높은 곳'은 기준 대비 % 순(12-04 운영: ppm 순으로 답함)
+    return q.rank_stacks(ctx.db, scope, _item(a), _period(ctx, a, "yesterday"), str(a.get("measure") or "max"), metric, str(a.get("direction") or "high"), int(a.get("top_n") or 5), _asof(ctx))
 
 
 def _card_site_view(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -215,7 +273,13 @@ def _card_trend(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_last_ok(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    if a.get("view") == "first":  # 자료가 언제부터 있나(2026-12-05)
+        return q.first_seen(ctx.db, scope, _item(a), _asof(ctx))
     return q.last_ok(ctx.db, scope, _item(a), _asof(ctx))
+
+
+def _card_hour_pattern(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    return q.hour_pattern(ctx.db, scope, _item(a), _period(ctx, a, "week"), _asof(ctx))
 
 
 def _card_margin(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -262,7 +326,7 @@ def _card_status_help(ctx: Ctx, a: dict, _scope: Scope | None) -> ToolResult:
 
 
 def _card_signal(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
-    return q.signal(ctx.db, scope, _item(a), _period(ctx, a, "latest"), _asof(ctx))
+    return q.signal(ctx.db, scope, _item(a), _period(ctx, a, "latest"), _asof(ctx), group_by=str(a.get("group_by") or "status"))
 
 
 def _card_exceed_history(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -274,9 +338,8 @@ def _card_exceed_duration(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_excluded(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
-    if scope.kind not in ("stack", "site", "sites"):
-        return ToolResult("excluded", "error", notices=["이 카드는 굴뚝 하나 또는 사업장을 정해야 합니다."])
-    return q.excluded(ctx.db, scope, _item(a), _period(ctx, a, "yesterday"), _asof(ctx))
+    """상태 코드·값 없음 칸. 전국·지역도 된다(굴뚝별 칸 수 순, 2026-12-05)."""
+    return q.excluded(ctx.db, scope, _item(a), _period(ctx, a, "yesterday"), _asof(ctx), status=a.get("status") or None, group_by=a.get("group_by") or None)
 
 
 def _card_compare(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -400,14 +463,15 @@ def _h(fn: Callable[..., ToolResult], want: str | None, *extra: str) -> Handler:
 
 
 HANDLERS: dict[str, Handler] = {
-    "attention": _h(_card_attention, "any", "pollutant", "condition", "threshold", "period", "date"),
-    "value": _h(_card_value, "stack", "pollutant", "period", "date", "measure"),
-    "rank": _h(_card_rank, "any", "pollutant", "period", "date", "measure", "direction", "top_n"),
-    "site_view": _h(_card_site_view, "site", "pollutant", "period", "measure"),
+    "attention": _h(_card_attention, "any", "pollutant", "condition", "threshold", "period", "date", "date_from", "date_to", "time_from", "time_to"),
+    "value": _h(_card_value, "stack", "pollutant", "period", "date", "measure", "date_from", "date_to", "time_from", "time_to"),
+    "rank": _h(_card_rank, "any", "pollutant", "period", "date", "measure", "direction", "top_n", "metric", "date_from", "date_to", "time_from", "time_to"),
+    "site_view": _h(_card_site_view, "site", "pollutant", "period", "measure", "date_from", "date_to", "time_from", "time_to"),
     "gaps": _h(_card_gaps, "stack", "pollutant", "period", "date"),
-    "reception": _h(_card_reception, "any", "pollutant", "period", "view"),
-    "trend": _h(_card_trend, "stack", "pollutant", "period", "date", "grain"),
-    "last_ok": _h(_card_last_ok, "stack", "pollutant"),
+    "reception": _h(_card_reception, "any", "pollutant", "period", "view", "date_from", "date_to", "time_from", "time_to"),
+    "trend": _h(_card_trend, "stack", "pollutant", "period", "date", "grain", "date_from", "date_to", "time_from", "time_to"),
+    "last_ok": _h(_card_last_ok, "stack", "pollutant", "view"),
+    "hour_pattern": _h(_card_hour_pattern, "any", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to"),
     "margin": _h(_card_margin, "stack", "pollutant", "period"),
     "stack_summary": _h(_card_stack_summary, "stack", "pollutant"),
     "site_info": _h(_card_site_info, "site"),
@@ -422,10 +486,10 @@ HANDLERS: dict[str, Handler] = {
 # 카드 전용 도구: 화면 카드로만 실행하고 모델이 고르는 도구 목록(llm_schema)에는 넣지 않는다.
 # (목록에 넣으면 캐시된 프롬프트와 도구 선택 정확도가 바뀌어 평가를 다시 해야 한다. 자유 입력에 열 때 평가 후 옮긴다.)
 CARD_ONLY: dict[str, Handler] = {
-    "signal": _h(_card_signal, "any", "pollutant", "period", "date"),
+    "signal": _h(_card_signal, "any", "pollutant", "period", "date", "group_by", "date_from", "date_to", "time_from", "time_to"),
     "exceed_history": _h(_card_exceed_history, "any", "pollutant", "period", "date"),
     "exceed_duration": _h(_card_exceed_duration, "stack", "pollutant", "period", "date"),
-    "excluded": _h(_card_excluded, "any", "pollutant", "period", "date"),
+    "excluded": _h(_card_excluded, "any", "pollutant", "period", "date", "status", "group_by", "date_from", "date_to", "time_from", "time_to"),
     "compare": _h(_card_compare, "stack", "pollutant", "compare_by", "name_b", "target_b", "period_a", "date_a", "period_b", "date_b", "period", "date", "measure"),
     "overnight": _h(_card_overnight, "any", "pollutant", "since"),
     "region_compare": _h(_card_region_compare, "site", "pollutant", "period", "date"),
@@ -436,6 +500,76 @@ CARD_ONLY: dict[str, Handler] = {
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}
+AGENT_ONLY = frozenset({"hour_pattern"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05). 카드를 만들면 여기서 뺀다
+
+
+FILTERABLE = frozenset({"attention", "rank", "reception", "site_view", "signal", "exceed_history"})
+FILTER_KEYS = ("ratio_min", "ratio_max", "rate_min", "rate_max", "region", "region_not", "no_data")
+
+
+def _row_ratio(row: dict, args: dict) -> float | None:
+    """행의 기준 대비 %. 순위는 측정값 순이면 허용기준으로 환산한다."""
+    for k in ("max_ratio_pct", "ratio_pct", "max_ratio"):
+        if row.get(k) is not None:
+            return float(row[k])
+    if row.get("score") is not None:
+        if args.get("metric") == "ratio":
+            return float(row["score"])
+        if row.get("limit_value"):
+            return float(row["score"]) / float(row["limit_value"]) * 100
+    return None
+
+
+def apply_filter(res: ToolResult, flt: dict, args: dict) -> ToolResult:
+    """목록 결과 거르기(2026-12-05): 모델은 무엇으로 거를지만 정하고 거르기는 코드가 같은 조회 결과에서 한다(숫자는 코드).
+    ratio_min·ratio_max 기준 대비 %, rate_min·rate_max 수신률 %, region 지역 이름 일부, no_data exclude(자료 없음 빼기)·only(자료 없음만)."""
+    if res.status != "ok" or not res.rows:
+        return res
+    flt = {k: v for k, v in flt.items() if k in FILTER_KEYS and v not in (None, "")}
+    if not flt:
+        return res
+    words = []
+
+    def keep(row: dict) -> bool:
+        r = _row_ratio(row, args)
+        if "ratio_min" in flt and (r is None or r < float(flt["ratio_min"])):
+            return False
+        if "ratio_max" in flt and (r is None or r > float(flt["ratio_max"])):
+            return False
+        rate = row.get("rate_pct")
+        if "rate_min" in flt and (rate is None or float(rate) < float(flt["rate_min"])):
+            return False
+        if "rate_max" in flt and (rate is None or float(rate) > float(flt["rate_max"])):
+            return False
+        where = " ".join(str(row.get(k) or "") for k in ("region", "sido", "group", "subject")).replace(" ", "")
+        if "region" in flt and str(flt["region"]).replace(" ", "") not in where:
+            return False
+        if "region_not" in flt and str(flt["region_not"]).replace(" ", "") in where:  # '경기도 빼고'(12-05)
+            return False
+        nd = flt.get("no_data")
+        if "no_data" in row and "n_stacks" in row:  # 묶음 행: 자료 없음 굴뚝이 하나라도 있는 묶음
+            no_data = bool(row["no_data"])
+        else:
+            no_data = r is None if "rate_pct" not in row else not row.get("n_ok")
+        if (nd == "exclude" and no_data) or (nd == "only" and not no_data):
+            return False
+        return True
+
+    for k, w in (("ratio_min", "기준 대비 {}% 이상"), ("ratio_max", "기준 대비 {}% 이하"), ("rate_min", "수신률 {}% 이상"), ("rate_max", "수신률 {}% 이하"), ("region", "'{}' 지역"), ("region_not", "'{}' 제외")):
+        if k in flt:
+            words.append(w.format(flt[k]))
+    if flt.get("no_data"):
+        words.append("자료 없음 빼고" if flt["no_data"] == "exclude" else "자료 없음만")
+    before = len(res.rows)
+    res.rows = [r for r in res.rows if keep(r)]
+    res.summary = {**(res.summary or {}), "filter": flt, "n_before_filter": before, "n_after_filter": len(res.rows)}
+    res.notices.append(f"표는 조건({', '.join(words)})에 맞는 {len(res.rows)}곳만 남겼습니다(거르기 전 {before}곳). 위 문장의 개수는 거르기 전 기준입니다.")
+    if not res.rows:
+        res.notices.append("조건에 맞는 곳이 없습니다.")
+    return res
+
+
+SLOW_QUERY = "조회가 오래 걸려 멈췄습니다. 범위를 좁혀(굴뚝 하나·지역·짧은 기간) 다시 물어 주십시오."
 
 
 def run_tool(tool: str, args: dict[str, Any], ctx: Ctx) -> ToolResult:
@@ -445,6 +579,8 @@ def run_tool(tool: str, args: dict[str, Any], ctx: Ctx) -> ToolResult:
     h = TOOLS.get(tool)
     if h is None:
         raise PlanError(f"모르는 도구입니다: {tool or '-'}")
+    flt = args.get("filter") if tool in FILTERABLE else None
+    args = {k: v for k, v in args.items() if k != "filter"} if tool in FILTERABLE else args
     unknown = set(args) - h.args
     if unknown:
         raise PlanError(f"이 도구가 받지 않는 칸입니다: {', '.join(sorted(unknown))}")
@@ -454,9 +590,17 @@ def run_tool(tool: str, args: dict[str, Any], ctx: Ctx) -> ToolResult:
             scope = resolve_scope(ctx, args, tool, want=h.want)
             if isinstance(scope, ToolResult):
                 return scope
-        return h.fn(ctx, args, scope)
+        res = h.fn(ctx, args, scope)
+        return apply_filter(res, flt, args) if isinstance(flt, dict) else res
     except (PeriodError, PlanError) as e:
         return ToolResult(tool, "error", notices=[str(e)])
+    except ValueError as e:  # 도구가 사용자에게 보일 말로 거절한 것(예: '사업장 하나를 정해야 합니다'). 500 대신 안내로
+        msg = str(e)
+        return ToolResult(tool, "error", notices=[msg if re.search(r"[가-힣]", msg) else "이 조건으로는 조회할 수 없습니다. 범위·기간을 바꿔 주십시오."])
+    except Exception as e:
+        if type(e).__name__ == "QueryCanceled":  # DB 조회 시간 상한(app/db.py statement_timeout)
+            return ToolResult(tool, "error", notices=[SLOW_QUERY])
+        raise
 
 
 def run_plan(plan: dict[str, Any], ctx: Ctx) -> ToolResult:
@@ -464,4 +608,4 @@ def run_plan(plan: dict[str, Any], ctx: Ctx) -> ToolResult:
     return run_tool(str(plan.get("card") or ""), plan.get("args") or {}, ctx)
 
 
-__all__ = ["CARD_ONLY", "HANDLERS", "TOOLS", "Ctx", "Meta", "PlanError", "resolve_scope", "run_plan", "run_tool", "split_name_code"]
+__all__ = ["AGENT_ONLY", "CARD_ONLY", "HANDLERS", "TOOLS", "Ctx", "Meta", "PlanError", "resolve_scope", "run_plan", "run_tool", "split_name_code"]

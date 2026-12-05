@@ -67,6 +67,15 @@ _GREETING = re.compile(r"^(안녕|하이|헬로|hello|hi|반가워|좋은\s*(�
 _THANKS = re.compile(r"^(고마워|감사|땡큐|thanks|수고)", re.I)
 _ASKS_MORE = re.compile(r"그럼|그러면|근데|그리고|\?|알려|얼마|언제|어디|뭐|왜|이유|기준|결측|번은|번도")
 _DATA_WORDS = re.compile(r"nox|sox|굴뚝|평균|최대|최소|순위|어제|오늘|측정|사업장", re.I)
+_COURTESY = re.compile(r"안녕(?:하세요|하십니까)?|하이|헬로|hello|hi|반가(?:워요?|워|습니다)|좋은\s*(?:아침|오후|저녁)(?:이에요|입니다)?|고마워(?:요)?|감사(?:합니다|해요)?|"
+                       r"땡큐|thanks|thank\s*you|수고(?:하세요|하셨습니다|했어|많으셨어요)?|모키(?:야|씨|님)?|많이|정말|진짜|요|[\s!.~^ㅎㅋ♡:)]+", re.I)
+
+
+def _only_courtesy(t: str) -> bool:
+    """인사·감사 말만 있다(다른 낱말이 남지 않는다)."""
+    return not _COURTESY.sub("", t).strip()
+
+
 SMALLTALK_REPLIES = {
     "greeting": "안녕하세요. 굴뚝의 측정값과 대기 법령을 물어보세요. 예: '어제 NOx 가장 높은 곳 5곳'",
     "thanks": "도움이 되었다니 다행입니다. 더 궁금한 점이 있으면 물어보세요.",
@@ -162,7 +171,7 @@ def check_input(text: str) -> GuardResult:
                 continue
             return GuardResult("BLOCK", code, t, reply)
     # 인사 뒤에 질문이 이어지면("고마워 그럼 결측 이유도") 인사로 가로채지 않는다
-    if len(t) <= 20 and not _DATA_WORDS.search(t) and not _ASKS_MORE.search(t):
+    if len(t) <= 20 and not _DATA_WORDS.search(t) and not _ASKS_MORE.search(t) and _only_courtesy(t):  # '안녕 가나에너지 상태'는 질문(12-05)
         if _GREETING.search(t):
             return GuardResult("SMALLTALK", "greeting", t, SMALLTALK_REPLIES["greeting"])
         if _THANKS.search(t):

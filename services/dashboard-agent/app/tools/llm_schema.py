@@ -15,12 +15,12 @@ from typing import Any
 
 from app.tools import catalog as _cat
 from app.tools.core import PERIOD_IDS
-from app.tools.plan_call import HANDLERS
+from app.tools.plan_call import FILTERABLE, HANDLERS
 
 # 조회할 수 있는 물질 7종(자료가 있는 것은 nox·sox만, 나머지는 도구가 '준비 중'으로 돌려준다)
 POLLUTANTS = ("nox", "sox", "dust", "hcl", "hf", "nh3", "co")
 
-SCOPES = ("stack_named", "site_named", "favorites", "region", "national")  # 화면 선택(stack_selected·site_selected)은 모델이 쓰지 않는다(spec 325). 카드·이어 보기만 쓴다
+SCOPES = ("stack_named", "site_named", "sites_named", "favorites", "region", "national")  # 화면 선택(stack_selected·site_selected)은 모델이 쓰지 않는다(spec 325). 카드·이어 보기만 쓴다
 
 # 도구별 기본값: 모델이 비워 두면 이 값이 쓰인다. 모델에게 보내는 도구 목록(프롬프트 캐시·평가 대상)의 일부라 손으로 둔다.
 # 화면 카드의 기본값(app/catalog/cards.json)과 어긋나면 tests/test_catalog.py가 잡는다. 범위(scope)는 다르다: 카드는 '선택한 굴뚝'이 기본이지만 모델은 화면 선택을 보지 않는다.
@@ -33,6 +33,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "reception": {"scope": "national", "pollutant": "nox", "period": "today", "view": "missing"},
     "trend": {"pollutant": "nox", "period": "h24", "grain": "hour"},
     "last_ok": {"pollutant": "nox"},
+    "hour_pattern": {"scope": "national", "pollutant": "nox", "period": "week"},
     "margin": {"pollutant": "nox", "period": "latest"},
     "stack_summary": {"pollutant": "nox"},
     "forecast": {"scope": "national", "pollutant": "nox", "top_n": 10},
@@ -48,22 +49,39 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
     "name": {"type": "string", "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다. 같은 번호가 겹치는 굴뚝은 '1-2번'처럼 '-'까지 그대로 적는다. '2번은?', '1-2번 오늘'처럼 번호만 말하면 직전 대상과 같은 사업장의 그 번호다(사업장 이름 + 번호)."},
     "region": {"type": "string", "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북"},
     "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다."},
-    "period": {"type": "string", "enum": list(PERIOD_IDS), "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요)."},
+    "period": {"type": "string", "enum": [*PERIOD_IDS, "week"], "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요)."},
     "date": {"type": "string", "description": "period=date일 때의 날짜 YYYY-MM-DD. 사용자가 말한 날짜만 넣는다(연도를 말하지 않았으면 [현재 시각]의 연도). '그저께'·'지난주 화요일'·'3일 전'처럼 상대 날짜는 계산하지 말고 맥락의 [날짜표]에서 그 날을 골라 넣는다(표보다 먼 날은 표의 날짜에서 센다). 오늘·어제는 date가 아니라 period=today·yesterday."},
     "measure": {"type": "string", "enum": ["last", "mean", "max", "min"], "description": "집계: last 최신 값, mean 평균, max 최댓값, min 최솟값."},
     "direction": {"type": "string", "enum": ["high", "low"], "description": "high 높은 순, low 낮은 순."},
+    "metric": {"type": "string", "enum": ["value", "ratio"], "description": "value 측정값 순, ratio 기준 대비 % 순."},
+    "group_by": {"type": "string", "enum": ["status", "sido", "sigungu", "site", "stack", "reason"], "description": "묶는 기준: status 상태별 개수, sido 시도별, sigungu 시군구별, site 사업장별, stack 굴뚝별, reason 이유별."},
+    "status": {"type": "string", "enum": ["stopped", "checking", "no_signal", "maintenance", "inspection", "not_monitored", "ambiguous", "other", "null_value"],
+               "description": "상태 코드: stopped 가동중지, checking 확인중, no_signal 미수신, maintenance 보수중, inspection 점검중, not_monitored 미측정, null_value 상태는 정상인데 값이 비어 있음."},
+    "compare_by": {"type": "string", "enum": ["period", "target"], "description": "period 굴뚝 하나의 두 기간, target 두 굴뚝의 같은 기간."},
+    "name_b": {"type": "string", "description": "비교할 두 번째 굴뚝 이름(compare_by=target)."},
+    "since": {"type": "string", "enum": ["evening", "midnight", "h6"], "description": "밤사이 기준: evening 어제 저녁부터, midnight 자정부터, h6 최근 6시간."},
     "top_n": {"type": "integer", "minimum": 1, "maximum": 40, "description": "몇 곳. '하나만'·'가장 높은 곳 하나'는 1."},
     "condition": {"type": "string", "enum": ["exceed", "near"], "description": "exceed 허용기준 초과, near 기준에 가까움(threshold 이상, 초과 미만)."},
     "threshold": {"type": "number", "minimum": 50, "maximum": 100, "description": "condition=near일 때 기준 대비 몇 % 이상(기본 90)."},
     "grain": {"type": "string", "enum": ["slot", "hour", "day"], "description": "추이 단위: slot 30분, hour 1시간, day 하루."},
     "view": {"type": "string", "enum": ["missing", "rate"], "description": "missing 값이 한 번도 안 들어온 굴뚝, rate 굴뚝별 수신률."},
     "query": {"type": "string", "description": "찾을 이름 또는 지역 일부."},
+    "filter": {"type": "object", "description": "목록 결과 거르기(표 안 질문). 예: '그중 초과한 곳만'→ratio_min 100, '초과·근접만'→ratio_min 90, '80% 넘는 것만'→ratio_min 80, "
+                                                "'수신률 50% 이하'→rate_max 50, '경기도만'→region 경기, '경기도 빼고'→region_not 경기, '자료 없음 빼고'→no_data exclude, '자료 없음인 곳만'→no_data only.",
+               "properties": {"ratio_min": {"type": "number"}, "ratio_max": {"type": "number"}, "rate_min": {"type": "number"}, "rate_max": {"type": "number"},
+                              "region": {"type": "string"}, "region_not": {"type": "string"}, "no_data": {"type": "string", "enum": ["exclude", "only"]}}},
+    "date_from": {"type": "string", "description": "세세한 기간의 시작 날짜 YYYY-MM-DD([날짜표]에서). 사용자가 날짜 범위를 말했을 때만."},
+    "date_to": {"type": "string", "description": "세세한 기간의 끝 날짜 YYYY-MM-DD(그날 포함). 사용자가 날짜 범위를 말했을 때만."},
+    "time_from": {"type": "string", "description": "시작 시각 HH:MM(30분 단위). '오전만'·'밤 10시부터'처럼 시각을 말했을 때만."},
+    "time_to": {"type": "string", "description": "끝 시각 HH:MM(포함하지 않음, 24:00 가능). 시각을 말했을 때만."},
 }
 
 # 도구별로 허용 값이 다른 칸
 _ARG_OVERRIDES: dict[str, dict[str, dict[str, Any]]] = {
-    "value": {"measure": {"type": "string", "enum": ["last", "mean", "max", "min", "ratio", "peak_time"], "description": "last 최신 값, mean 평균, max 최댓값, min 최솟값, ratio 기준 대비 %, peak_time 가장 높았던 시각. 지금이 아닌 기간(어제·오늘·이번 달 등)을 말하고 집계를 말하지 않았으면 mean을 넣는다."}},
-    "rank": {"measure": {"type": "string", "enum": ["max", "mean", "min"], "description": "순위를 매길 집계. max 최댓값, mean 평균, min 최솟값."}},
+    "last_ok": {"view": {"type": "string", "enum": ["last", "first"], "description": "last 마지막 정상 수신(기본), first 자료가 언제부터 있나."}},
+    "value": {"measure": {"type": "string", "enum": ["last", "mean", "max", "min", "median", "stddev", "ratio", "peak_time"], "description": "last 최신 값, mean 평균, max 최댓값, min 최솟값, median 중앙값, stddev 표준편차, ratio 기준 대비 %, peak_time 가장 높았던 시각. 지금이 아닌 기간(어제·오늘·이번 달 등)을 말하고 집계를 말하지 않았으면 mean을 넣는다."}},
+    "rank": {"measure": {"type": "string", "enum": ["max", "mean", "min"], "description": "순위를 매길 집계. max 최댓값, mean 평균, min 최솟값."},
+             "metric": {"type": "string", "enum": ["value", "ratio"], "description": "value 측정값(ppm) 순, ratio 기준 대비 % 순('비율'). 비우면 value."}},
     "site_view": {"measure": {"type": "string", "enum": ["max", "mean", "min"], "description": "굴뚝별로 보여 줄 집계."}},
     "decision_status": {
         "view": {"type": "string", "enum": ["status", "cause"], "description": "status 판정 상태(단계·판정 이유·진입 확률), cause 판정 근거('왜 경고야': 판정 이유 + 모델이 본 근거 후보). [비우면 기본값 status]"},
@@ -73,13 +91,15 @@ _ARG_OVERRIDES: dict[str, dict[str, dict[str, Any]]] = {
 }
 
 # 도구별로 고를 수 있는 scope가 want 묶음과 다른 것(판정 상태: 굴뚝 하나 또는 사업장 하나)
-_SCOPES_BY_TOOL = {"decision_status": ["stack_named", "site_named"]}
+_SCOPES_BY_TOOL = {"decision_status": ["stack_named", "site_named"],
+                   # 굴뚝 하나도 되는 범위 도구(12-05 측정: 굴뚝 이름에 사업장 범위를 줘서 사업장 굴뚝을 합침)
+                   **{t: ["stack_named", "national", "region", "favorites", "site_named", "sites_named"] for t in ("hour_pattern", "excluded", "exceed_history")}}
 
 # 카드가 요구하는 범위 종류(Handler.want)별로 고를 수 있는 scope 값
 _SCOPES_BY_WANT = {
     "stack": ["stack_named", "site_named"],  # 사업장 이름만 말해도 된다(서버가 굴뚝을 찾고, 번호가 없으면 번호를 되묻는다)
     "site": ["site_named"],
-    "any": ["national", "region", "favorites", "site_named"],
+    "any": ["national", "region", "favorites", "site_named", "sites_named"],  # sites_named: 이름이 맞는 사업장 전부('모든 하이닉스', 2026-12-05)
 }
 
 TOOL_DOCS: dict[str, str] = {
@@ -91,7 +111,8 @@ TOOL_DOCS: dict[str, str] = {
     "gaps": "**굴뚝 하나**의 값이 비어 있는(결측) 시간 구간과 그 원인 상태(점검·교정·미수신 등). '왜 값이 없어', '언제부터 비었어'. 여러 굴뚝 중 안 들어온 곳을 찾는 질문은 reception, 마지막으로 정상 값이 온 시각만은 last_ok, 상태 코드 뜻은 status_help다.",
     "reception": "수신 현황: **여러 굴뚝**(전국·지역·즐겨찾기·사업장) 중 값이 안 들어온 굴뚝 목록 또는 굴뚝별 수신률. '오늘 값이 안 들어온 굴뚝은?'처럼 굴뚝을 하나로 정하지 않은 질문은 이 도구다. '지금'이면 period=latest를 넣는다.",
     "trend": "굴뚝 하나의 **지나간** 시간에 따른 흐름(추이·그래프·변화·시계열). '추이', '그래프', '흐름', '어떻게 변했어'일 때. 숫자 하나를 물으면 value. 앞으로 오를지·곧 넘을지는 forecast다.",
-    "last_ok": "굴뚝 하나가 마지막으로 정상 값을 보낸 시각.",
+    "last_ok": "굴뚝 하나가 마지막으로 정상 값을 보낸 시각. view=first면 자료가 언제부터 있나(처음 들어온 시각).",
+    "hour_pattern": "시간대별 패턴: 기간 안 정상 값을 0~23시별로 평균('주로 몇 시에 높아', '시간대별 평균'). 굴뚝 하나·사업장·지역·전국.",
     "margin": "굴뚝 하나의 값이 허용기준까지 얼마나 여유가 있는지.",
     "stack_summary": "굴뚝 하나의 측정 상태를 한 장으로(현재값·오늘 최고·어제 평균·자료 상태). 기간 칸이 없다. 기간 말 없이 '상태 어때', '요약해줘', '괜찮아?'처럼 전반을 물을 때만 쓴다. 기간을 말했으면 value(숫자)나 trend(흐름)를 쓴다. '판정·단계·AI·경고야?'를 물으면 decision_status다.",
     "decision_status": "굴뚝 하나(또는 사업장 하나)의 **AI 판정**: 단계(정상·주의·경고·위험·초과·판단 보류), 판정 이유(규칙), 60분 안 진입 확률(모델 추정), 판정 기준 시각. '판정 어때', '무슨 단계야', '경고야 주의야', 'AI는 어떻게 봐' → view=status. '왜 경고야', '경고 원인', '판정 근거' → view=cause. 굴뚝 하나의 '1시간 뒤 예측·곧 넘을까'도 이 도구다(진입 확률). 여러 곳 목록은 forecast. **최신 판정만** 있다: '어제 판정', '언제부터 경고였어' 같은 지난 판정 이력은 아직 없으니 부르지 말고 짧게 안내한다. 경고가 났을 때 **해야 할 일·처분**은 search_law다.",
@@ -119,8 +140,8 @@ THEN_SPEC: dict[str, Any] = {
     "properties": {
         "tool": {"type": "string", "enum": list(CHAIN_TO), "description": "이어서 부를 굴뚝 하나 도구."},
         "pick": {"type": "integer", "minimum": 1, "maximum": 10, "description": "목록의 몇 번째 굴뚝(1위면 1). [비우면 기본값 1]"},
-        "period": {"type": "string", "enum": list(PERIOD_IDS), "description": "이어서 볼 기간(비우면 그 도구의 기본값)."},
-        "measure": {"type": "string", "enum": ["last", "mean", "max", "min", "ratio", "peak_time"], "description": "value일 때의 집계(비우면 기본값)."},
+        "period": {"type": "string", "enum": [*PERIOD_IDS, "week"], "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일."},
+        "measure": {"type": "string", "enum": ["last", "mean", "max", "min", "median", "stddev", "ratio", "peak_time"], "description": "value일 때의 집계(비우면 기본값)."},
         "view": {"type": "string", "enum": ["status", "cause"], "description": "decision_status일 때: status 판정 상태, cause 판정 근거('1위 굴뚝 왜 경고야'). [비우면 기본값 status]"},
         "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "이어서 볼 물질이 목록과 다를 때만('1위 굴뚝 SOx 추이'). [비우면 목록과 같다]"},
     },
@@ -145,6 +166,8 @@ def build_tools() -> list[dict[str, Any]]:
                 props[arg] = {**props[arg], "description": f"{props[arg]['description']} [비우면 기본값 {dflt}]"}
         if name in CHAIN_FROM:
             props["then"] = THEN_SPEC
+        if name in FILTERABLE:  # 목록 거르기(2026-12-05, 실행기가 결과에 적용)
+            props["filter"] = ARG_SPECS["filter"]
         schema: dict[str, Any] = {"type": "object", "properties": props, "additionalProperties": False}
         if _REQUIRED.get(name):
             schema["required"] = _REQUIRED[name]
@@ -217,11 +240,31 @@ def _then_problems(v: Any) -> list[str]:
     return out
 
 
+def tool_schema(tool: str) -> dict[str, Any] | None:
+    """도구의 입력 스키마. 모델 도구(build_tools)에 없으면 카드 전용 도구에서 만든다(오케스트레이션 Agent가 부른다, 2026-12-05):
+    칸 이름과 아는 칸의 허용 값만 담는다."""
+    spec = next((t["toolSpec"] for t in build_tools() if t["toolSpec"]["name"] == tool), None)
+    if spec is not None:
+        return spec["inputSchema"]["json"]
+    from app.tools.plan_call import CARD_ONLY
+
+    h = CARD_ONLY.get(tool)
+    if h is None:
+        return None
+    props = {a: dict(ARG_SPECS.get(a) or {}) for a in h.args if a != "target"}
+    if "scope" in props and (tool in _SCOPES_BY_TOOL or h.want in _SCOPES_BY_WANT):
+        props["scope"]["enum"] = _SCOPES_BY_TOOL.get(tool) or _SCOPES_BY_WANT[h.want]
+    if tool in FILTERABLE:
+        props["filter"] = dict(ARG_SPECS["filter"])
+    return {"type": "object", "properties": props}
+
+
 def validate_call(tool: str, args: dict[str, Any]) -> list[str]:
     """스키마를 어긴 호출의 문제 목록(빈 목록이면 통과). 실행 전 검증에 쓴다."""
-    spec = next((t["toolSpec"] for t in build_tools() if t["toolSpec"]["name"] == tool), None)
-    if spec is None:
+    schema = tool_schema(tool)
+    if schema is None:
         return [f"없는 도구: {tool}"]
+    spec = {"inputSchema": {"json": schema}}
     schema = spec["inputSchema"]["json"]
     props = schema["properties"]
     problems = [f"받지 않는 칸: {k}" for k in args if k not in props]

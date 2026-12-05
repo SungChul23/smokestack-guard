@@ -74,7 +74,8 @@ def _get_pool():
 
             _pool = ConnectionPool(
                 connection_class=_Conn,
-                kwargs={**p, "autocommit": True},
+                # 조회 하나의 시간 상한(기본 20초, 화면은 60초에 포기). 12-04 운영: 사업장 범위 판정 조회가 116초 → 끊고 범위를 좁히라고 안내한다
+                kwargs={**p, "autocommit": True, "options": f"-c statement_timeout={int(os.environ.get('DB_STATEMENT_TIMEOUT_MS', '20000'))}"},
                 min_size=int(os.environ.get("DB_POOL_MIN", "1")),
                 max_size=int(os.environ.get("DB_POOL_MAX", "5")),
                 timeout=float(os.environ.get("DB_POOL_TIMEOUT", "8")),  # 연결을 빌리려고 기다리는 최대 초

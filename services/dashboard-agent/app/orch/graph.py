@@ -11,6 +11,7 @@ Agent가 pass를 고르면 일반 Agent로 한 번만 다시 보낸다(FR-020).
 from __future__ import annotations
 
 import operator
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -18,6 +19,7 @@ from typing import Annotated, Any, TypedDict
 
 from app.orch.prompts import AGENTS, INTERMEDIATE, R_SUP, ROUTE, SPECS
 from app.orch.route import code_route, fixed_plan
+from app.tools.llm_schema import tool_schema
 
 MAX_AGENTS = 3
 
@@ -34,13 +36,15 @@ def normalize(call: dict, now: datetime) -> dict:
     if t == "request_form":
         a.setdefault("missing", [])
         return {**call, "args": a}
-    sch = (SPECS.get(t) or {}).get("properties", {})
+    if t == "forecast" and a.get("name") and re.search(r"\d|굴뚝", str(a["name"])):  # 굴뚝 하나의 예측은 목록이 아니라 그 굴뚝의 판정(12-04 운영)
+        t = "decision_status"
+        a = {k: v for k, v in a.items() if k in ("name", "pollutant")}
+        call = {**call, "tool": t}
+    sch = (SPECS.get(t) or tool_schema(t) or {}).get("properties", {})  # 카드 전용 도구도(2026-12-05)
     if not sch:
         return {**call, "args": a}
     if "scope" in sch and not a.get("scope"):
         allowed = sch["scope"].get("enum") or []
-        import re
-
         if a.get("name"):
             a["scope"] = "stack_named" if "stack_named" in allowed and re.search(r"\d|굴뚝", str(a["name"])) else ("site_named" if "site_named" in allowed else (allowed or [None])[0])
         elif a.get("region") and "region" in allowed:
@@ -59,8 +63,9 @@ def normalize(call: dict, now: datetime) -> dict:
 
 
 class Orchestrator:
-    def __init__(self, *, bedrock: Any, model_id: str, question: str, prev_domain: str | None, now: datetime, led: Any, tr: Any, converse: Any) -> None:
+    def __init__(self, *, bedrock: Any, model_id: str, question: str, prev_domain: str | None, now: datetime, led: Any, tr: Any, converse: Any, recent: str = "") -> None:
         self.bedrock, self.model_id, self.q, self.prev, self.now = bedrock, model_id, question, prev_domain, now
+        self.recent = recent  # Supervisor에게 주는 직전 맥락 한 줄('[직전] 데이터 · 초과 이력 · ㈜고려제지 굴뚝 4'): '이렇게·그거'를 알아보게(12-04 실측)
         self.led, self.tr, self.converse = led, tr, converse
         self.native: dict[str, list] = {}  # Agent마다 자기 도구 이름(q)으로 된 대화
         self.owner: dict[str, str] = {}  # toolUseId → Agent
@@ -69,6 +74,9 @@ class Orchestrator:
         self.domains: list[str] = []
         self.by = ""
         self.passed = False
+        self.ignored: dict[str, list[str]] = {}
+        self.wants_basis = False  # 어떤 Agent가 last_basis를 불렀다(직전 답의 기준 문장을 붙인다)  # Agent별로 버린 toolUseId(cannot): 다음 차례 결과에 짝을 채운다
+        self.quiet_passes: list[str] = []  # 여러 Agent 중 '내 몫 없음'으로 넘긴 Agent(일반 Agent는 아무도 답하지 않을 때만)
         self.steps = 0
         self._lock = threading.Lock()
 
@@ -96,7 +104,7 @@ class Orchestrator:
         rules, tools = AGENTS[agent]
         t1 = time.perf_counter()
         try:
-            resp = self.converse(self.bedrock, self.model_id, rules, list(self.native[agent]), tools, must_use_tool=(agent != "general" and not free))
+            resp = self.converse(self.bedrock, self.model_id, rules, list(self.native[agent]), tools, must_use_tool=not free)  # 일반 Agent도 도구·cannot만(12-04 운영: 글 답에 검사 피드백이 샘)
         except Exception as e:
             self._log(agent, None, [], "", int((time.perf_counter() - t1) * 1000), type(e).__name__)
             raise
@@ -104,6 +112,7 @@ class Orchestrator:
         with self._lock:
             self.native[agent].append({"role": "assistant", "content": parts})
         out_parts, calls, passed = [], [], False
+        real = sum(1 for p in parts if "toolUse" in p and p["toolUse"]["name"] not in ("pass", "cannot", "last_basis"))
         for p in parts:
             if "toolUse" not in p:
                 continue
@@ -111,6 +120,13 @@ class Orchestrator:
             name, inp = tu["name"], dict(tu.get("input") or {})
             if name == "pass":
                 passed = True
+                continue
+            if name == "last_basis":
+                with self._lock:
+                    self.wants_basis = True
+            if name in ("cannot", "last_basis") and real:  # 실제 조회와 함께 낸 cannot은 버린다(다음 차례에 빈 결과로 짝만 맞춘다)
+                with self._lock:
+                    self.ignored.setdefault(agent, []).append(tu["toolUseId"])
                 continue
             if name == "q":
                 name = str(inp.pop("tool", "") or "")
@@ -125,12 +141,17 @@ class Orchestrator:
         self._log(agent, resp, calls, text, int((time.perf_counter() - t1) * 1000))
         return out_parts, calls, text, passed
 
-    def _run(self, agent: str, free: bool = False) -> tuple[list[dict], str, str]:
-        """Agent 하나(넘기기면 일반 Agent 1회). (조각, 글, 실패 이유)."""
+    def _run(self, agent: str, free: bool = False, to_general: bool = True) -> tuple[list[dict], str, str]:
+        """Agent 하나(넘기기면 일반 Agent 1회). (조각, 글, 실패 이유).
+        to_general=False(여러 Agent 동시): 넘기기는 '내 몫 없음'일 뿐이다. 다른 Agent가 답하면 일반 Agent를 부르지 않는다(12-04 점검)."""
         try:
             parts, calls, text, passed = self._call_agent(agent, free)
         except Exception as e:  # noqa: BLE001 한 Agent 실패: 나머지 결과로 답한다(FR-013)
             return [], "", type(e).__name__
+        if passed and not to_general:
+            with self._lock:
+                self.quiet_passes.append(agent)
+            return [], "", ""
         if passed:
             with self._lock:
                 first = not self.passed
@@ -151,9 +172,12 @@ class Orchestrator:
         if not domains:
             t1 = time.perf_counter()
             try:
-                resp = self.converse(self.bedrock, self.model_id, R_SUP, [{"role": "user", "content": [{"text": self.q}]}], [ROUTE], must_use_tool=True)
+                text = (self.recent + "\n" if self.recent else "") + self.q
+                resp = self.converse(self.bedrock, self.model_id, R_SUP, [{"role": "user", "content": [{"text": text}]}], [ROUTE], must_use_tool=True)
                 got = next((p["toolUse"]["input"].get("d") for p in resp["output"]["message"]["content"] if "toolUse" in p), None) or []
-                domains = [d for d in got if d in ("data", "decision", "law", "video")][:MAX_AGENTS]
+                domains = [d for d in got if d in ("data", "decision", "law")][:MAX_AGENTS]  # 영상은 코드 분류(영상 말)로만(12-04 운영: '1~10까지의 굴뚝'이 영상으로)
+                if not domains and got == ["out"]:  # 분명히 무관함만(다른 분야와 함께면 무시): 모델을 더 부르지 않고 고정 문장(12-04 실측 10문장 중 진짜 질문 0개)
+                    domains = ["out"]
                 by = "model" if domains else "fallback"
                 self._log("route", resp, [{"tool": "route", "args": {"d": got}}], "", int((time.perf_counter() - t1) * 1000))
             except Exception as e:  # noqa: BLE001 분류 실패 → 일반 Agent(지금보다 나빠지지 않는 안전망)
@@ -174,8 +198,10 @@ class Orchestrator:
             parts = [{"toolUse": {"toolUseId": f"fixed{i}", "name": c["tool"], "input": c["args"]}} for i, c in enumerate(plan)]
             return parts, "", []
         self.domains = self._route()
+        if self.domains == ["out"]:
+            return [{"toolUse": {"toolUseId": "out0", "name": "cannot", "input": {"why": "out_of_scope"}}}], "", []
         if self.domains == ["video"]:
-            return [], "영상 판정은 아직 준비 중입니다. 굴뚝 측정값·경고·대기 법령은 지금 물어볼 수 있습니다.", []
+            return [{"toolUse": {"toolUseId": "video0", "name": "cannot", "input": {"why": "video"}}}], "", []  # 문장은 chat.CANNOT_TEXT(코드)
         agents = [d for d in self.domains if d != "video"]
         for a in agents:
             self.native[a] = [user_msg]
@@ -190,7 +216,7 @@ class Orchestrator:
         from langgraph.types import Send
 
         def agent_node(s: dict) -> dict:
-            return {"outputs": [(s["agent"], *self._run(s["agent"]))]}
+            return {"outputs": [(s["agent"], *self._run(s["agent"], to_general=False))]}
 
         g = StateGraph(_GState)
         g.add_node("agent", agent_node)
@@ -200,8 +226,22 @@ class Orchestrator:
         order = {a: i for i, a in enumerate(agents)}
         outs = sorted(res.get("outputs") or [], key=lambda o: order.get(o[0], 99))
         parts = [p for o in outs for p in o[1]]
+        if any(p["toolUse"]["name"] != "request_form" for p in parts):  # 한 Agent가 실제로 조회하면 다른 Agent의 폼은 띄우지 않는다(12-04 운영: 답 위에 폼)
+            dropped = [p for p in parts if p["toolUse"]["name"] == "request_form"]
+            if dropped:
+                parts = [p for p in parts if p["toolUse"]["name"] != "request_form"]
+                self.tr.add("code", "폼 생략", "다른 Agent가 조회해서 폼은 띄우지 않음")
         text = " ".join(o[2] for o in outs if o[2])
         errs = [o[3] for o in outs if o[3]]
+        if self.quiet_passes:
+            if parts or text:
+                self.tr.add("code", "넘기기", f"{'·'.join(self.quiet_passes)} Agent는 내 몫이 없다고 함 → 다른 Agent 답으로 충분해 일반 Agent는 부르지 않음")
+            elif not self.passed:  # 모두 넘김·실패: 일반 Agent 1회
+                self.passed = True
+                self.tr.add("code", "넘기기", "모든 Agent가 내 분야가 아니라고 함 → 일반 Agent 1회")
+                self.native["general"] = [dict(m) for m in self.native[self.quiet_passes[0]][:1]]
+                p2, t2, e2 = self._run("general")
+                return p2, t2, ([e2] if e2 else errs)
         return parts, text, errs
 
     # ── 다음 차례: 결과를 낸 Agent에게만 이어 준다 ─────────────
@@ -226,7 +266,8 @@ class Orchestrator:
         self.text_only = []
         parts_all, text_all, errs = [], [], []
         for a, msg in by_agent.items():
-            self.native[a].append({"role": "user", "content": msg})
+            extra = [{"toolResult": {"toolUseId": i, "content": [{"text": "무시함(조회와 함께 낸 cannot)"}]}} for i in self.ignored.pop(a, [])]
+            self.native[a].append({"role": "user", "content": extra + msg})
             p, t, e = self._run(a, free)
             parts_all += p
             if t:
