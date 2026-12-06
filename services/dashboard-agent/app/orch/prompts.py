@@ -17,9 +17,9 @@ from app.tools.llm_schema import CHAIN_TO, POLLUTANTS, SCOPES, build_tools
 
 DOMAINS = ("data", "decision", "law", "video")
 DATA_TOOLS = {
-    "limit_status": "기준 대비 현황: 넘은·가까운 곳(지금 look=now·기간 중 any), 초과 횟수(count), 오래 이어진 초과(duration), 새로 넘음(new+since). 근접은 condition=near",
-    "rank": "값 높은·낮은 순위(metric=ratio면 기준 대비 % 순)",
-    "empty_cells": "빈 칸 현황: 끊김·공백·미수신·안 들어옴·가동중지·점검·보수·값 없음·왜 비었나·언제부터·마지막 정상(이유를 말했으면 focus)",
+    "limit_status": "기준 대비 현황: 넘은·가까운 곳(지금 look=now·기간 중 any), 초과 횟수·초과가 가장 많은 굴뚝(count), 오래 이어진 초과(duration), 새로 넘음(new+since). 근접은 condition=near",
+    "rank": "측정값(ppm)·기준 대비 %가 높은·낮은 순위만(metric=ratio면 기준 대비 % 순). 빈 칸·가동중지·초과 횟수가 많은 순은 그 도구",
+    "empty_cells": "빈 칸 현황: 끊김·공백·미수신·안 들어옴·가동중지·점검·보수·값 없음·왜 비었나·언제부터·마지막 정상. 이것들이 가장 많은 굴뚝·많은 순도 이 도구(이유를 말했으면 focus)",
     "value": "굴뚝 하나 숫자(measure)",
     "trend": "굴뚝 하나 추이",
     "margin": "기준까지 여유",
