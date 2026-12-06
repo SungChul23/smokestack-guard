@@ -217,6 +217,11 @@ def _context_block(inp: AskInput, db: Any, favorites: list[str], now: datetime) 
     hint = time_hint(inp.message)  # 질문 속 기간 말 → 칸(사실 한 줄, 12-06: '최근 5일'·'4일동안'을 3일로 뭉개던 것)
     if hint:
         lines.append(hint)
+    from app.name_hint import name_hint
+
+    names = name_hint(db, inp.message)  # 질문 속 이름 → 쓴 그대로 + 목록 후보(사실 한 줄, 12-06: '광잉 포스코'를 '포스코'로 줄여 부르던 것)
+    if names:
+        lines.append(names)
     return "\n".join(lines)
 
 
