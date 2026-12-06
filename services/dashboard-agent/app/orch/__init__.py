@@ -14,8 +14,10 @@ def open_mode() -> bool:
 
 
 def split_mode() -> bool:
-    """분야를 나누는가(AGENT_SPLIT=1: Supervisor + 데이터·판정·법령 Agent). 기본은 하나짜리 Agent(12-06 고정 31문항 측정으로 정함)."""
-    return os.environ.get("AGENT_SPLIT") == "1"
+    """분야를 나누는가. 기본은 나눈다(Supervisor + 데이터·판정·법령 Agent).
+    AGENT_SPLIT=0이면 하나짜리 Agent(Supervisor 없이 Agent 하나가 데이터·판정·법령 도구를 본다).
+    12-06 고정 31문항에서 둘의 차이는 1~2문항(측정 흔들림 안쪽)이라 구조는 아직 정하지 않았다."""
+    return os.environ.get("AGENT_SPLIT", "1") != "0"
 
 
 def enabled() -> bool:

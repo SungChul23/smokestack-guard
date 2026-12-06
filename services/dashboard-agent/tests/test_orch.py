@@ -123,10 +123,13 @@ def test_normalize_fills_scope_and_period_and_form_missing():
 
 # ── 질문 하나 끝까지(시험 DB) ──────────────────────────────────
 def test_on_by_default_and_the_off_switch_uses_the_single_prompt(pgdb, monkeypatch):
-    from app.orch import enabled
+    from app.orch import enabled, split_mode
 
     monkeypatch.delenv("AGENT_ORCH", raising=False)
-    assert enabled()
+    monkeypatch.delenv("AGENT_SPLIT", raising=False)
+    assert enabled() and split_mode()  # 기본: 분야를 나눈다
+    monkeypatch.setenv("AGENT_SPLIT", "0")
+    assert not split_mode()  # 하나짜리 Agent
     monkeypatch.setenv("AGENT_ORCH", "0")
     bd = OrchBedrock()
     run(pgdb, bd, "어제 NOx 초과한 곳")
