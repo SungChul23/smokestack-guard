@@ -5,7 +5,8 @@ step() 첫 호출:  고정 계획 → Supervisor(코드 → 모델 분류 → �
 step() 다음 호출: chat이 돌려준 도구 결과를 그 호출을 낸 Agent에게만 이어 준다.
   - 오류 결과(호출 검사 피드백) → 그 Agent가 다시 고른다(1회, chat의 재시도 규칙).
   - 정상 결과인데 중간 도구(find)를 낸 Agent → 결과를 보고 한 번 더 고른다(research 11 R1, chat이 1회만 허용).
-Agent가 pass를 고르면 일반 Agent로 한 번만 다시 보낸다(FR-020).
+Agent가 pass를 고르면(첫 차례만) pass.to가 가리킨 아직 안 부른 분야 Agent로 한 번만 다시 보낸다(12-06: 분류가 틀려도 복구).
+다시 보낸 Agent도 넘기거나 가리킨 분야가 없으면 모델을 더 부르지 않고 '이해하지 못함' 고정 문장.
 """
 
 from __future__ import annotations
@@ -22,6 +23,21 @@ from app.orch.route import code_route, fixed_plan
 from app.tools.llm_schema import tool_schema
 
 MAX_AGENTS = 3
+
+
+def _allowed(tools: list[dict]) -> set[str]:
+    """Agent가 부를 수 있는 도구 이름: 디스패처 q는 tool 허용 값, 나머지는 도구 이름."""
+    out: set[str] = set()
+    for t in tools:
+        s = t["toolSpec"]
+        if s["name"] == "q":
+            out |= set(s["inputSchema"]["json"]["properties"]["tool"].get("enum") or [])
+        else:
+            out.add(s["name"])
+    return out
+
+
+ALLOWED = {a: _allowed(tools) for a, (_, tools) in AGENTS.items()}
 _UNCLEAR = {"toolUse": {"toolUseId": "pass-all", "name": "cannot", "input": {"why": "unclear"}}}  # 맡을 Agent가 없을 때의 고정 안내
 
 
@@ -43,6 +59,8 @@ def normalize(call: dict, now: datetime) -> dict:
     sch = (SPECS.get(t) or tool_schema(t) or {}).get("properties", {})  # 카드 전용 도구도(2026-12-05)
     if not sch:
         return {**call, "args": a}
+    if "name" in sch and "query" not in sch and not a.get("name") and a.get("query"):  # 이름을 찾기 칸(query)에 넣은 것: 같은 뜻이니 이름 칸으로(12-06 측정: 버려져 이름 없는 사업장 보기)
+        a["name"] = a.pop("query")
     if "scope" in sch and not a.get("scope"):
         allowed = sch["scope"].get("enum") or []
         if a.get("name"):
@@ -84,8 +102,13 @@ class Orchestrator:
         self.ignored: dict[str, list[str]] = {}
         self.part_cannot: list[str] = []  # 조회와 함께 낸 cannot의 이유(따로인 부분의 사과, 12-06)
         self.part_errors: list[str] = []  # 다른 Agent는 답했는데 실패한 Agent(따로인 부분의 사과, 12-06)
+        self.part_dropped: list[str] = []  # 자기 분야 밖 도구라 뺀 호출('data:decision_status')
         self.wants_basis = False  # 어떤 Agent가 last_basis를 불렀다(직전 답의 기준 문장을 붙인다)  # Agent별로 버린 toolUseId(cannot): 다음 차례 결과에 짝을 채운다
         self.quiet_passes: list[str] = []  # 여러 Agent 중 '내 몫 없음'으로 넘긴 Agent(일반 Agent는 아무도 답하지 않을 때만)
+        self.pass_to: list[str] = []  # 넘긴 Agent가 가리킨 분야(pass.to), 부른 순서대로
+        self.tried: list[str] = []  # 이번 질문에 부른 분야 Agent
+        self.rerouted = ""  # 다시 보낸 기록('data→law'). 한 질문에 한 번만
+        self.user_msg: dict = {}
         self.steps = 0
         self._lock = threading.Lock()
 
@@ -107,8 +130,8 @@ class Orchestrator:
             self.tr.add("bedrock", label, f"{shown} · {ms}ms · 입력 {u.get('inputTokens', '?')}토큰(캐시 {u.get('cacheReadInputTokens', 0)})")
 
     # ── Agent 한 번 ──────────────────────────────────────
-    def _call_agent(self, agent: str, free: bool = False) -> tuple[list[dict], list[dict], str, bool]:
-        """(밖으로 낼 toolUse 조각, 풀어 낸 호출, 글, pass 여부).
+    def _call_agent(self, agent: str, free: bool = False) -> tuple[list[dict], list[dict], str, str | None]:
+        """(밖으로 낼 toolUse 조각, 풀어 낸 호출, 글, pass면 가리킨 분야(없으면 '') 아니면 None).
         분야 Agent는 도구나 pass 중 하나를 꼭 고른다(toolChoice any: 12-04 실측에서 법령 Agent가 글로만 답함). 일반 Agent와 find 뒤 한 번 더(free)는 글 답도 된다."""
         rules, tools = AGENTS[agent]
         t1 = time.perf_counter()
@@ -120,15 +143,22 @@ class Orchestrator:
         parts = resp["output"]["message"]["content"]
         with self._lock:
             self.native[agent].append({"role": "assistant", "content": parts})
-        out_parts, calls, passed = [], [], False
-        real = sum(1 for p in parts if "toolUse" in p and p["toolUse"]["name"] not in ("pass", "cannot", "last_basis"))
+        out_parts, calls, passed = [], [], None
+        def _name(tu: dict) -> str:
+            return str((tu.get("input") or {}).get("tool") or "") if tu["name"] == "q" else tu["name"]
+
+        real = sum(1 for p in parts if "toolUse" in p and _name(p["toolUse"]) not in ("pass", "cannot", "last_basis") and _name(p["toolUse"]) in ALLOWED.get(agent, set()))
         for p in parts:
             if "toolUse" not in p:
                 continue
             tu = p["toolUse"]
             name, inp = tu["name"], dict(tu.get("input") or {})
             if name == "pass":
-                passed = True
+                if real:  # 실제 조회와 함께 낸 pass는 '나머지는 다른 분야'라는 뜻: 조회를 살린다(12-06 측정: 조회까지 버려 데이터 답이 빠짐)
+                    with self._lock:
+                        self.ignored.setdefault(agent, []).append(tu["toolUseId"])
+                else:
+                    passed = str(inp.get("to") or "")
                 continue
             if name == "last_basis":
                 with self._lock:
@@ -142,6 +172,12 @@ class Orchestrator:
             if name == "q":
                 name = str(inp.pop("tool", "") or "")
                 inp = {k: v for k, v in inp.items() if v not in (None, "", {}, [])}
+            if name not in ALLOWED.get(agent, {name}):  # 자기 분야 밖 도구(이름 목록이 강제되지 않아 통과하던 것, 12-06): 빼고 '일부 처리 못 함'
+                with self._lock:
+                    self.ignored.setdefault(agent, []).append(tu["toolUseId"])
+                    self.part_dropped.append(f"{agent}:{name}")
+                self.tr.add("code", "분야 밖 호출", f"{agent} Agent가 자기 도구가 아닌 {name}을 골라 뺌")
+                continue
             c = normalize({"tool": name, "args": inp}, self.now)
             calls.append(c)
             with self._lock:
@@ -159,19 +195,38 @@ class Orchestrator:
             parts, calls, text, passed = self._call_agent(agent, free)
         except Exception as e:  # noqa: BLE001 한 Agent 실패: 나머지 결과로 답한다(FR-013)
             return [], "", type(e).__name__
-        if passed and not to_general:
+        if passed is not None and not to_general:
             with self._lock:
                 self.quiet_passes.append(agent)
+                self.pass_to.append(passed)
             return [], "", ""
-        if passed:  # 맡을 도구가 없다: 일반 Agent를 더 부르지 않고 '이해하지 못함' 고정 문장(12-06: 도구 없음은 Bedrock 없이 단답)
-            with self._lock:
+        if passed is not None:
+            nxt = self._next_domain([passed])
+            if nxt:
+                return self._reroute(agent, nxt)
+            with self._lock:  # 맡을 곳이 없다: 일반 Agent를 더 부르지 않고 '이해하지 못함' 고정 문장(12-06: 도구 없음은 Bedrock 없이 단답)
                 self.passed = True
-            self.tr.add("code", "넘기기", f"{agent} Agent가 내 분야가 아니라고 함 → 모델 다시 안 부르고 안내")
+            self.tr.add("code", "넘기기", f"{agent} Agent가 내 분야가 아니라고 함 → 맡을 분야 없음, 모델 다시 안 부르고 안내")
             return [_UNCLEAR], "", ""
         if not parts and text:
             with self._lock:
                 self.text_only.append(agent)
         return parts, text, ""
+
+    def _next_domain(self, wanted: list[str]) -> str:
+        """넘긴 Agent가 가리킨 분야 중 다시 보낼 곳. 첫 차례에, 한 질문에 한 번만, 아직 안 부른 분야만."""
+        if self.steps != 1 or self.rerouted:
+            return ""
+        return next((d for d in wanted if d in ("data", "decision", "law") and d not in self.tried), "")
+
+    def _reroute(self, frm: str, to: str) -> tuple[list[dict], str, str]:
+        with self._lock:
+            self.rerouted = f"{frm}→{to}"
+            self.tried.append(to)
+            self.domains = [d for d in self.domains if d != frm] + [to]
+        self.native[to] = [self.user_msg]
+        self.tr.add("code", "다시 보내기", f"{frm} Agent가 내 분야가 아니라며 {to}를 가리킴 → {to} Agent에게 한 번만 다시 보냄")
+        return self._run(to)
 
     # ── 첫 차례: 분야 정하기 → 동시에 부르기 ─────────────────
     def _route(self) -> list[str]:
@@ -218,6 +273,7 @@ class Orchestrator:
         if self.domains == ["video"]:
             return [{"toolUse": {"toolUseId": "video0", "name": "cannot", "input": {"why": "video"}}}], "", []  # 문장은 chat.CANNOT_TEXT(코드)
         agents = [d for d in self.domains if d != "video"]
+        self.user_msg, self.tried = user_msg, list(agents)
         for a in agents:
             self.native[a] = [user_msg]
         if len(agents) == 1:
@@ -251,7 +307,11 @@ class Orchestrator:
         if self.quiet_passes:
             if parts or text:
                 self.tr.add("code", "넘기기", f"{'·'.join(self.quiet_passes)} Agent는 내 몫이 없다고 함 → 다른 Agent 답으로 충분해 일반 Agent는 부르지 않음")
-            elif not self.passed:  # 모두 넘김: 일반 Agent를 더 부르지 않고 안내(12-06)
+            elif not self.passed:  # 모두 넘김: 가리킨 다른 분야가 있으면 한 번만 다시, 없으면 모델을 더 부르지 않고 안내(12-06)
+                nxt = self._next_domain(self.pass_to)
+                if nxt:
+                    p, t, e = self._reroute("·".join(self.quiet_passes), nxt)
+                    return p, t, errs + ([e] if e else [])
                 self.passed = True
                 self.tr.add("code", "넘기기", "모든 Agent가 내 분야가 아니라고 함 → 모델 다시 안 부르고 안내")
                 return [_UNCLEAR], "", errs
@@ -305,5 +365,5 @@ class Orchestrator:
         return any(c.get("tool") in INTERMEDIATE for c in calls)
 
     def evidence(self) -> dict:
-        return {"domains": self.domains, "by": self.by, "passed": self.passed, "steps": self.steps}
+        return {"domains": self.domains, "by": self.by, "passed": self.passed, "steps": self.steps, **({"rerouted": self.rerouted} if self.rerouted else {})}
 

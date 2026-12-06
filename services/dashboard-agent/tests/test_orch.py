@@ -72,6 +72,12 @@ def run(pgdb, bd, message, **kw):
 # ── 코드만(DB 없음) ─────────────────────────────────────────
 @pytest.mark.parametrize(("question", "prev", "want", "by"), [
     ("측정기 고장 나면 언제까지 신고해야 해?", None, ["law"], "code"),
+    # 12-06 측정: 측정값 말 + 규정을 묻는 말투는 코드가 정하지 않는다(모델 분류). 조건 바꾸기·횟수 묻기는 그대로 데이터
+    ("30분 평균이 몇 번 넘어야 초과로 쳐?", None, [], ""),
+    ("하루에 두 번 넘으면 초과로 인정돼?", None, [], ""),
+    ("값이 0이면 미수신으로 간주돼?", None, [], ""),
+    ("고려제지 굴뚝 4 이번 달 초과 몇 번이야?", None, ["data"], "code"),
+    ("어제 평균 값으로 봐줘", "data", ["data"], "code"),
     ("제일 위험한 곳", None, ["decision"], "code"),
     ("가나에너지 1번 굴뚝 판정 상태", None, ["decision"], "code"),
     ("어제 초과한 굴뚝 목록이랑 초과하면 해야 하는 조치", None, ["law", "data"], "code"),
@@ -98,7 +104,7 @@ def test_fixed_plan_only_for_vague_whole_status():
 def test_every_call_is_at_most_about_a_tenth_of_the_single_prompt():
     sizes = size_report()
     assert sizes["supervisor"] < BASE * 0.02 and sizes["law"] < BASE * 0.10  # 12-06: 법령 Agent에 [문서 목록](41개, 약 2.4천 자, 캐시) — 사용자 말과 법령 말이 달라 문서를 고르게 했다
-    assert max(sizes["data"], sizes["decision"]) < BASE * 0.18 and sizes["general"] < BASE * 0.20  # research 11 R2: 10~12% → 12-04 운영 보강 13~14% → 12-05 카드 전용 기능 10개 열기 17~19%
+    assert max(sizes["data"], sizes["decision"]) < BASE * 0.19 and sizes["general"] < BASE * 0.20  # research 11 R2: 10~12% → 12-04 운영 보강 13~14% → 12-05 카드 전용 기능 10개 열기 17~19% → 12-06 pass.to(다시 보내기) +1%
 
 
 def test_normalize_fills_scope_and_period_and_form_missing():
@@ -164,6 +170,67 @@ def test_pass_ends_with_the_unclear_sentence_without_the_general_agent(pgdb, orc
     bd = OrchBedrock(law=[[tu("pass")]], general=[[q("attention", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "규정상 그거 어떻게 해")
     assert who(bd) == ["law"] and out["orch"]["passed"] is True and out["text"] == CANNOT_TEXT["unclear"]
+
+
+def test_pass_pointing_elsewhere_reroutes_once(pgdb, orch_on):
+    """12-06: 잘못 온 Agent가 pass(to=다른 분야)면 그 Agent에게 한 번만 다시 보낸다(Supervisor는 다시 안 부름)."""
+    bd = OrchBedrock(law=[[tu("pass", to="data")]], data=[[q("attention", condition="exceed", period="yesterday")]])
+    out = run(pgdb, bd, "규정상 그거 어떻게 해")
+    assert who(bd) == ["law", "data"] and out["orch"]["rerouted"] == "law→data" and out["orch"]["passed"] is False
+    assert out["orch"]["domains"] == ["data"] and {r["tool"] for r in out["results"]} >= {"list_by_condition"}
+    assert "다시 보내기" in [s["stage"] for s in out["trace"]["steps"]]
+
+
+def test_form_for_an_unknown_target_apologizes_but_a_feature_form_does_not(pgdb, orch_on):
+    """12-06 결정: 부를 수 있는 도구인데 폼을 열면(대상을 모름) 사과, 모델 도구에 없는 기능 카드 폼은 안내만."""
+    from app.chat import FORM_FILL, FORM_SORRY
+
+    out = run(pgdb, OrchBedrock(route=[[tu("route", d=["data"])]], data=[[tu("request_form", card="site_view")]]), "1~10까지의 굴뚝을 보여줘")
+    assert out["form"]["message"] == FORM_SORRY and out["text"].startswith("죄송합니다.")
+    out2 = run(pgdb, OrchBedrock(route=[[tu("route", d=["data"])]], data=[[tu("request_form", card="report")]]), "보고서 하나 뽑아 줘 봐")
+    assert out2["form"]["message"] == FORM_FILL
+
+
+def test_pass_together_with_a_real_call_keeps_the_call(pgdb, orch_on):
+    """12-06 측정: 조회 + pass(to=law)를 함께 내면 조회까지 버려 데이터 답이 빠졌다."""
+    bd = OrchBedrock(law=[[tu("search_law", query="초과 시 조치")]], data=[[q("attention", condition="exceed"), tu("pass", to="law")]])
+    out = run(pgdb, bd, "초과하면 뭘 해야 해?")
+    assert {r["tool"] for r in out["results"]} >= {"list_by_condition"} and out["orch"]["passed"] is False
+
+
+def test_name_put_in_the_find_field_moves_to_the_name_field():
+    from app.orch.graph import normalize
+
+    c = normalize({"tool": "site_view", "args": {"query": "포스코", "period": "yesterday"}}, NOW)
+    assert c["args"]["name"] == "포스코" and c["args"]["scope"] == "site_named" and "query" not in c["args"]
+    assert normalize({"tool": "find", "args": {"query": "포스코"}}, NOW)["args"] == {"query": "포스코"}
+
+
+def test_a_tool_outside_the_agents_domain_is_dropped_with_a_short_apology(pgdb, orch_on):
+    from app.chat import PART_FAIL
+
+    bd = OrchBedrock(route=[[tu("route", d=["data"])]], data=[[q("decision_status", name="가나에너지 굴뚝 1"), q("attention", condition="exceed")]])
+    out = run(pgdb, bd, "1~10까지의 굴뚝을 보여줘")
+    assert [r["tool"] for r in out["results"]] == ["list_by_condition"] and PART_FAIL in out["text"]
+    assert "분야 밖 호출" in [s["stage"] for s in out["trace"]["steps"]]
+
+
+def test_reroute_happens_only_once_and_never_back(pgdb, orch_on):
+    from app.chat import CANNOT_TEXT
+
+    bd = OrchBedrock(law=[[tu("pass", to="data")]], data=[[tu("pass", to="law")]])  # 되돌려 보내기·두 번째 다시 보내기 없음
+    out = run(pgdb, bd, "규정상 그거 어떻게 해")
+    assert who(bd) == ["law", "data"] and out["orch"]["passed"] is True and out["text"] == CANNOT_TEXT["unclear"]
+    bd2 = OrchBedrock(law=[[tu("pass", to="none")]], data=[[q("attention", condition="exceed")]])
+    out2 = run(pgdb, bd2, "규정상 그거 어떻게 해")
+    assert who(bd2) == ["law"] and out2["text"] == CANNOT_TEXT["unclear"]
+
+
+def test_all_parallel_passes_reroute_to_an_uncalled_domain(pgdb, orch_on):
+    bd = OrchBedrock(law=[[tu("pass", to="decision")]], data=[[tu("pass", to="law")]], decision=[[q("forecast", scope="national")]])
+    out = run(pgdb, bd, "초과하면 뭘 해야 해?")  # law+data로 감(코드 분류) → 둘 다 넘김 → 안 부른 decision만
+    assert sorted(who(bd)) == ["data", "decision", "law"] and out["orch"]["rerouted"].endswith("→decision")
+    assert out["orch"]["passed"] is False
 
 
 def test_mixed_question_runs_both_agents_and_answers_both(pgdb, orch_on):

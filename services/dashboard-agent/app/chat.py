@@ -5,7 +5,7 @@
 - 모델은 도구와 칸만 고른다. 숫자와 표는 도구 결과를 코드(render.py)가 문장으로 만든다. 모델 글은 도구 없이 거절·안내할 때만 쓴다.
   답 모양(2026-12-05): 결과마다 제목+한 문장, 기준 시각은 끝에 한 번. 맨 위 연결 요약(compose)·끝의 '질문에 없던 값' 줄은 쓰지 않는다.
 - 모델이 물질을 정하지 않았으면 NOx로 답하고 꼬리 질문으로 '같은 조건으로 SOx 보기'를 준다(_sox_next, 12-05 결정).
-- 코드 검사(guards.check_calls)에 걸리면 이유를 알려 주고 1회만 다시 시킨다. 그래도 걸리면 사과한다(부분 답변이 있으면 보여 준다).
+- 코드 검사(guards.check_calls)에 걸린 호출은 다시 시키지 않는다. 전부 걸리면 사과, 일부면 그 호출만 빼고 짧게 사과한다(12-06).
 - 도구 호출은 5회에서 자른다. 같은 호출을 되풀이하지 않는다.
 - 되물을 일은 폼으로 한다(request_form → 화면이 카드 폼을 채워서 연다). 이름이 모호하면 후보 선택(needs_input).
 - 법령 검색(search_law)은 요청(검색어·물질)만 기록한다. 실제 검색은 RAG 연결 뒤.
@@ -65,6 +65,9 @@ PART_FAIL = "죄송합니다. 일부 질문은 처리하지 못했습니다."
 PART_DOWN = "죄송합니다. 일부 질문은 AI 응답이 원활하지 않아 답하지 못했습니다."
 # 연계(이어 보기 then): 앞 결과가 있어야 뒤를 보는 묶음이라 어느 단계든 실패하면 묶어서 사과 한 번
 CHAIN_FAIL = "죄송합니다. 앞 결과에서 이어 볼 대상을 찾지 못해 답하지 못했습니다."
+# 폼(12-06 결정): 대상을 몰라서 연 폼은 사과를 붙이고, 모델 도구에 없는 기능의 카드 폼은 안내만 한다
+FORM_SORRY = "죄송합니다. 어느 굴뚝·사업장인지 이해하지 못했습니다. 이름을 알려 주시거나 아래 폼에서 대상을 골라 주십시오."
+FORM_FILL = "아래 폼에서 빈 칸을 채워 주십시오."
 # 답할 수 없을 때의 문장(모델 cannot의 이유별). 모델 글은 사용자에게 보이지 않는다(2026-12-04 운영 분석: 검사 피드백·내부 규칙이 답으로 샘)
 CANNOT_TEXT = {
     "out_of_scope": "굴뚝 측정값·AI 판정·대기 법령만 답할 수 있습니다.",
@@ -470,7 +473,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     tools = build_tools()
     ctx_text = _context_block(inp, db, favorites, now)
     messages: list[dict[str, Any]] = [{"role": "user", "content": [{"text": ctx_text + f"\n\n[질문] {g.text}"}]}]
-    ctx = Ctx(db, now, favorites)
+    ctx = Ctx(db, now, favorites, recent=list(dict.fromkeys(str(t).split(":", 1)[0] for _r, t, _l in targets.refs(db, _turns(inp), inp.prev_target, inp.shown_targets))))  # 이 대화에 나온 사업장(이름 후보 고르기, 12-06 결정 (가))
     done: dict[str, ToolResult] = {}
     no_poll: set[int] = set()  # 모델이 물질을 정하지 않은 결과(꼬리 질문으로 SOx를 준다)
     part_notes: list[str] = []  # 따로인 부분의 실패(된 부분은 답하고 이 줄을 붙인다)
@@ -677,6 +680,8 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         texts = [out["basis"], *texts]
     if orch is not None:  # 다른 Agent는 답했는데 실패·cannot인 부분(12-06)
         part_notes += ["일부 질문: " + CANNOT_TEXT.get(w, CANNOT_TEXT["unclear"]) for w in orch.part_cannot] + ([PART_DOWN] if orch.part_errors else [])
+        if orch.part_dropped and done and PART_FAIL not in part_notes:  # 자기 분야 밖 도구라 뺀 호출(12-06)
+            part_notes.append(PART_FAIL)
     if not done and chain_failed and out["status"] in ("ok", "apology"):  # 연계만 물었고 실패: 묶어서 사과 한 번
         out["status"], texts = "apology", [CHAIN_FAIL]
     elif chain_failed:
@@ -796,7 +801,10 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
         if card == "decision_status":  # 도구 이름 → 화면 카드(spec 324): 근거 보기는 '경고 원인', 아니면 'AI 판정 상태'
             card = "alert_cause" if str((args.get("known") or {}).get("view") or "") == "cause" else "decision"
         tr.add("card", "폼 요청", f"{card} · 비어 있는 칸: {', '.join(missing) or '-'}")
-        out["form"] = {"card": card, "args": _known_args(args.get("known"), missing, card), "missing": missing, "message": "아래 폼에서 빈 칸을 채워 주십시오."}
+        from app.orch.prompts import TOOL_DOMAIN
+
+        is_tool = str(args.get("card") or "") in TOOL_DOMAIN  # 부를 수 있는 도구인데 폼을 열었다 = 대상을 몰랐다
+        out["form"] = {"card": card, "args": _known_args(args.get("known"), missing, card), "missing": missing, "message": FORM_SORRY if is_tool else FORM_FILL}
         return None
     if tool == "search_law":
         return _search_law(args, tr, docs, guardrail, question)
@@ -815,7 +823,7 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
     if no_name or scope in ("stack_selected", "site_selected"):
         tr.add("card", "폼 요청", f"{tool} · 대상 이름이 없음")
         prefill = {k: v for k, v in args.items() if k not in ("scope", "name") and v not in (None, "")}
-        out["form"] = {"card": tool, "args": prefill, "missing": ["name"], "message": "굴뚝이나 사업장 이름을 알려 주시거나, 아래 폼에서 대상을 골라 주십시오."}
+        out["form"] = {"card": tool, "args": prefill, "missing": ["name"], "message": FORM_SORRY}
         return None
     t = time.perf_counter()
     try:

@@ -89,7 +89,7 @@ DATA_ONLY = {"measure": _st(["last", "mean", "max", "min", "median", "stddev", "
 DEC_ONLY = {"view": _st(["status", "cause"]), "top_n": {"type": "integer"}}
 
 FORM = _tool("request_form", "대상 굴뚝을 모를 때 폼으로 묻는다. 도구에 없는 기능은 그 카드 폼을 연다", {"card": _st(FORM_CARDS), "known": {"type": "object"}}, ["card"])
-PASS = _tool("pass", "내 분야가 아닐 때", {})
+PASS = _tool("pass", "내 분야가 아닐 때", {"to": _st(["data", "decision", "law", "none"], "맞는 분야(decision AI 판정·예측, law 법령·조치), 모르면 none")})
 AGAIN = _tool("again", "직전 호출을 바뀐 칸만 넣어 다시(나머지는 시스템이 그대로 이어 받음)", {"set": {"type": "object", "description": "바뀐 칸만(filter는 더해짐)"}}, ["set"])
 WHY = ("out_of_scope", "unsupported", "unclear", "abuse", "sum")
 BASIS = _tool("last_basis", "직전 답이 어떤 기준(물질·기간·자료 시각)이었는지만 묻는 말('이거 NOx야?'·'며칠 치야?'). 문장은 시스템이 기록으로 쓴다", {})
