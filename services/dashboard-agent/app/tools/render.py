@@ -272,6 +272,40 @@ def _decision_lines(r: ToolResult) -> list[str]:
     return out
 
 
+_EMPTY_WHY = (("n_stopped", "가동중지"), ("n_no_signal", "미수신"), ("n_maintenance", "보수중"), ("n_inspection", "점검중"), ("n_checking", "확인중"),
+              ("n_not_monitored", "미측정"), ("n_other", "확인 불가·기타"), ("n_null_value", "값 없음"), ("n_no_row", "수신 기록 없음"))
+
+
+def _empty_why(x: dict) -> str:
+    return "·".join(f"{k} {x[f]}" for f, k in _EMPTY_WHY if x.get(f))
+
+
+def _empty_lines(r: ToolResult) -> list[str]:
+    """빈 칸 현황(12-06): 몇 칸·어떤 이유·끝까지 이어진 빈 구간이 언제부터·마지막 정상. 모두 조회 결과의 사실."""
+    s = r.summary
+    if r.status != "ok":
+        return []
+    if s.get("one_stack"):
+        x = r.rows[0] if r.rows else None
+        if not x:
+            return [f"이 기간 {s['expected_slots']}칸에 빈 칸이 없습니다."]
+        since = f" {_t(x['empty_since'])}부터 {x['empty_reason']} 상태가 기간 끝까지 이어집니다." if x.get("empty_since") else ""
+        last = f" 마지막 정상 값은 {_t(x['last_ok'])}입니다." if x.get("last_ok") else " 정상 값을 받은 기록이 없습니다."
+        runs = s.get("runs") or []
+        run_txt = (" 빈 구간: " + ", ".join(f"{_t(g['from'])}부터 {_dur(g['minutes'])} {g['reason']}" for g in runs[:3]) + (f" 외 {len(runs) - 3}개" if len(runs) > 3 else "") + ".") if runs else ""
+        return [f"{s['expected_slots']}칸 중 {x['n_empty']}칸이 비었습니다({_empty_why(x)}).{since}{last}{run_txt}"]
+    what = "빈 칸" if s["focus"] == "empty" else s["focus_label"]
+    if not r.rows:
+        return [f"굴뚝 {s['n_stacks']}곳 중 {what}이 있는 곳은 없습니다. (굴뚝마다 {s['expected_slots']}칸)"]
+    top = r.rows[0]
+    since = f"이고, {_t(top['empty_since'])}부터 {top['empty_reason']} 상태가 기간 끝까지 이어집니다" if top.get("empty_since") else "입니다"
+    lead = f"{top['subject']} {top['n_empty']}칸" if s["focus"] == "empty" else f"{top['subject']} {what} {top['n_' + s['focus']]}칸"
+    total = " · ".join(f"{k} {s['by_reason'][f[2:]]}" for f, k in _EMPTY_WHY if s["by_reason"].get(f[2:]))
+    pre = "" if s["focus"] == "empty" else f"빈 칸 모두 {top['n_empty']}칸: "
+    return [f"굴뚝 {s['n_stacks']}곳 중 {s['n_matched']}곳에 {what}이 있습니다. 가장 많은 곳은 {lead}({pre}{_empty_why(top)}){since}.",
+            f"(굴뚝마다 {s['expected_slots']}칸 · 이유별 합계 {total} · 표 {len(r.rows)}곳)"]
+
+
 def render_details(r: ToolResult) -> list[str]:
     """'자세히 보기'로 접는 내용. 운영 요약 리포트만 있다(섹션 1~6 전체 문장 + 기준·지연·참고용 안내)."""
     if r.tool != "period_report" or r.status != "ok":
@@ -319,6 +353,8 @@ def render(r: ToolResult) -> str:
         else:  # noqa: PLR5501
             why = ", ".join(f"{k} {v}칸" for k, v in s["by_reason"].items())
             lines.append(f"비어 있는 구간은 {s['n_runs']}개, 모두 {s['n_gap_slots'] * 30}분입니다. ({why}, 기간 전체 {s['n_slots']}칸)")
+    elif r.tool == "empty_cells":
+        lines += _empty_lines(r)
     elif r.tool == "reception":
         if r.status == "ok":
             lines.append(f"굴뚝 {s['n_stacks']}곳의 정상 수신률은 {_n(s['rate_all_pct'], 1)}%입니다. (표 {s['n_listed']}곳)")

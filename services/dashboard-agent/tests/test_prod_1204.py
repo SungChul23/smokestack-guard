@@ -331,7 +331,7 @@ def test_tool_descriptions_carry_the_examples_instead():
 
     rules, tools = AGENTS["data"]
     text = rules + json.dumps(tools, ensure_ascii=False)
-    for must in ("status=stopped", "group_by=sido", "sites_named", "초과만 100", "region_not", "\"exclude\", \"only\"", "first_seen", "초과 횟수 합계는 exceed_history", "'최근 N일'의 N", "again"):
+    for must in ("empty_cells", "가동중지", "group_by=sido", "sites_named", "초과만 100", "region_not", "\"exclude\", \"only\"", "first_seen", "초과 횟수 합계는 exceed_history", "'최근 N일'의 N", "again"):
         assert must in text, must
 
 

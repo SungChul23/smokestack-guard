@@ -37,6 +37,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "margin": {"pollutant": "nox", "period": "latest"},
     "stack_summary": {"pollutant": "nox"},
     "forecast": {"scope": "national", "pollutant": "nox", "top_n": 10},
+    "empty_cells": {"scope": "national", "pollutant": "nox", "period": "today", "focus": "empty"},
 }
 
 _SCOPE_HELP = (
@@ -57,6 +58,8 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
     "group_by": {"type": "string", "enum": ["status", "sido", "sigungu", "site", "stack", "reason"], "description": "묶는 기준: status 상태별 개수, sido 시도별, sigungu 시군구별, site 사업장별, stack 굴뚝별, reason 이유별."},
     "status": {"type": "string", "enum": ["stopped", "checking", "no_signal", "maintenance", "inspection", "not_monitored", "ambiguous", "other", "null_value"],
                "description": "상태 코드: stopped 가동중지, checking 확인중, no_signal 미수신, maintenance 보수중, inspection 점검중, not_monitored 미측정, null_value 상태는 정상인데 값이 비어 있음."},
+    "focus": {"type": "string", "enum": ["empty", "stopped", "no_signal", "maintenance", "inspection", "checking", "not_monitored", "null_value", "no_row"],
+              "description": "줄 세울 이유. 사용자가 특정 이유를 말했을 때만: stopped 가동중지, no_signal 미수신, maintenance 보수, inspection 점검, checking 확인중, not_monitored 미측정, null_value 값 없음, no_row 수신 기록 없음. 말 안 했으면 비운다(빈 칸 많은 순, 표에는 모든 이유가 보인다)."},
     "compare_by": {"type": "string", "enum": ["period", "target"], "description": "period 굴뚝 하나의 두 기간, target 두 굴뚝의 같은 기간."},
     "name_b": {"type": "string", "description": "비교할 두 번째 굴뚝 이름(compare_by=target)."},
     "since": {"type": "string", "enum": ["evening", "midnight", "h6"], "description": "밤사이 기준: evening 어제 저녁부터, midnight 자정부터, h6 최근 6시간."},
@@ -92,6 +95,7 @@ _ARG_OVERRIDES: dict[str, dict[str, dict[str, Any]]] = {
 
 # 도구별로 고를 수 있는 scope가 want 묶음과 다른 것(판정 상태: 굴뚝 하나 또는 사업장 하나)
 _SCOPES_BY_TOOL = {"decision_status": ["stack_named", "site_named"],
+                   "empty_cells": ["stack_named", "site_named", "sites_named", "region", "national", "favorites"],  # 빈 칸 현황: 굴뚝 하나도 여러 곳도(12-06)
                    "site_view": ["site_named", "sites_named"],  # 여러 사업장 굴뚝들을 한 표로('모든 하이닉스 굴뚝들', 12-06 결정)
                    # 굴뚝 하나도 되는 범위 도구(12-05 측정: 굴뚝 이름에 사업장 범위를 줘서 사업장 굴뚝을 합침)
                    **{t: ["stack_named", "national", "region", "favorites", "site_named", "sites_named"] for t in ("hour_pattern", "excluded", "exceed_history")}}
@@ -104,6 +108,8 @@ _SCOPES_BY_WANT = {
 }
 
 TOOL_DOCS: dict[str, str] = {
+    "empty_cells": "빈 칸 현황: 값이 비는 칸(정상 값이 없는 칸)을 한 번에 본다 — 굴뚝마다 빈 칸 수·비율, 이유(가동중지·미수신·보수·점검·확인중·미측정·값 없음·수신 기록 없음), 기간 끝까지 이어진 빈 구간이 언제부터, 마지막 정상 값. "
+                   "'끊김·끊긴·공백·결측·빈 칸·안 들어온·미수신·수신률·가동중지·점검·보수·값이 왜 비었어·언제부터 비었어·마지막으로 들어온 게 언제'는 모두 이 도구다. 굴뚝 하나(이름)면 빈 구간 목록도 함께. 특정 이유를 말했으면 focus만 채운다.",
     "site_info": "사업장 하나의 정보(지역·주소·굴뚝 수·굴뚝별 허용기준). '정보', '굴뚝이 몇 개야', '주소가 어디야'. 사업장의 측정값·상태('어때')는 site_view다.",
     "attention": "**측정값(실측)이** 허용기준을 넘었거나 기준의 N%에 가까운 굴뚝 목록(범위: 전국·지역·즐겨찾기·사업장). '초과한 굴뚝', '기준 넘은 곳', '기준 90% 넘은 곳'. 주의·경고·위험 같은 **단계 말**이나 '곧 넘을·위험해질' 같은 앞일은 forecast다. 기간: '지금·현재'면 period=latest, 시간 말이 없으면 비운다(오늘 중 한 번이라도). '기준의 N% 넘은·이상'은 초과한 곳도 포함하므로 condition=near(threshold=N)와 condition=exceed를 함께 부른다.",
     "value": "굴뚝 하나의 **숫자 하나**를 본다: 최신 값, 정한 기간(어제·오늘·이번 달·최근 24시간 등)의 평균·최댓값·최솟값, 기준 대비 %, 가장 높았던 시각. 질문에 기간 말이 있으면('이번 달 값', '오늘 값', '최근 3일 값') stack_summary가 아니라 이 도구에 그 기간을 넣는다.",

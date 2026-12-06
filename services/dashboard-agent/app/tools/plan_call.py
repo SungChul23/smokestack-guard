@@ -306,6 +306,12 @@ def _card_last_ok(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     return q.last_ok(ctx.db, scope, _item(a), _asof(ctx))
 
 
+def _card_empty_cells(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    from app.tools.queries_empty import empty_cells
+
+    return empty_cells(ctx.db, scope, _item(a), _period(ctx, a, "today"), str(a.get("focus") or "empty"), _asof(ctx))
+
+
 def _card_hour_pattern(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     return q.hour_pattern(ctx.db, scope, _item(a), _period(ctx, a, "week"), _asof(ctx))
 
@@ -499,6 +505,7 @@ HANDLERS: dict[str, Handler] = {
     "reception": _h(_card_reception, "any", "pollutant", "period", "view", "date_from", "date_to", "time_from", "time_to"),
     "trend": _h(_card_trend, "stack", "pollutant", "period", "date", "grain", "date_from", "date_to", "time_from", "time_to"),
     "last_ok": _h(_card_last_ok, "stack", "pollutant", "view"),
+    "empty_cells": _h(_card_empty_cells, "any", "pollutant", "period", "date", "focus", "date_from", "date_to", "time_from", "time_to"),
     "hour_pattern": _h(_card_hour_pattern, "any", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to"),
     "margin": _h(_card_margin, "stack", "pollutant", "period"),
     "stack_summary": _h(_card_stack_summary, "stack", "pollutant"),
@@ -528,7 +535,7 @@ CARD_ONLY: dict[str, Handler] = {
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}
-AGENT_ONLY = frozenset({"hour_pattern"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05). 카드를 만들면 여기서 뺀다
+AGENT_ONLY = frozenset({"hour_pattern", "empty_cells"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
 
 
 FILTERABLE = frozenset({"attention", "rank", "reception", "site_view", "signal", "exceed_history"})
