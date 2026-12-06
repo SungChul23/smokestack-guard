@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from app.site_names import decide, near, parse
 from app.tools import queries as q
 from app.tools import queries_ml as qml
 from app.tools import queries_more as qm
@@ -24,8 +25,8 @@ from app.tools import report_snapshot as rs
 from app.tools.core import (
     ITEM_LABEL,
     ITEMS,
-    Db,
     SLOT,
+    Db,
     Meta,
     Period,
     PeriodError,
@@ -38,7 +39,6 @@ from app.tools.core import (
     site_screen_codes,
     stack_key_of,
 )
-from app.site_names import decide, near, parse
 
 SCOPE_KEYS = {"scope", "target", "name", "region"}
 

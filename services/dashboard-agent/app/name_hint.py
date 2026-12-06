@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+
 def spot_names(q: str, sites) -> list[str]:
     """질문 속 이름 조각: 사업장 이름 목록에 실제로 있는 것만(남은 글을 이름으로 보지 않는다).
     - 회사 이름과 같거나(2자 이상), 회사 이름의 앞부분(3자 이상), 회사 이름 안(4자 이상)이면 이름.

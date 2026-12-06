@@ -15,7 +15,15 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from app.tools.core import ITEM_LABEL, SLOT, Db, Period, Scope, ToolResult, col
-from app.tools.queries import EXTREME_NOTE, MAX_ROWS, NEAR_PCT, _check_item, _exceed_runs, _meta, _round
+from app.tools.queries import (
+    EXTREME_NOTE,
+    MAX_ROWS,
+    NEAR_PCT,
+    _check_item,
+    _exceed_runs,
+    _meta,
+    _round,
+)
 
 FOCUS = ("now", "any", "count", "duration", "new")
 

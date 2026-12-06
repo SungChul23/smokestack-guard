@@ -54,7 +54,6 @@ def test_a_named_reason_only_changes_the_order(pgdb):
 
 
 def test_one_stack_adds_the_runs_with_reasons(pgdb):
-    db = PsycopgDb(pgdb.conn)
     res = _run(pgdb, scope=Scope("stack", "가나에너지(주) 굴뚝 1", stack_key=stack_key("S1", "1")))
     runs = res.summary["runs"]
     assert [(r["minutes"], r["reason"]) for r in runs] == [(90, "점검중"), (60, "수신 기록 없음")]
