@@ -354,6 +354,35 @@ def test_region_not_filter_excludes(pgdb):
     assert r.rows and all("경기" not in x["region"] for x in r.rows)
 
 
+def test_region_filter_is_a_query_condition_not_a_cut_of_the_first_40_rows(pgdb, monkeypatch):
+    """12-06 리뷰: 40줄로 자른 결과 안에서 지역을 거르면 '그중 경기도만'이 일부만 남았다. 이제 지역은 조회 조건이다."""
+    from app.tools import queries
+
+    monkeypatch.setattr(queries, "MAX_ROWS", 1)  # 표가 1줄로 잘리는 상황
+    full = _tool(pgdb, "signal", {"scope": "national", "period": "yesterday"})
+    assert len(full.rows) == 1 and "경기" in full.rows[0]["region"]  # 잘린 표에는 경기 행만 있다: 예전 방식이면 '경기 빼고'가 0줄
+    out = _tool(pgdb, "signal", {"scope": "national", "period": "yesterday", "filter": {"region_not": "경기"}})
+    assert len(out.rows) == 1 and "경기" not in out.rows[0]["region"]
+    assert out.title.startswith("전국(경기 제외)") and "남겼습니다" not in " ".join(out.notices)  # 결과 거르기를 거치지 않았다
+    gg = _tool(pgdb, "signal", {"scope": "national", "period": "yesterday", "filter": {"region": "경기"}})
+    reg = _tool(pgdb, "signal", {"scope": "region", "region": "경기", "period": "yesterday"})
+    assert gg.summary["counts"] == reg.summary["counts"] and gg.title == reg.title  # 문장의 개수도 경기 기준
+
+
+def test_narrow_scope_keeps_the_other_conditions():
+    from app.tools.core import Scope
+    from app.tools.plan_call import narrow_scope
+
+    sc, rest = narrow_scope(Scope("national", "전국"), {"region": "경기", "ratio_min": 90})
+    assert (sc.label, sc.also_region, rest) == ("경기", ["경기"], {"ratio_min": 90})
+    cond, args = sc.sql()
+    assert "LIKE" in cond and args == ["경기%", "경기%"]
+    sc, rest = narrow_scope(Scope("region", "경기도", region="경기도"), {"region_not": "화성"})
+    assert sc.label == "경기도(화성 제외)" and sc.not_region == ["화성"] and rest == {}
+    one = Scope("stack", "가나 1", stack_key="k")
+    assert narrow_scope(one, {"region": "경기"}) == (one, {"region": "경기"})  # 굴뚝 하나는 그대로
+
+
 def test_coverage_retry_does_not_apologize_when_the_model_keeps_its_call(pgdb, orch_on):
     same = [q("rank", scope="national", period="yesterday", top_n=10)]
     bd = OrchBedrock(data=[same, same])

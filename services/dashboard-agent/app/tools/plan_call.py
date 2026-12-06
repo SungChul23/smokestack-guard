@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -578,6 +578,22 @@ def _row_ratio(row: dict, args: dict) -> float | None:
     return None
 
 
+def narrow_scope(scope: Scope, flt: dict) -> tuple[Scope, dict]:
+    """거르기의 지역 칸(region·region_not)을 조회 조건으로 옮긴다(12-06 리뷰).
+    결과를 40줄로 자른 뒤에 거르면 '그중 경기도만'이 일부만 남고 문장의 개수와 표가 어긋났다.
+    범위가 굴뚝 하나면 지역 조건이 뜻이 없어 그대로 둔다. 나머지 칸(기준 대비·수신률·자료 없음)은 결과에서 거른다."""
+    reg, nreg = (str(flt.get(k) or "").strip() for k in ("region", "region_not"))
+    if scope.kind == "stack" or not (reg or nreg):
+        return scope, flt
+    if scope.kind == "national" and reg and not nreg:
+        label = reg
+    else:
+        label = scope.label + (f" 중 {reg}" if reg else "") + (f"({nreg} 제외)" if nreg else "")
+    narrowed = replace(scope, label=label, also_region=[*scope.also_region, *([reg] if reg else [])],
+                       not_region=[*scope.not_region, *([nreg] if nreg else [])])
+    return narrowed, {k: v for k, v in flt.items() if k not in ("region", "region_not")}
+
+
 def apply_filter(res: ToolResult, flt: dict, args: dict) -> ToolResult:
     """목록 결과 거르기(2026-12-05): 모델은 무엇으로 거를지만 정하고 거르기는 코드가 같은 조회 결과에서 한다(숫자는 코드).
     ratio_min·ratio_max 기준 대비 %, rate_min·rate_max 수신률 %, region 지역 이름 일부, no_data exclude(자료 없음 빼기)·only(자료 없음만)."""
@@ -622,6 +638,8 @@ def apply_filter(res: ToolResult, flt: dict, args: dict) -> ToolResult:
     res.rows = [r for r in res.rows if keep(r)]
     res.summary = {**(res.summary or {}), "filter": flt, "n_before_filter": before, "n_after_filter": len(res.rows)}
     res.notices.append(f"표는 조건({', '.join(words)})에 맞는 {len(res.rows)}곳만 남겼습니다(거르기 전 {before}곳). 위 문장의 개수는 거르기 전 기준입니다.")
+    if before >= q.MAX_ROWS or (res.summary or {}).get("limited"):  # 수치 거르기는 아직 결과에서 한다: 잘린 표였으면 숨기지 않고 알린다
+        res.notices.append(f"거르기 전 표가 {q.MAX_ROWS}곳까지만 담고 있어 조건에 맞는 곳이 더 있을 수 있습니다. 지역·기간을 좁혀 다시 물어 주십시오.")
     if not res.rows:
         res.notices.append("조건에 맞는 곳이 없습니다.")
     return res
@@ -648,6 +666,8 @@ def run_tool(tool: str, args: dict[str, Any], ctx: Ctx) -> ToolResult:
             scope = resolve_scope(ctx, args, tool, want=h.want)
             if isinstance(scope, ToolResult):
                 return scope
+        if isinstance(flt, dict) and isinstance(scope, Scope):
+            scope, flt = narrow_scope(scope, flt)
         res = h.fn(ctx, args, scope)
         return apply_filter(res, flt, args) if isinstance(flt, dict) else res
     except (PeriodError, PlanError) as e:

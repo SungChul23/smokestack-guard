@@ -182,9 +182,22 @@ class Scope:
     stack_key: str | None = None
     site_ids: list[str] = field(default_factory=list)
     region: str | None = None
+    # 목록 거르기의 지역 조건(12-06 리뷰): 결과를 40줄로 자른 뒤가 아니라 조회 조건으로 건다. 범위 조건과 AND.
+    also_region: list[str] = field(default_factory=list)
+    not_region: list[str] = field(default_factory=list)
 
     def sql(self) -> tuple[str, list]:
         """v_stack(s)·site(si)에 거는 조건. 값은 모두 바인딩 인자다."""
+        cond, args = self._base_sql()
+        for r in self.also_region:
+            k = f"{region_key(r)}%"
+            cond, args = f"{cond} AND (si.region_sido LIKE %s OR si.region_sigungu LIKE %s)", [*args, k, k]
+        for r in self.not_region:
+            k = f"{region_key(r)}%"
+            cond, args = f"{cond} AND NOT (coalesce(si.region_sido, '') LIKE %s OR coalesce(si.region_sigungu, '') LIKE %s)", [*args, k, k]
+        return cond, args
+
+    def _base_sql(self) -> tuple[str, list]:
         if self.kind == "stack":
             return "s.stack_key = %s", [self.stack_key]
         if self.kind in ("site", "sites"):
