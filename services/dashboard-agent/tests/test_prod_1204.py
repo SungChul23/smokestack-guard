@@ -306,7 +306,7 @@ def test_table_follow_ups_are_follow_ups(question):
 # ── 복잡한 이어받기 측정(12-05) 실패 3건 ────────────────────────
 def test_then_trend_for_last_week_runs(pgdb, orch_on):
     hist = [{"q": "어제 초과한 곳", "tool": "attention", "args": {"scope": "national", "period": "yesterday", "condition": "exceed"}, "result": "-"}]
-    bd = OrchBedrock(data=[[q("attention", scope="national", condition="exceed", period="yesterday", then={"tool": "trend", "pick": 1, "period": "week"})]])
+    bd = OrchBedrock(data=[[q("limit_status", scope="national", condition="exceed", period="yesterday", then={"tool": "trend", "pick": 1, "period": "week"})]])
     out = run(pgdb, bd, "그중 1위 굴뚝 지난 7일 추이", history=hist)
     assert out["status"] == "ok" and any(p and p["tool"] == "trend" and p["args"].get("period") == "week" for p in out["plans"])
 
@@ -331,7 +331,7 @@ def test_tool_descriptions_carry_the_examples_instead():
 
     rules, tools = AGENTS["data"]
     text = rules + json.dumps(tools, ensure_ascii=False)
-    for must in ("empty_cells", "가동중지", "group_by=sido", "sites_named", "초과만 100", "region_not", "\"exclude\", \"only\"", "first_seen", "초과 횟수 합계는 exceed_history", "'최근 N일'의 N", "again"):
+    for must in ("empty_cells", "가동중지", "group_by=sido", "sites_named", "초과만 100", "region_not", "\"exclude\", \"only\"", "first_seen", "초과 횟수 합계는 limit_status", "'최근 N일'의 N", "again"):
         assert must in text, must
 
 
@@ -441,7 +441,7 @@ def test_sum_is_the_models_cannot_and_count_sums_pass(pgdb, orch_on):
     bd = OrchBedrock(data=[[tu("cannot", why="sum")]])
     out = run(pgdb, bd, "가나에너지 1번 어제 NOx 합계")
     assert out["status"] == "refused" and out["text"] == CANNOT_TEXT["sum"]
-    bd2 = OrchBedrock(data=[[q("exceed_history", scope="national", period="month")]])
+    bd2 = OrchBedrock(data=[[q("limit_status", scope="national", period="month", look="count")]])
     assert run(pgdb, bd2, "이번 달 초과 횟수 합계")["status"] == "ok"  # 횟수 합은 막지 않는다
 
 
@@ -610,7 +610,7 @@ def test_a_failed_agent_beside_an_answering_one_is_a_short_part_apology(pgdb, or
                 raise TimeoutError("read timeout")
             return super().converse(**kw)
 
-    bd = LawDown(data=[[q("attention", condition="exceed", period="yesterday", pollutant="nox")]], law=[[tu("search_law", query="x")]])
+    bd = LawDown(data=[[q("limit_status", condition="exceed", period="yesterday", pollutant="nox")]], law=[[tu("search_law", query="x")]])
     out = run(pgdb, bd, "어제 초과한 굴뚝 목록이랑 초과하면 해야 하는 조치")
     assert out["status"] == "ok" and len(out["results"]) == 1 and PART_DOWN in out["text"]
 

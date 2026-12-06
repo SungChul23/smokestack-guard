@@ -17,7 +17,7 @@ from app.tools.llm_schema import CHAIN_TO, POLLUTANTS, SCOPES, build_tools
 
 DOMAINS = ("data", "decision", "law", "video")
 DATA_TOOLS = {
-    "attention": "기준 초과(exceed)·근접(near) 굴뚝 목록",
+    "limit_status": "기준 대비 현황: 넘은·가까운 곳(지금 look=now·기간 중 any), 초과 횟수(count), 오래 이어진 초과(duration), 새로 넘음(new+since). 근접은 condition=near",
     "rank": "값 높은·낮은 순위(metric=ratio면 기준 대비 % 순)",
     "empty_cells": "빈 칸 현황: 끊김·공백·미수신·안 들어옴·가동중지·점검·보수·값 없음·왜 비었나·언제부터·마지막 정상(이유를 말했으면 focus)",
     "value": "굴뚝 하나 숫자(measure)",
@@ -31,11 +31,8 @@ DATA_TOOLS = {
     "find": "이름 찾기(query)",
     "status_help": "상태 코드 뜻 표",
     # 카드 전용이던 기능(2026-12-05: 모델이 폼만 열 수 있어 화면 선택으로 엉뚱하게 채워졌다)
-    "signal": "범위 굴뚝을 상태별로 센다(묶기는 group_by). '기준 N% 넘은 곳 목록'은 attention",  # 묶는 규칙은 R_DATA에(같은 말을 두 번 싣지 않는다)
-    "exceed_history": "기간 안 초과 횟수·이어진 구간",
-    "exceed_duration": "굴뚝 하나 초과가 이어진 시간",
+    "signal": "범위 굴뚝을 상태별로 센다(묶기는 group_by). '기준 N% 넘은 곳 목록'은 limit_status",  # 묶는 규칙은 R_DATA에(같은 말을 두 번 싣지 않는다)
     "month_card": "월 성적표(초과·최고·수신률, 지난달 대비)",
-    "overnight": "밤사이 새로 초과·해제·미수신(since)",
     "compare": "비교: 굴뚝 하나 두 기간(period_a·period_b) 또는 두 굴뚝(compare_by=target, name_b)",
     "region_compare": "같은 지역 안 이 사업장 위치",
     "device_suspect": "굴뚝 하나 측정기 이상 단서",
@@ -77,6 +74,7 @@ COMMON = {
 }
 DATA_ONLY = {"measure": _st(["last", "mean", "max", "min", "median", "stddev", "ratio", "peak_time"]), "condition": _st(["exceed", "near"]), "threshold": {"type": "number"},
              "direction": _st(["high", "low"]), "metric": _st(["value", "ratio"]), "top_n": {"type": "integer"}, "query": _st(),
+             "look": _st(["now", "any", "count", "duration", "new"], "기준 대비 현황에서 볼 것(말한 것만)"),
              "focus": _st(["empty", "stopped", "no_signal", "maintenance", "inspection", "checking", "not_monitored", "null_value", "no_row"], "빈 칸 현황에서 사용자가 말한 이유만(가동중지 stopped, 미수신 no_signal, 점검 inspection, 보수 maintenance)"),
              "group_by": _st(["status", "sido", "sigungu", "site", "stack", "reason"]),
              "filter": {"type": "object", "properties": {  # 칸을 정의해 둔다(12-05: 자유 객체라 {only: no_data}로 뒤집어 씀)
@@ -114,7 +112,7 @@ R_DATA = """- 범위 말 없는 목록은 전국. 막연하면 stack_summary. �
 - 값이 비는 것(끊김·공백·미수신·가동중지·점검·보수·값 없음·왜 비었나·언제부터)은 모두 empty_cells. 이유를 말했으면 focus만. 값 순위로 대신하지 않는다.
 - 목록·'모든 굴뚝'·몇 개·현황은 나열하지 말고 signal로 묶는다(전국이면 group_by=sido, 지역이면 sigungu, '사업장별'이면 site). '모든 ○○'처럼 이름이 여러 곳이면 scope=sites_named.
 - 직전 답을 조건만 바꿔 다시 보는 말('그중 80% 넘는 것만'·'경기도만'·'SOx로'·'어제로'·'중앙값은?')은 again{set: 바뀐 칸}(거르기는 filter).
-- 농도 합계만 cannot(sum). 초과 횟수 합계는 exceed_history. 내일·다음 주처럼 먼 앞날의 값·예측은 cannot(unsupported)(AI 판정은 60분 안만). 'N일~M일'·'오전만·N시부터'처럼 세세한 범위만 date_from·date_to·time_from·time_to, 아니면 period."""
+- 농도 합계만 cannot(sum). 초과 횟수 합계는 limit_status(look=count). 내일·다음 주처럼 먼 앞날의 값·예측은 cannot(unsupported)(AI 판정은 60분 안만). 'N일~M일'·'오전만·N시부터'처럼 세세한 범위만 date_from·date_to·time_from·time_to, 아니면 period."""
 R_DEC = """- 주의·경고·위험·판단 보류는 AI 단계. 여러 곳 목록('곧 넘을 곳')은 forecast, 굴뚝·사업장 하나는 예측(60분 뒤 비율·진입 확률)도 decision_status.
 - '왜'는 view=cause."""
 R_LAW = "질문 중 기준·의무·절차·기한·처분·조치·용어 뜻 부분만(나머지는 다른 Agent) 법령·고시 용어 구로 search_law에. 그런 부분이 있으면 글로 설명하지 말고 꼭 부른다. 말 안 한 조항·수치는 넣지 않는다. 내 분야가 하나도 없으면 pass."

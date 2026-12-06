@@ -154,6 +154,7 @@ def test_llm_tool_list_unchanged():
     # 2026-12-05 갱신: 이어 보기(then) 기간에 week, 집계에 median·stddev(측정: '그중 1위 굴뚝 지난 7일 추이'가 막힘).
     # 2026-12-05 갱신: hour_pattern(시간대별 패턴), value measure에 median·stddev, last_ok view(first), 세세한 기간·시각 칸(date_from·date_to·time_from·time_to).
     # 2026-12-06 갱신: search_law에 docs(법령 Agent가 [문서 목록]에서 고른 문서 id, 검색 시험 20문항 19→23/32).
+    # 2026-12-06 갱신: limit_status(기준 대비 현황 — 넘은·가까운 곳·횟수·이어진 시간·새로 넘음을 한 조회로)와 look 칸, 이어 보기 출발에 limit_status·empty_cells.
     # 2026-12-06 갱신: empty_cells(빈 칸 현황 — 끊김·공백·미수신·가동중지·점검·왜 비었나·언제부터를 한 조회로)와 focus 칸.
     # 2026-12-06 갱신: site_view scope에 sites_named(여러 사업장 굴뚝들을 한 표로, 계획 측정 94문항에서 모델이 이미 그렇게 부름).
     # 도구 선택 정확도는 생성 문항으로 다시 재지 않는다 — 운영 질의 기록(spec 323)의 반응 신호로 본다.
@@ -162,7 +163,7 @@ def test_llm_tool_list_unchanged():
     assert now == before, "모델 도구 목록이 바뀌었다: 도구 선택 평가를 다시 하고 스냅숏을 갱신한다"
 
 
-@pytest.mark.parametrize("tool", sorted(set(DEFAULTS) - {"hour_pattern", "empty_cells"}))  # 에이전트 전용(카드 없음)
+@pytest.mark.parametrize("tool", sorted(set(DEFAULTS) - {"hour_pattern", "empty_cells", "limit_status"}))  # 에이전트 전용(카드 없음)
 def test_llm_defaults_match_card_defaults(tool):
     """모델이 비운 칸의 기본값 = 그 도구를 부르는 카드의 기본값(범위는 제외: 카드는 '선택한 …'이 기본)."""
     paths = C.cards_for_tool("gaps" if tool == "why_empty" else tool)

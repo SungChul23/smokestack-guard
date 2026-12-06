@@ -133,12 +133,12 @@ def test_on_by_default_and_the_off_switch_uses_the_single_prompt(pgdb, monkeypat
 
 
 def test_data_question_goes_to_data_agent_with_one_small_tool(pgdb, orch_on):
-    bd = OrchBedrock(data=[[q("attention", condition="exceed", period="yesterday")]])
+    bd = OrchBedrock(data=[[q("limit_status", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "어제 NOx 초과한 곳")
     who, kw = bd.calls[0]
     assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["q", "again", "request_form", "cannot", "last_basis", "pass"]
-    assert out["status"] == "ok" and "허용기준을 넘은 굴뚝은 1곳입니다" in out["text"]
-    assert out["plan"]["card"] == "attention" and out["orch"] == {"domains": ["data"], "by": "code", "passed": False, "steps": 1}
+    assert out["status"] == "ok" and "하루에 기준을 넘은 굴뚝은 1곳입니다" in out["text"]
+    assert out["plan"]["card"] == "limit_status" and out["orch"] == {"domains": ["data"], "by": "code", "passed": False, "steps": 1}
     assert [c.get("stage") for c in out["_ledger"]["calls"] if c.get("purpose") == "tool_choice"] == ["data"]
 
 
@@ -159,7 +159,7 @@ def test_route_failure_ends_with_the_model_down_message(pgdb, orch_on):
     """12-06: Supervisor 호출 예외는 일반 Agent로 넘기지 않고(Bedrock 더 안 부름) 짧은 안내로 끝낸다."""
     from app.chat import MODEL_DOWN
 
-    bd = OrchBedrock(route=TimeoutError("read timeout"), general=[[q("attention", condition="exceed")]])
+    bd = OrchBedrock(route=TimeoutError("read timeout"), general=[[q("limit_status", condition="exceed")]])
     out = run(pgdb, bd, "음 그거 좀")
     assert who(bd) == ["route"] and out["status"] == "unavailable" and out["text"] == MODEL_DOWN
 
@@ -167,17 +167,17 @@ def test_route_failure_ends_with_the_model_down_message(pgdb, orch_on):
 def test_pass_ends_with_the_unclear_sentence_without_the_general_agent(pgdb, orch_on):
     from app.chat import CANNOT_TEXT
 
-    bd = OrchBedrock(law=[[tu("pass")]], general=[[q("attention", condition="exceed", period="yesterday")]])
+    bd = OrchBedrock(law=[[tu("pass")]], general=[[q("limit_status", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "규정상 그거 어떻게 해")
     assert who(bd) == ["law"] and out["orch"]["passed"] is True and out["text"] == CANNOT_TEXT["unclear"]
 
 
 def test_pass_pointing_elsewhere_reroutes_once(pgdb, orch_on):
     """12-06: 잘못 온 Agent가 pass(to=다른 분야)면 그 Agent에게 한 번만 다시 보낸다(Supervisor는 다시 안 부름)."""
-    bd = OrchBedrock(law=[[tu("pass", to="data")]], data=[[q("attention", condition="exceed", period="yesterday")]])
+    bd = OrchBedrock(law=[[tu("pass", to="data")]], data=[[q("limit_status", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "규정상 그거 어떻게 해")
     assert who(bd) == ["law", "data"] and out["orch"]["rerouted"] == "law→data" and out["orch"]["passed"] is False
-    assert out["orch"]["domains"] == ["data"] and {r["tool"] for r in out["results"]} >= {"list_by_condition"}
+    assert out["orch"]["domains"] == ["data"] and {r["tool"] for r in out["results"]} >= {"limit_status"}
     assert "다시 보내기" in [s["stage"] for s in out["trace"]["steps"]]
 
 
@@ -193,9 +193,9 @@ def test_form_for_an_unknown_target_apologizes_but_a_feature_form_does_not(pgdb,
 
 def test_pass_together_with_a_real_call_keeps_the_call(pgdb, orch_on):
     """12-06 측정: 조회 + pass(to=law)를 함께 내면 조회까지 버려 데이터 답이 빠졌다."""
-    bd = OrchBedrock(law=[[tu("search_law", query="초과 시 조치")]], data=[[q("attention", condition="exceed"), tu("pass", to="law")]])
+    bd = OrchBedrock(law=[[tu("search_law", query="초과 시 조치")]], data=[[q("limit_status", condition="exceed"), tu("pass", to="law")]])
     out = run(pgdb, bd, "초과하면 뭘 해야 해?")
-    assert {r["tool"] for r in out["results"]} >= {"list_by_condition"} and out["orch"]["passed"] is False
+    assert {r["tool"] for r in out["results"]} >= {"limit_status"} and out["orch"]["passed"] is False
 
 
 def test_name_put_in_the_find_field_moves_to_the_name_field():
@@ -209,9 +209,9 @@ def test_name_put_in_the_find_field_moves_to_the_name_field():
 def test_a_tool_outside_the_agents_domain_is_dropped_with_a_short_apology(pgdb, orch_on):
     from app.chat import PART_FAIL
 
-    bd = OrchBedrock(route=[[tu("route", d=["data"])]], data=[[q("decision_status", name="가나에너지 굴뚝 1"), q("attention", condition="exceed")]])
+    bd = OrchBedrock(route=[[tu("route", d=["data"])]], data=[[q("decision_status", name="가나에너지 굴뚝 1"), q("limit_status", condition="exceed")]])
     out = run(pgdb, bd, "1~10까지의 굴뚝을 보여줘")
-    assert [r["tool"] for r in out["results"]] == ["list_by_condition"] and PART_FAIL in out["text"]
+    assert [r["tool"] for r in out["results"]] == ["limit_status"] and PART_FAIL in out["text"]
     assert "분야 밖 호출" in [s["stage"] for s in out["trace"]["steps"]]
 
 
@@ -221,7 +221,7 @@ def test_reroute_happens_only_once_and_never_back(pgdb, orch_on):
     bd = OrchBedrock(law=[[tu("pass", to="data")]], data=[[tu("pass", to="law")]])  # 되돌려 보내기·두 번째 다시 보내기 없음
     out = run(pgdb, bd, "규정상 그거 어떻게 해")
     assert who(bd) == ["law", "data"] and out["orch"]["passed"] is True and out["text"] == CANNOT_TEXT["unclear"]
-    bd2 = OrchBedrock(law=[[tu("pass", to="none")]], data=[[q("attention", condition="exceed")]])
+    bd2 = OrchBedrock(law=[[tu("pass", to="none")]], data=[[q("limit_status", condition="exceed")]])
     out2 = run(pgdb, bd2, "규정상 그거 어떻게 해")
     assert who(bd2) == ["law"] and out2["text"] == CANNOT_TEXT["unclear"]
 
@@ -234,10 +234,10 @@ def test_all_parallel_passes_reroute_to_an_uncalled_domain(pgdb, orch_on):
 
 
 def test_mixed_question_runs_both_agents_and_answers_both(pgdb, orch_on):
-    bd = OrchBedrock(law=[[tu("search_law", query="배출허용기준 초과 보고")]], data=[[q("attention", condition="exceed", period="yesterday")]])
+    bd = OrchBedrock(law=[[tu("search_law", query="배출허용기준 초과 보고")]], data=[[q("limit_status", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "어제 초과한 굴뚝 목록이랑 초과하면 해야 하는 조치")
     assert sorted(who(bd)) == ["data", "law"] and out["orch"]["domains"] == ["law", "data"]
-    assert {r["tool"] for r in out["results"]} >= {"list_by_condition"}
+    assert {r["tool"] for r in out["results"]} >= {"limit_status"}
 
 
 def test_find_result_gets_one_more_pick_from_the_same_agent(pgdb, orch_on):
@@ -252,7 +252,7 @@ def test_find_result_gets_one_more_pick_from_the_same_agent(pgdb, orch_on):
 def test_bad_call_is_an_apology_without_sending_it_back(pgdb, orch_on):
     from app.chat import APOLOGY
 
-    bd = OrchBedrock(data=[[q("attention", condition="warning")], [q("attention", condition="exceed")]])
+    bd = OrchBedrock(data=[[q("limit_status", condition="warning")], [q("limit_status", condition="exceed")]])
     out = run(pgdb, bd, "초과한 곳")
     assert who(bd) == ["data"] and out["status"] == "apology" and out["text"] == APOLOGY
 
@@ -270,9 +270,9 @@ def test_follow_up_uses_previous_domain(pgdb, orch_on):
 
 
 def test_one_agent_failing_keeps_the_other_result(pgdb, orch_on):
-    bd = OrchBedrock(law=RuntimeError("throttled"), data=[[q("attention", condition="exceed", period="yesterday")]])
+    bd = OrchBedrock(law=RuntimeError("throttled"), data=[[q("limit_status", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "어제 초과한 굴뚝 목록이랑 초과하면 해야 하는 조치")
-    assert out["status"] == "ok" and out["plan"]["card"] == "attention"
+    assert out["status"] == "ok" and out["plan"]["card"] == "limit_status"
     errs = [c for c in out["_ledger"]["calls"] if c.get("error")]
     assert errs and errs[0]["stage"] == "law"
 
@@ -309,7 +309,7 @@ def test_activity_log_has_orch_and_cost_estimate(pgdb, orch_on, caplog):
     import logging
 
     caplog.set_level(logging.INFO, logger="agent")
-    bd = OrchBedrock(data=[[q("attention", condition="exceed", period="yesterday")]])
+    bd = OrchBedrock(data=[[q("limit_status", condition="exceed", period="yesterday")]])
     run(pgdb, bd, "어제 NOx 초과한 곳")
     line = next(json.loads(r.getMessage()) for r in caplog.records if '"agent_ask"' in r.getMessage())
     assert line["orch"]["domains"] == ["data"] and line["orch"]["by"] == "code"
@@ -356,7 +356,7 @@ def test_a_quiet_pass_does_not_call_general_when_another_agent_answered(pgdb, or
     bd = OrchBedrock(law=[[tu("search_law", query="배출허용기준 초과 시 조치")]], data=[[tu("pass")]])
     out = run(pgdb, bd, "초과하면 뭘 해야 해?")
     assert "general" not in who(bd) and out["orch"]["passed"] is False
-    bd2 = OrchBedrock(law=[[tu("pass")]], data=[[tu("pass")]], general=[[q("attention", condition="exceed")]])
+    bd2 = OrchBedrock(law=[[tu("pass")]], data=[[tu("pass")]], general=[[q("limit_status", condition="exceed")]])
     out2 = run(pgdb, bd2, "초과하면 뭘 해야 해?")
     assert "general" not in who(bd2) and out2["orch"]["passed"] is True and out2["text"] == CANNOT_TEXT["unclear"]
 

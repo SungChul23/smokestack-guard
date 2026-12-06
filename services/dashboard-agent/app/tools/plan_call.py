@@ -25,7 +25,9 @@ from app.tools.core import (
     ITEM_LABEL,
     ITEMS,
     Db,
+    SLOT,
     Meta,
+    Period,
     PeriodError,
     Scope,
     ToolResult,
@@ -306,6 +308,26 @@ def _card_last_ok(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     return q.last_ok(ctx.db, scope, _item(a), _asof(ctx))
 
 
+def _card_limit_status(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    """기준 대비 현황(12-06). '밤사이 새로'(look=new + since)는 밤사이 카드와 같은 창을 쓴다."""
+    from app.tools.queries_limit import limit_status
+
+    look = str(a.get("look") or "") or None
+    as_of = _asof(ctx)
+    if look == "new" and (a.get("since") or not (a.get("period") or a.get("date_from"))):
+        since = str(a.get("since") or "evening")
+        if since not in qm.SINCE:
+            raise PlanError("기준 시점을 다시 선택해 주십시오.")
+        start, end = qm.overnight_window(since, ctx.now, as_of)
+        period = Period("range", f"{start:%m-%d %H:%M} ~ {end:%m-%d %H:%M}", start, end, max(int((end - start) / SLOT), 0))
+    else:
+        period = _period(ctx, a, "today")
+    cond = str(a.get("condition") or "exceed")
+    if cond not in ("exceed", "near"):
+        raise PlanError("이 목록은 측정값 기준(초과·근접)만 봅니다. 주의·경고 같은 판정 단계는 '곧 넘을 곳(AI 판정)'에서 볼 수 있습니다.")
+    return limit_status(ctx.db, scope, _item(a), period, look, cond, float(a["threshold"]) if a.get("threshold") else None, as_of)
+
+
 def _card_empty_cells(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     from app.tools.queries_empty import empty_cells
 
@@ -505,6 +527,7 @@ HANDLERS: dict[str, Handler] = {
     "reception": _h(_card_reception, "any", "pollutant", "period", "view", "date_from", "date_to", "time_from", "time_to"),
     "trend": _h(_card_trend, "stack", "pollutant", "period", "date", "grain", "date_from", "date_to", "time_from", "time_to"),
     "last_ok": _h(_card_last_ok, "stack", "pollutant", "view"),
+    "limit_status": _h(_card_limit_status, "any", "pollutant", "period", "date", "look", "condition", "threshold", "since", "date_from", "date_to", "time_from", "time_to"),
     "empty_cells": _h(_card_empty_cells, "any", "pollutant", "period", "date", "focus", "date_from", "date_to", "time_from", "time_to"),
     "hour_pattern": _h(_card_hour_pattern, "any", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to"),
     "margin": _h(_card_margin, "stack", "pollutant", "period"),
@@ -535,7 +558,7 @@ CARD_ONLY: dict[str, Handler] = {
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}
-AGENT_ONLY = frozenset({"hour_pattern", "empty_cells"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
+AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
 
 
 FILTERABLE = frozenset({"attention", "rank", "reception", "site_view", "signal", "exceed_history"})

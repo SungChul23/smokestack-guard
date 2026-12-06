@@ -38,6 +38,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "stack_summary": {"pollutant": "nox"},
     "forecast": {"scope": "national", "pollutant": "nox", "top_n": 10},
     "empty_cells": {"scope": "national", "pollutant": "nox", "period": "today", "focus": "empty"},
+    "limit_status": {"scope": "national", "pollutant": "nox", "period": "today", "condition": "exceed", "threshold": 90},
 }
 
 _SCOPE_HELP = (
@@ -60,6 +61,8 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
                "description": "상태 코드: stopped 가동중지, checking 확인중, no_signal 미수신, maintenance 보수중, inspection 점검중, not_monitored 미측정, null_value 상태는 정상인데 값이 비어 있음."},
     "focus": {"type": "string", "enum": ["empty", "stopped", "no_signal", "maintenance", "inspection", "checking", "not_monitored", "null_value", "no_row"],
               "description": "줄 세울 이유. 사용자가 특정 이유를 말했을 때만: stopped 가동중지, no_signal 미수신, maintenance 보수, inspection 점검, checking 확인중, not_monitored 미측정, null_value 값 없음, no_row 수신 기록 없음. 말 안 했으면 비운다(빈 칸 많은 순, 표에는 모든 이유가 보인다)."},
+    "look": {"type": "string", "enum": ["now", "any", "count", "duration", "new"],
+             "description": "기준 대비 현황에서 볼 것: now 지금 넘은 곳(가장 최근 정상 값), any 기간 중 한 번이라도 넘은 곳, count 초과 횟수 많은 순, duration 오래 이어진 초과 순, new 새로 넘은 곳(밤사이 등, since와 함께). [비우면 기간이 지금이면 now, 아니면 any]"},
     "compare_by": {"type": "string", "enum": ["period", "target"], "description": "period 굴뚝 하나의 두 기간, target 두 굴뚝의 같은 기간."},
     "name_b": {"type": "string", "description": "비교할 두 번째 굴뚝 이름(compare_by=target)."},
     "since": {"type": "string", "enum": ["evening", "midnight", "h6"], "description": "밤사이 기준: evening 어제 저녁부터, midnight 자정부터, h6 최근 6시간."},
@@ -95,6 +98,7 @@ _ARG_OVERRIDES: dict[str, dict[str, dict[str, Any]]] = {
 
 # 도구별로 고를 수 있는 scope가 want 묶음과 다른 것(판정 상태: 굴뚝 하나 또는 사업장 하나)
 _SCOPES_BY_TOOL = {"decision_status": ["stack_named", "site_named"],
+                   "limit_status": ["stack_named", "site_named", "sites_named", "region", "national", "favorites"],  # 기준 대비 현황: 굴뚝 하나도 여러 곳도(12-06)
                    "empty_cells": ["stack_named", "site_named", "sites_named", "region", "national", "favorites"],  # 빈 칸 현황: 굴뚝 하나도 여러 곳도(12-06)
                    "site_view": ["site_named", "sites_named"],  # 여러 사업장 굴뚝들을 한 표로('모든 하이닉스 굴뚝들', 12-06 결정)
                    # 굴뚝 하나도 되는 범위 도구(12-05 측정: 굴뚝 이름에 사업장 범위를 줘서 사업장 굴뚝을 합침)
@@ -108,6 +112,9 @@ _SCOPES_BY_WANT = {
 }
 
 TOOL_DOCS: dict[str, str] = {
+    "limit_status": "기준 대비 현황: 측정값(실측)이 허용기준을 넘은·가까운 것을 한 번에 본다 — 굴뚝마다 지금 비율, 기간 최대와 그 시각, 넘은 칸·초과 횟수·가장 긴 초과, 지금 이어지는 초과가 언제부터, 창 직전 비율. "
+                    "'기준 넘은 곳·초과한 굴뚝·근접·90% 넘은·몇 번 넘었어·얼마나 오래 넘었어·밤사이 새로 넘은'은 모두 이 도구다(무엇을 볼지는 look, 근접은 condition=near+threshold). "
+                    "주의·경고 같은 AI 단계나 곧 넘을 곳은 forecast, 개수만 묶어 세기(지역별·사업장별)는 signal.",
     "empty_cells": "빈 칸 현황: 값이 비는 칸(정상 값이 없는 칸)을 한 번에 본다 — 굴뚝마다 빈 칸 수·비율, 이유(가동중지·미수신·보수·점검·확인중·미측정·값 없음·수신 기록 없음), 기간 끝까지 이어진 빈 구간이 언제부터, 마지막 정상 값. "
                    "'끊김·끊긴·공백·결측·빈 칸·안 들어온·미수신·수신률·가동중지·점검·보수·값이 왜 비었어·언제부터 비었어·마지막으로 들어온 게 언제'는 모두 이 도구다. 굴뚝 하나(이름)면 빈 구간 목록도 함께. 특정 이유를 말했으면 focus만 채운다.",
     "site_info": "사업장 하나의 정보(지역·주소·굴뚝 수·굴뚝별 허용기준). '정보', '굴뚝이 몇 개야', '주소가 어디야'. 사업장의 측정값·상태('어때')는 site_view다.",
@@ -136,7 +143,7 @@ LLM_ONLY_ARGS = {"target"}  # 시스템이 넣는 칸. LLM에게 보이지 않�
 
 # 이어 보기(then): 목록 도구의 결과에서 N번째 굴뚝을 골라 굴뚝 하나 도구로 이어서 본다('제일 높은 곳의 추이').
 # 모델 호출을 늘리지 않으려고 모델은 첫 응답에 then 칸만 채우고, 행을 고르고 대상을 넘기는 일은 코드가 한다(chat._run_then).
-CHAIN_FROM = ("rank", "attention", "reception", "forecast")
+CHAIN_FROM = ("rank", "attention", "reception", "forecast", "limit_status", "empty_cells")
 CHAIN_TO = ("value", "trend", "margin", "last_ok", "stack_summary", "decision_status")
 THEN_SPEC: dict[str, Any] = {
     "type": "object",

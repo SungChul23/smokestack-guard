@@ -1041,6 +1041,200 @@
  },
  {
   "toolSpec": {
+   "description": "기준 대비 현황: 측정값(실측)이 허용기준을 넘은·가까운 것을 한 번에 본다 — 굴뚝마다 지금 비율, 기간 최대와 그 시각, 넘은 칸·초과 횟수·가장 긴 초과, 지금 이어지는 초과가 언제부터, 창 직전 비율. '기준 넘은 곳·초과한 굴뚝·근접·90% 넘은·몇 번 넘었어·얼마나 오래 넘었어·밤사이 새로 넘은'은 모두 이 도구다(무엇을 볼지는 look, 근접은 condition=near+threshold). 주의·경고 같은 AI 단계나 곧 넘을 곳은 forecast, 개수만 묶어 세기(지역별·사업장별)는 signal.",
+   "inputSchema": {
+    "json": {
+     "additionalProperties": false,
+     "properties": {
+      "condition": {
+       "description": "exceed 허용기준 초과, near 기준에 가까움(threshold 이상, 초과 미만). [비우면 기본값 exceed]",
+       "enum": [
+        "exceed",
+        "near"
+       ],
+       "type": "string"
+      },
+      "date": {
+       "description": "period=date일 때의 날짜 YYYY-MM-DD. 사용자가 말한 날짜만 넣는다(연도를 말하지 않았으면 [현재 시각]의 연도). '그저께'·'지난주 화요일'·'3일 전'처럼 상대 날짜는 계산하지 말고 맥락의 [날짜표]에서 그 날을 골라 넣는다(표보다 먼 날은 표의 날짜에서 센다). 오늘·어제는 date가 아니라 period=today·yesterday.",
+       "type": "string"
+      },
+      "date_from": {
+       "description": "세세한 기간의 시작 날짜 YYYY-MM-DD([날짜표]에서). 사용자가 날짜 범위를 말했을 때만.",
+       "type": "string"
+      },
+      "date_to": {
+       "description": "세세한 기간의 끝 날짜 YYYY-MM-DD(그날 포함). 사용자가 날짜 범위를 말했을 때만.",
+       "type": "string"
+      },
+      "look": {
+       "description": "기준 대비 현황에서 볼 것: now 지금 넘은 곳(가장 최근 정상 값), any 기간 중 한 번이라도 넘은 곳, count 초과 횟수 많은 순, duration 오래 이어진 초과 순, new 새로 넘은 곳(밤사이 등, since와 함께). [비우면 기간이 지금이면 now, 아니면 any]",
+       "enum": [
+        "now",
+        "any",
+        "count",
+        "duration",
+        "new"
+       ],
+       "type": "string"
+      },
+      "name": {
+       "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다. 같은 번호가 겹치는 굴뚝은 '1-2번'처럼 '-'까지 그대로 적는다. '2번은?', '1-2번 오늘'처럼 번호만 말하면 직전 대상과 같은 사업장의 그 번호다(사업장 이름 + 번호).",
+       "type": "string"
+      },
+      "period": {
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 today]",
+       "enum": [
+        "latest",
+        "yesterday",
+        "today",
+        "h24",
+        "h72",
+        "month",
+        "last_month",
+        "date",
+        "week"
+       ],
+       "type": "string"
+      },
+      "pollutant": {
+       "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다. [비우면 기본값 nox]",
+       "enum": [
+        "nox",
+        "sox",
+        "dust",
+        "hcl",
+        "hf",
+        "nh3",
+        "co"
+       ],
+       "type": "string"
+      },
+      "region": {
+       "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북",
+       "type": "string"
+      },
+      "scope": {
+       "description": "대상 범위. 사업장·굴뚝 이름을 말했으면(또는 직전 대화의 대상이면) stack_named/site_named + name, '내 사업장·즐겨찾기'면 favorites, 지역이면 region + region, 대상을 한정하지 않았으면 national. 굴뚝 하나가 필요한데 이름도 직전 대상도 없으면 이름을 지어내지 말고 request_form을 부른다. [비우면 기본값 national]",
+       "enum": [
+        "stack_named",
+        "site_named",
+        "sites_named",
+        "region",
+        "national",
+        "favorites"
+       ],
+       "type": "string"
+      },
+      "since": {
+       "description": "밤사이 기준: evening 어제 저녁부터, midnight 자정부터, h6 최근 6시간.",
+       "enum": [
+        "evening",
+        "midnight",
+        "h6"
+       ],
+       "type": "string"
+      },
+      "then": {
+       "additionalProperties": false,
+       "description": "목록 결과의 pick번째 굴뚝으로 이어서 볼 것. '제일 높은 곳의 추이', '1위 굴뚝 기준까지 여유', '초과한 곳 지금 값'처럼 목록을 봐야 대상이 정해지는 질문에만 넣는다(이름을 말한 굴뚝이면 넣지 않고 그 도구를 바로 부른다). 물질은 목록과 같다.",
+       "properties": {
+        "measure": {
+         "description": "value일 때의 집계(비우면 기본값).",
+         "enum": [
+          "last",
+          "mean",
+          "max",
+          "min",
+          "median",
+          "stddev",
+          "ratio",
+          "peak_time"
+         ],
+         "type": "string"
+        },
+        "period": {
+         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일.",
+         "enum": [
+          "latest",
+          "yesterday",
+          "today",
+          "h24",
+          "h72",
+          "month",
+          "last_month",
+          "date",
+          "week"
+         ],
+         "type": "string"
+        },
+        "pick": {
+         "description": "목록의 몇 번째 굴뚝(1위면 1). [비우면 기본값 1]",
+         "maximum": 10,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "pollutant": {
+         "description": "이어서 볼 물질이 목록과 다를 때만('1위 굴뚝 SOx 추이'). [비우면 목록과 같다]",
+         "enum": [
+          "nox",
+          "sox",
+          "dust",
+          "hcl",
+          "hf",
+          "nh3",
+          "co"
+         ],
+         "type": "string"
+        },
+        "tool": {
+         "description": "이어서 부를 굴뚝 하나 도구.",
+         "enum": [
+          "value",
+          "trend",
+          "margin",
+          "last_ok",
+          "stack_summary",
+          "decision_status"
+         ],
+         "type": "string"
+        },
+        "view": {
+         "description": "decision_status일 때: status 판정 상태, cause 판정 근거('1위 굴뚝 왜 경고야'). [비우면 기본값 status]",
+         "enum": [
+          "status",
+          "cause"
+         ],
+         "type": "string"
+        }
+       },
+       "required": [
+        "tool"
+       ],
+       "type": "object"
+      },
+      "threshold": {
+       "description": "condition=near일 때 기준 대비 몇 % 이상(기본 90). [비우면 기본값 90]",
+       "maximum": 100,
+       "minimum": 50,
+       "type": "number"
+      },
+      "time_from": {
+       "description": "시작 시각 HH:MM(30분 단위). '오전만'·'밤 10시부터'처럼 시각을 말했을 때만.",
+       "type": "string"
+      },
+      "time_to": {
+       "description": "끝 시각 HH:MM(포함하지 않음, 24:00 가능). 시각을 말했을 때만.",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "name": "limit_status"
+  }
+ },
+ {
+  "toolSpec": {
    "description": "빈 칸 현황: 값이 비는 칸(정상 값이 없는 칸)을 한 번에 본다 — 굴뚝마다 빈 칸 수·비율, 이유(가동중지·미수신·보수·점검·확인중·미측정·값 없음·수신 기록 없음), 기간 끝까지 이어진 빈 구간이 언제부터, 마지막 정상 값. '끊김·끊긴·공백·결측·빈 칸·안 들어온·미수신·수신률·가동중지·점검·보수·값이 왜 비었어·언제부터 비었어·마지막으로 들어온 게 언제'는 모두 이 도구다. 굴뚝 하나(이름)면 빈 구간 목록도 함께. 특정 이유를 말했으면 focus만 채운다.",
    "inputSchema": {
     "json": {
@@ -1120,6 +1314,84 @@
         "favorites"
        ],
        "type": "string"
+      },
+      "then": {
+       "additionalProperties": false,
+       "description": "목록 결과의 pick번째 굴뚝으로 이어서 볼 것. '제일 높은 곳의 추이', '1위 굴뚝 기준까지 여유', '초과한 곳 지금 값'처럼 목록을 봐야 대상이 정해지는 질문에만 넣는다(이름을 말한 굴뚝이면 넣지 않고 그 도구를 바로 부른다). 물질은 목록과 같다.",
+       "properties": {
+        "measure": {
+         "description": "value일 때의 집계(비우면 기본값).",
+         "enum": [
+          "last",
+          "mean",
+          "max",
+          "min",
+          "median",
+          "stddev",
+          "ratio",
+          "peak_time"
+         ],
+         "type": "string"
+        },
+        "period": {
+         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일.",
+         "enum": [
+          "latest",
+          "yesterday",
+          "today",
+          "h24",
+          "h72",
+          "month",
+          "last_month",
+          "date",
+          "week"
+         ],
+         "type": "string"
+        },
+        "pick": {
+         "description": "목록의 몇 번째 굴뚝(1위면 1). [비우면 기본값 1]",
+         "maximum": 10,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "pollutant": {
+         "description": "이어서 볼 물질이 목록과 다를 때만('1위 굴뚝 SOx 추이'). [비우면 목록과 같다]",
+         "enum": [
+          "nox",
+          "sox",
+          "dust",
+          "hcl",
+          "hf",
+          "nh3",
+          "co"
+         ],
+         "type": "string"
+        },
+        "tool": {
+         "description": "이어서 부를 굴뚝 하나 도구.",
+         "enum": [
+          "value",
+          "trend",
+          "margin",
+          "last_ok",
+          "stack_summary",
+          "decision_status"
+         ],
+         "type": "string"
+        },
+        "view": {
+         "description": "decision_status일 때: status 판정 상태, cause 판정 근거('1위 굴뚝 왜 경고야'). [비우면 기본값 status]",
+         "enum": [
+          "status",
+          "cause"
+         ],
+         "type": "string"
+        }
+       },
+       "required": [
+        "tool"
+       ],
+       "type": "object"
       },
       "time_from": {
        "description": "시작 시각 HH:MM(30분 단위). '오전만'·'밤 10시부터'처럼 시각을 말했을 때만.",
@@ -1639,6 +1911,7 @@
         "gaps",
         "hour_pattern",
         "last_ok",
+        "limit_status",
         "margin",
         "month_card",
         "overnight",

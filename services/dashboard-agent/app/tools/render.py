@@ -306,6 +306,46 @@ def _empty_lines(r: ToolResult) -> list[str]:
             f"(굴뚝마다 {s['expected_slots']}칸 · 이유별 합계 {total} · 표 {len(r.rows)}곳)"]
 
 
+def _limit_lines(r: ToolResult) -> list[str]:
+    """기준 대비 현황(12-06): 무엇을 봤는지(look)에 따라 한 문장. 모두 조회 결과의 사실."""
+    s = r.summary
+    if r.status != "ok":
+        return []
+    c = s["counts"]
+    word = "기준을 넘은" if s["condition"] == "exceed" else f"기준의 {int(s['threshold'])}% 이상 100% 미만인"
+    if s.get("one_stack"):
+        if not r.rows:
+            return []
+        x = r.rows[0]
+        now = f"지금 기준 대비 {_n(x['latest_ratio_pct'], 1)}%({_t(x['latest_at'])})" if x["latest_ratio_pct"] is not None else "기간 안 정상 값이 없습니다"
+        peak = f", 기간 최대 {_n(x['max_ratio_pct'], 1)}%({_t(x['max_at'])})" if x["max_ratio_pct"] is not None else ""
+        ev = (f", 초과 {x['n_events']}번(넘은 칸 {x['n_exceed_slots']} · 가장 긴 초과 {_dur(x['longest_minutes'])})" if x["n_events"] else ", 기준을 넘은 칸은 없습니다")
+        since = f" {_t(x['exceeding_since'])}부터 넘은 상태가 이어집니다." if x.get("exceeding_since") else ""
+        return [f"{now}{peak}{ev}.{since}"]
+    when = r.meta.period_label or "이 기간"
+    basis = "가장 최근 정상 값" if s["basis"] == "latest" else "기간 중 최대"
+    rep = f"(굴뚝 {s['n_stacks']}곳: 초과 {c['초과']} · 근접 {c['근접']} · 정상 {c['정상']} · 자료 없음 {c['자료 없음']}, {basis} 기준)"
+    look = s["focus"]
+    if not r.rows:
+        none = {"now": f"지금 {word} 굴뚝은 없습니다.", "any": f"{when}에 {word} 굴뚝은 없습니다.", "count": f"{when}에 기준을 넘은 적이 있는 굴뚝은 없습니다.",
+                "duration": f"{when}에 기준을 넘은 적이 있는 굴뚝은 없습니다.", "new": f"{when}에 새로 기준을 넘은 굴뚝은 없습니다."}[look]
+        return [f"{none} {rep}"]
+    x = r.rows[0]
+    if look == "now":
+        since = f", {_t(x['exceeding_since'])}부터 넘은 상태가 이어집니다" if x.get("exceeding_since") else ""
+        head = f"지금 {word} 굴뚝은 {s['n_matched']}곳입니다. 가장 높은 곳은 {x['subject']} {_n(x['latest_ratio_pct'], 1)}%({_t(x['latest_at'])}){since}."
+    elif look == "any":
+        head = f"{when}에 {word} 굴뚝은 {s['n_matched']}곳입니다. 가장 높았던 곳은 {x['subject']} {_n(x['max_ratio_pct'], 1)}%({_t(x['max_at'])})입니다."
+    elif look == "count":
+        head = f"{when}에 기준을 넘은 굴뚝은 {s['n_matched']}곳, 초과는 모두 {s['total_events']}번입니다. 가장 많은 곳은 {x['subject']} {x['n_events']}번(넘은 칸 {x['n_exceed_slots']})입니다."
+    elif look == "duration":
+        head = f"가장 오래 이어진 초과는 {x['subject']} {_dur(x['longest_minutes'])}({_t(x['longest_from'])} ~ {_t(x['longest_to'])})입니다. (기준을 넘은 굴뚝 {s['n_matched']}곳)"
+    else:
+        before = f"직전 {_n(x['before_ratio_pct'], 1)}%" if x["before_ratio_pct"] is not None else "직전 값 없음"
+        head = f"{when}에 새로 기준을 넘은 굴뚝은 {s['n_matched']}곳입니다. 먼저 넘은 곳은 {x['subject']}({before} → {_t(x['first_exceed_at'])}에 넘음)입니다."
+    return [head, rep]
+
+
 def render_details(r: ToolResult) -> list[str]:
     """'자세히 보기'로 접는 내용. 운영 요약 리포트만 있다(섹션 1~6 전체 문장 + 기준·지연·참고용 안내)."""
     if r.tool != "period_report" or r.status != "ok":
@@ -355,6 +395,8 @@ def render(r: ToolResult) -> str:
             lines.append(f"비어 있는 구간은 {s['n_runs']}개, 모두 {s['n_gap_slots'] * 30}분입니다. ({why}, 기간 전체 {s['n_slots']}칸)")
     elif r.tool == "empty_cells":
         lines += _empty_lines(r)
+    elif r.tool == "limit_status":
+        lines += _limit_lines(r)
     elif r.tool == "reception":
         if r.status == "ok":
             lines.append(f"굴뚝 {s['n_stacks']}곳의 정상 수신률은 {_n(s['rate_all_pct'], 1)}%입니다. (표 {s['n_listed']}곳)")
