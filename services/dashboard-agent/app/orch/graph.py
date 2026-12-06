@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timedelta
 from typing import Annotated, Any, TypedDict
 
-from app.orch.prompts import AGENTS, INTERMEDIATE, R_SUP, ROUTE, SPECS
+from app.orch.prompts import AGENTS, INTERMEDIATE, JUDGE_ALIASES, R_SUP, ROUTE, SPECS
 from app.orch.route import code_route, fixed_plan
 from app.tools.llm_schema import tool_schema
 
@@ -37,7 +37,7 @@ def _allowed(tools: list[dict]) -> set[str]:
     return out
 
 
-ALLOWED = {a: _allowed(tools) for a, (_, tools) in AGENTS.items()}
+ALLOWED = {a: _allowed(tools) | (set(JUDGE_ALIASES) if a in ("decision", "general") else set()) for a, (_, tools) in AGENTS.items()}  # 옛 판정 이름도 받는다
 _UNCLEAR = {"toolUse": {"toolUseId": "pass-all", "name": "cannot", "input": {"why": "unclear"}}}  # 맡을 Agent가 없을 때의 고정 안내
 
 
@@ -178,6 +178,10 @@ class Orchestrator:
                     self.part_dropped.append(f"{agent}:{name}")
                 self.tr.add("code", "분야 밖 호출", f"{agent} Agent가 자기 도구가 아닌 {name}을 골라 뺌")
                 continue
+            if name == "ai_judgment":  # 같은 판정 표(12-06): 이름 하나면 판정 상태, 범위면 곧 넘을 곳 목록
+                many = not inp.get("name") or inp.get("scope") in ("national", "region", "sites_named", "favorites")
+                name = "forecast" if many else "decision_status"
+                inp = {k: v for k, v in inp.items() if k != ("view" if many else "top_n")}
             c = normalize({"tool": name, "args": inp}, self.now)
             calls.append(c)
             with self._lock:

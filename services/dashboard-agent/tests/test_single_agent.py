@@ -30,7 +30,7 @@ def test_the_one_agent_sees_the_law_document_list_and_every_tool(pgdb, single):
     names = [t["toolSpec"]["name"] for t in tools]
     assert "[문서 목록]" in rules and "search_law" in names and "pass" not in names
     enum = tools[0]["toolSpec"]["inputSchema"]["json"]["properties"]["tool"]["enum"]
-    assert {"empty_cells", "limit_status", "decision_status", "forecast", "rank"} <= set(enum)
+    assert {"empty_cells", "limit_status", "ai_judgment", "rank"} <= set(enum) and not {"month_card", "complaint", "region_compare", "status_help", "forecast"} & set(enum)
 
 
 def test_video_words_still_go_to_the_fixed_sentence_and_the_whole_status_plan_stays(pgdb, single):
@@ -40,3 +40,11 @@ def test_video_words_still_go_to_the_fixed_sentence_and_the_whole_status_plan_st
     assert out["text"] == CANNOT_TEXT["video"]
     out2 = run(pgdb, OrchBedrock(), "지금 괜찮아?")
     assert out2["orch"]["by"] == "fixed"
+
+
+def test_ai_judgment_is_one_tool_for_one_stack_or_a_list(pgdb, single):
+    bd = OrchBedrock(general=[[q("ai_judgment", name="가나에너지(주) 굴뚝 1", view="cause")]])
+    out = run(pgdb, bd, "가나에너지 1번 왜 경고야")
+    assert out["plan"]["card"] == "decision_status"
+    bd2 = OrchBedrock(general=[[q("ai_judgment", scope="region", region="경기도", top_n=5)]])
+    assert run(pgdb, bd2, "경기도 곧 넘을 곳")["plan"]["card"] == "forecast"
