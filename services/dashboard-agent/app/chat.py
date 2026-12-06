@@ -212,6 +212,11 @@ def _context_block(inp: AskInput, db: Any, favorites: list[str], now: datetime) 
             lines += [f"  사용자{when}: {q}", f"  모키: {call}결과: {mask_pii(str(h.get('result', '')))[:1500]}"]
     else:
         lines.append("[직전 대화] 없음")
+    from app.time_words import time_hint
+
+    hint = time_hint(inp.message)  # 질문 속 기간 말 → 칸(사실 한 줄, 12-06: '최근 5일'·'4일동안'을 3일로 뭉개던 것)
+    if hint:
+        lines.append(hint)
     return "\n".join(lines)
 
 
