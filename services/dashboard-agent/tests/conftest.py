@@ -146,6 +146,9 @@ def _no_rate_limit(monkeypatch):
     if os.environ.get("AGENT_ORCH") != "1" or not os.environ.get("INV_SEEDS"):
         monkeypatch.setenv("AGENT_ORCH", "0")
     monkeypatch.setenv("AGENT_RATE_PER_DAY", "0")
+    # 운영 기본은 하나짜리 Agent(12-06). 오케스트레이션 시험 대부분은 분야를 나누는 경로(Agent 이름 data·law…)를 보므로 시험에서는 기본으로 나눈다.
+    # 하나짜리 경로는 test_single_agent.py가 AGENT_SPLIT=0으로 켠다.
+    monkeypatch.setenv("AGENT_SPLIT", "1")
     ratelimit.reset()
     yield
     ratelimit.reset()

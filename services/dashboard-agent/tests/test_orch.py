@@ -59,6 +59,7 @@ class OrchBedrock:
 @pytest.fixture()
 def orch_on(monkeypatch):
     monkeypatch.setenv("AGENT_ORCH", "1")
+    monkeypatch.setenv("AGENT_SPLIT", "1")  # 이 파일의 시험은 분야를 나누는 경로(Supervisor·넘김·동시 호출)를 본다. 하나짜리는 test_single_agent
 
 
 def who(bd):
@@ -104,7 +105,7 @@ def test_fixed_plan_only_for_vague_whole_status():
 def test_every_call_is_at_most_about_a_tenth_of_the_single_prompt():
     sizes = size_report()
     assert sizes["supervisor"] < BASE * 0.02 and sizes["law"] < BASE * 0.10  # 12-06: 법령 Agent에 [문서 목록](41개, 약 2.4천 자, 캐시) — 사용자 말과 법령 말이 달라 문서를 고르게 했다
-    assert max(sizes["data"], sizes["decision"]) < BASE * 0.19 and sizes["general"] < BASE * 0.20  # research 11 R2: 10~12% → 12-04 운영 보강 13~14% → 12-05 카드 전용 기능 10개 열기 17~19% → 12-06 pass.to(다시 보내기) +1%
+    assert max(sizes["data"], sizes["decision"]) < BASE * 0.19 and sizes["general"] < BASE * 0.28  # research 11 R2: 10~12% → 12-04 운영 보강 13~14% → 12-05 카드 전용 기능 10개 열기 17~19% → 12-06 pass.to(다시 보내기) +1% · 일반 Agent는 하나짜리 기본 경로가 되며 법령 문서 목록(약 2.4천 자)을 더해 약 27%
 
 
 def test_normalize_fills_scope_and_period_and_form_missing():

@@ -230,11 +230,20 @@ class Orchestrator:
 
     # ── 첫 차례: 분야 정하기 → 동시에 부르기 ─────────────────
     def _route(self) -> list[str]:
-        from app.orch import open_mode
+        from app.orch import open_mode, split_mode
 
         if open_mode():  # 진단: 분야를 나누지 않고 도구 전체
             self.by = "open"
             self.tr.add("code", "Supervisor", "general (제약 푼 진단 모드)")
+            return ["general"]
+        if not split_mode():  # 하나짜리(기본, 12-06): Supervisor 없이 Agent 하나(법령 포함). 영상 말만 코드가 따로
+            domains, by = code_route(self.q, self.prev)
+            if domains == ["video"]:
+                self.by = by
+                self.tr.add("code", "Supervisor", "video (영상 말)")
+                return ["video"]
+            self.by = "single"
+            self.tr.add("code", "Supervisor", "하나짜리 Agent(분야를 나누지 않음)")
             return ["general"]
         domains, by = code_route(self.q, self.prev)
         if not domains:

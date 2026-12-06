@@ -138,7 +138,7 @@ AGENTS: dict[str, tuple[str, list[dict]]] = {
     "data": (R_COMMON + "\n" + R_DATA, [_dispatcher(DATA_TOOLS, DATA_ONLY), AGAIN, FORM, CANNOT, BASIS, PASS]),
     "decision": (R_COMMON + "\n" + R_DEC, [_dispatcher(DECISION_TOOLS, DEC_ONLY), AGAIN, FORM, CANNOT, BASIS, PASS]),
     "law": (R_LAW + _LAW_DOCS, [LAW, PASS]),
-    "general": (_general_rules(), [_dispatcher({**DATA_TOOLS, **DECISION_TOOLS}, {**DATA_ONLY, "view": _st(["status", "cause"])}), AGAIN, LAW, FORM, CANNOT, BASIS]),
+    "general": (_general_rules() + _LAW_DOCS, [_dispatcher({**DATA_TOOLS, **DECISION_TOOLS}, {**DATA_ONLY, "view": _st(["status", "cause"])}), AGAIN, LAW, FORM, CANNOT, BASIS]),
 }
 TOOL_DOMAIN = {**{k: "data" for k in DATA_TOOLS}, **{k: "decision" for k in DECISION_TOOLS}, "search_law": "law"}
 

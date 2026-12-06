@@ -1,0 +1,42 @@
+"""하나짜리 Agent(12-06 기본): Supervisor 없이 Agent 하나가 데이터·판정·법령 도구를 다 본다. 영상 말만 코드가 따로, 고정 계획은 그대로."""
+
+import pytest
+
+from tests.test_orch import OrchBedrock, q, run, tu, who
+
+
+@pytest.fixture()
+def single(monkeypatch):
+    monkeypatch.setenv("AGENT_ORCH", "1")
+    monkeypatch.setenv("AGENT_SPLIT", "0")
+
+
+def test_one_agent_answers_without_a_supervisor_call(pgdb, single):
+    bd = OrchBedrock(general=[[q("limit_status", condition="exceed", period="yesterday")]])
+    out = run(pgdb, bd, "어제 초과한 굴뚝")
+    assert who(bd) == ["general"] and out["orch"]["by"] == "single" and out["status"] == "ok"
+
+
+def test_a_mixed_question_is_one_call_with_both_tools(pgdb, single):
+    bd = OrchBedrock(general=[[q("limit_status", condition="exceed", period="yesterday"), tu("search_law", query="배출허용기준 초과 시 조치")]])
+    out = run(pgdb, bd, "어제 초과한 굴뚝이랑 넘으면 해야 하는 조치")
+    assert who(bd) == ["general"] and {r["tool"] for r in out["results"]} >= {"limit_status", "search_law"}
+
+
+def test_the_one_agent_sees_the_law_document_list_and_every_tool(pgdb, single):
+    from app.orch.prompts import AGENTS
+
+    rules, tools = AGENTS["general"]
+    names = [t["toolSpec"]["name"] for t in tools]
+    assert "[문서 목록]" in rules and "search_law" in names and "pass" not in names
+    enum = tools[0]["toolSpec"]["inputSchema"]["json"]["properties"]["tool"]["enum"]
+    assert {"empty_cells", "limit_status", "decision_status", "forecast", "rank"} <= set(enum)
+
+
+def test_video_words_still_go_to_the_fixed_sentence_and_the_whole_status_plan_stays(pgdb, single):
+    from app.chat import CANNOT_TEXT
+
+    out = run(pgdb, OrchBedrock(), "연기 영상 보여줘")
+    assert out["text"] == CANNOT_TEXT["video"]
+    out2 = run(pgdb, OrchBedrock(), "지금 괜찮아?")
+    assert out2["orch"]["by"] == "fixed"
