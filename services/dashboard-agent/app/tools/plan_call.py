@@ -36,6 +36,7 @@ from app.tools.core import (
     site_screen_codes,
     stack_key_of,
 )
+from app.site_names import decide, near, parse
 
 SCOPE_KEYS = {"scope", "target", "name", "region"}
 
@@ -45,6 +46,7 @@ class Ctx:
     db: Db
     now: datetime
     favorites: list[str] = field(default_factory=list)  # 사이트 id 또는 stack_key(app.user_favorite.target)
+    recent: list[str] = field(default_factory=list)  # 이 대화에 나온 사업장 id(오래된 것부터). 이름 후보가 여럿일 때 고르는 데 쓴다(12-06 결정 (가))
 
 
 class PlanError(ValueError):
@@ -93,6 +95,9 @@ def _short(text: str, n: int = 30) -> str:
     return t if len(t) <= n else t[: n - 1] + "…"
 
 
+MULTI_SITE_TOOLS = frozenset({"site_view"})  # 사업장 하나가 기본이지만 여러 사업장도 받는 도구(12-06 결정: 여러 사업장 굴뚝들을 한 표로)
+
+
 def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | ToolResult:
     """want: stack(굴뚝 하나가 꼭 필요) | site(사업장 하나) | any(전국·지역·즐겨찾기 포함)"""
     kind = str(args.get("scope") or "")
@@ -120,7 +125,7 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
         return Scope("site", name, site_ids=[t])
     if kind in ("stack_selected", "site_selected"):
         return ToolResult(tool, "error", notices=["지도에서 굴뚝(또는 사업장)을 먼저 선택해 주십시오."])
-    if kind == "sites_named" and want == "any":  # '모든 하이닉스'·'포스코 전부': 이름이 맞는 사업장 전부(최대 40곳, 2026-12-05)
+    if kind == "sites_named" and (want == "any" or tool in MULTI_SITE_TOOLS):  # '모든 하이닉스'·'포스코 전부': 이름이 맞는 사업장 전부(최대 40곳, 2026-12-05)
         raw = str(args.get("name") or "").replace("(사업장)", "").strip()
         name, _code = split_name_code(raw)
         found = find_sites(db, name, limit=40) if name else []
@@ -143,8 +148,17 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
                 name, code, found = m.group(1), m.group(2), alt
         exact = [s for s in found if s["match_rank"] == 0]
         pick = exact if len(exact) == 1 else (found if len(found) == 1 else None)
+        if pick is None and found:  # 후보 여럿: 대화에 나온 곳이 하나면 그것, 아니면 대화·즐겨찾기를 앞에(12-06 결정 (가))
+            names = {s["site_id"]: parse(s["site_id"], s["display_name"], s.get("region_sido") or "", s.get("region_sigungu") or "") for s in found}
+            chosen, order = decide([s["site_id"] for s in found], [str(x) for x in ctx.recent], _favorite_site_ids(db, ctx.favorites) if ctx.favorites else [], name, names)
+            by_id = {s["site_id"]: s for s in found}
+            found = [by_id[i] for i in order]
+            pick = [by_id[chosen]] if chosen else None
         if pick is None:
             if not found:
+                maybe = _near_known(db, ctx, name)
+                if maybe:
+                    return _needs(tool, "target", f"'{_short(name)}'에 맞는 사업장을 찾지 못했습니다. 혹시 이 사업장입니까?", [_site_option(s) for s in maybe])
                 return ToolResult(tool, "error", notices=[f"'{_short(name)}'에 맞는 사업장을 찾지 못했습니다. 이름의 일부만 입력해도 찾습니다."])
             return _needs(tool, "target", "어느 사업장입니까?", [_site_option(s) for s in found])
         s = pick[0]
@@ -171,6 +185,20 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
     if kind == "national":
         return Scope("national", "전국")
     return ToolResult(tool, "error", notices=["범위를 정해 주십시오."])
+
+
+def _near_known(db: Db, ctx: Ctx, name: str) -> list[dict]:
+    """이름을 못 찾았을 때(오타): 이 대화·즐겨찾기 사업장하고만 자모로 견준 '혹시' 후보(최대 3, 고르지 않는다)."""
+    ids = list(dict.fromkeys([*(str(x) for x in ctx.recent), *(_favorite_site_ids(db, ctx.favorites) if ctx.favorites else [])]))
+    if not ids:
+        return []
+    rows = db.query(
+        """SELECT si.site_id, si.display_name, si.region_sido, si.region_sigungu,
+                  (SELECT array_agg(s.stack_code ORDER BY s.stack_code) FROM ref.v_stack s WHERE s.site_id = si.site_id) AS stack_codes, 1 AS match_rank
+           FROM ref.site si WHERE si.site_id = ANY(%s)""", [ids])
+    by_id = {r["site_id"]: r for r in rows}
+    hits = near(name, [parse(r["site_id"], r["display_name"], r["region_sido"] or "", r["region_sigungu"] or "") for r in rows])
+    return [by_id[h.site_id] for h in hits[:3]]
 
 
 def _site_name(db: Db, site_id: str) -> str:

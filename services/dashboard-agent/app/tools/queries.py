@@ -29,6 +29,7 @@ MEASURES = {"mean": "avg", "max": "max", "min": "min"}
 DIRECTIONS = {"high": "DESC", "low": "ASC"}
 METRICS = {"value": "v.value", "ratio": "v.ratio_pct"}
 MAX_ROWS = 40
+MAX_SITES_VIEW = 10  # 사업장 보기에 한 번에 이어 붙이는 사업장 수(12-06)
 EXTREME_NOTE = "극단값(기준의 200% 초과)이 섞인 굴뚝이 있습니다. 측정기 이상일 수 있어 값을 그대로 믿기 전에 확인해 주십시오."
 FROM_VALID = (
     "FROM obs.v_valid_measurement v "
@@ -296,24 +297,27 @@ def rank_stacks(
 # ── 사업장의 굴뚝 전부 ────────────────────────────────────────
 def site_stacks(db: Db, scope: Scope, item: str, period: Period, measure: str, as_of: datetime | None) -> ToolResult:
     _check_item(item)
-    if scope.kind not in ("site", "sites") or len(scope.site_ids) != 1 or measure not in MEASURES:
-        raise ValueError("사업장 하나와 집계를 정해야 합니다.")
+    if scope.kind not in ("site", "sites") or not scope.site_ids or measure not in MEASURES:
+        raise ValueError("사업장과 집계를 정해야 합니다.")
+    ids = list(scope.site_ids)[:MAX_SITES_VIEW]  # 여러 사업장(12-06 결정): 사업장별 굴뚝을 한 표로 이어 붙인다
+    many = len(scope.site_ids) > 1
     rows = db.query(
         f"""
-        SELECT s.stack_key, s.stack_code, {MEASURES[measure]}(v.value) AS value, max(v.ratio_pct) AS max_ratio,
+        SELECT s.stack_key, s.stack_code, si.display_name AS site_name, {MEASURES[measure]}(v.value) AS value, max(v.ratio_pct) AS max_ratio,
                count(v.value) AS n_used, max(v.limit_value) AS limit_value
         FROM ref.v_stack s
+        JOIN ref.site si ON si.site_id = s.site_id
         LEFT JOIN obs.v_valid_measurement v ON v.stack_key = s.stack_key AND v.item = %s AND v.measured_at >= %s AND v.measured_at < %s
-        WHERE s.site_id = %s
-        GROUP BY s.stack_key, s.stack_code
-        ORDER BY s.stack_code
+        WHERE s.site_id = ANY(%s)
+        GROUP BY s.stack_key, s.stack_code, si.display_name
+        ORDER BY si.display_name, s.stack_code
         """,
-        [item, period.start, period.end, scope.site_ids[0]],
+        [item, period.start, period.end, ids],
     )
     word = {"max": "최댓값", "mean": "평균", "min": "최솟값"}[measure]
     out = [
         {
-            "subject": f"굴뚝 {r['stack_code']}",
+            "subject": f"{r['site_name']} 굴뚝 {r['stack_code']}" if many else f"굴뚝 {r['stack_code']}",
             "stack_key": r["stack_key"],
             "value": _round(r["value"]),
             "max_ratio_pct": _round(r["max_ratio"], 1),
@@ -330,6 +334,8 @@ def site_stacks(db: Db, scope: Scope, item: str, period: Period, measure: str, a
     )
     if not out:
         res.notices.append("이 사업장에 연결된 굴뚝이 없습니다.")
+    if len(scope.site_ids) > MAX_SITES_VIEW:
+        res.notices.append(f"맞는 사업장 {len(scope.site_ids)}곳 중 이름이 가장 잘 맞는 {MAX_SITES_VIEW}곳만 보여 드립니다. 사업장 이름을 더 적어 주시면 좁혀 봅니다.")
     return res
 
 

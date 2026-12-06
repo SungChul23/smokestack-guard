@@ -177,6 +177,15 @@ def test_sites_named_takes_every_site_matching_the_name(pgdb):
     assert _tool(pgdb, "value", {"scope": "sites_named", "name": "가나에너지 1번"}).status in ("ok", "empty", "needs_input")  # 굴뚝 하나 도구는 보통 이름처럼
 
 
+def test_site_view_takes_several_sites_in_one_table(pgdb):
+    """12-06 결정: '모든 ○○ 굴뚝들'은 이름이 맞는 사업장들의 굴뚝을 한 표로(굴뚝 이름 앞에 사업장)."""
+    r = _tool(pgdb, "site_view", {"scope": "sites_named", "name": "가나", "period": "yesterday"})
+    assert r.status in ("ok", "empty") and "'가나' 사업장 2곳" in r.title
+    assert all(x["subject"].startswith(("가나에너지", "가나화학")) for x in r.rows)
+    one = _tool(pgdb, "site_view", {"scope": "site_named", "name": "가나에너지", "period": "yesterday"})
+    assert all(x["subject"].startswith("굴뚝 ") for x in one.rows)  # 한 곳이면 지금처럼
+
+
 def test_excluded_by_status_and_null_values(pgdb):
     st = _tool(pgdb, "excluded", {"scope": "national", "status": "inspection", "period": "yesterday"})
     assert st.status == "ok" and st.summary["status"] == "inspection" and set(st.summary["by_reason"]) <= {"점검중"}
