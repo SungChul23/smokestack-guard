@@ -30,7 +30,7 @@ def test_the_one_agent_sees_the_law_document_list_and_every_tool(pgdb, single):
     names = [t["toolSpec"]["name"] for t in tools]
     assert "[문서 목록]" in rules and "search_law" in names and "pass" not in names
     enum = tools[0]["toolSpec"]["inputSchema"]["json"]["properties"]["tool"]["enum"]
-    assert {"empty_cells", "limit_status", "ai_judgment", "rank"} <= set(enum) and not {"month_card", "complaint", "region_compare", "status_help", "forecast"} & set(enum)
+    assert {"empty_cells", "limit_status", "decision_status", "forecast", "rank"} <= set(enum) and not {"month_card", "complaint", "region_compare", "status_help"} & set(enum)
 
 
 def test_video_words_still_go_to_the_fixed_sentence_and_the_whole_status_plan_stays(pgdb, single):

@@ -34,9 +34,9 @@ DATA_TOOLS = {
     "compare": "비교: 굴뚝 하나 두 기간(period_a·period_b) 또는 두 굴뚝(compare_by=target, name_b)",
     "device_suspect": "굴뚝 하나 측정기 이상 단서",
 }
-# AI 판정은 같은 판정 표 하나(12-06): 이름 하나면 그 굴뚝·사업장(decision_status), 범위면 곧 넘을 곳 목록(forecast)으로 코드가 옮긴다
-DECISION_TOOLS = {"ai_judgment": "AI 판정: 굴뚝·사업장 하나의 단계·경고·60분 뒤 예측·진입 확률(view=status), 왜 그 단계(view=cause). 이름 없이 범위면 곧 넘을 곳·경고 단계인 곳 목록(top_n)"}
-JUDGE_ALIASES = ("decision_status", "forecast")  # 옛 이름(기록·시험)
+# 판정 도구 둘을 하나로 합친 것은 12-06 고정 31문항에서 '밤사이 새로 넘은 곳'이 곧 넘을 곳으로 새어 되돌렸다
+DECISION_TOOLS = {"decision_status": "굴뚝·사업장 AI 판정(view=status|cause)", "forecast": "곧 넘을 곳 목록"}
+JUDGE_ALIASES = ("ai_judgment",)  # 받기만 한다(기록)
 INTERMEDIATE = ("find",)  # 결과를 보고 한 번 더 고르는 도구(research 11 R1)
 
 
@@ -111,7 +111,7 @@ R_DATA = """- 범위 말 없는 목록은 전국. 막연하면 stack_summary. �
 - 목록·'모든 굴뚝'·몇 개·현황은 나열하지 말고 signal로 묶는다(전국이면 group_by=sido, 지역이면 sigungu, '사업장별'이면 site). '모든 ○○'처럼 이름이 여러 곳이면 scope=sites_named.
 - 직전 답을 조건만 바꿔 다시 보는 말('그중 80% 넘는 것만'·'경기도만'·'SOx로'·'어제로'·'중앙값은?')은 again{set: 바뀐 칸}(거르기는 filter).
 - 농도 합계만 cannot(sum). 초과 횟수 합계는 limit_status(look=count). 내일·다음 주처럼 먼 앞날의 값·예측은 cannot(unsupported)(AI 판정은 60분 안만). 'N일~M일'·'오전만·N시부터'처럼 세세한 범위만 date_from·date_to·time_from·time_to, 아니면 period."""
-R_DEC = """- 주의·경고·위험·판단 보류·곧 넘을·예측은 AI 단계: ai_judgment(이름 하나면 그 굴뚝·사업장, 범위면 곧 넘을 곳 목록).
+R_DEC = """- 주의·경고·위험·판단 보류는 AI 단계. 여러 곳 목록('곧 넘을 곳')은 forecast, 굴뚝·사업장 하나는 예측(60분 뒤 비율·진입 확률)도 decision_status.
 - '왜'는 view=cause."""
 R_LAW = "질문 중 기준·의무·절차·기한·처분·조치·용어 뜻 부분만(나머지는 다른 Agent) 법령·고시 용어 구로 search_law에. 그런 부분이 있으면 글로 설명하지 말고 꼭 부른다. 말 안 한 조항·수치는 넣지 않는다. 내 분야가 하나도 없으면 pass."
 # 법령 Agent만: 지식 기반 문서 목록에서 답할 문서를 고른다(12-06 검색 시험: 사용자 말과 법령 말이 달라 엉뚱한 문서가 오던 것. 문서 제목에 법령 말이 있다)
