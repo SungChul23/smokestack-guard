@@ -92,6 +92,17 @@ def run(pgdb, bd, message, **kw):
     ("대기환경보전법상 측정기 고장 신고 기한", None, ["law"], "code"),
     ("예측값좀 알려줘", None, ["decision"], "code"),  # 12-04 운영: '값' 때문에 판정+데이터로 나뉨
     ("가나에너지 1번 예상치랑 지금 값", None, ["decision", "data"], "code"),  # 진짜 측정값도 물으면 둘 다
+    # 12-06 리뷰: 데이터 질문에도 흔한 법령 말('~가 뭐야'·주기·위반)만으로는 법령으로 보내지 않는다
+    ("오늘 상태가 뭐야", None, ["data"], "code"),
+    ("1위가 뭐야", None, ["data"], "code"),
+    ("이번달 위반 굴뚝", None, ["data"], "code"),
+    ("수신 주기 보여줘", None, ["data"], "code"),
+    ("위반하면 어떻게 돼?", None, ["law"], "code"),  # 데이터 말이 없으면 그대로 법령
+    ("TMS가 뭐야", None, ["law"], "code"),
+    ("정도검사 주기가 어떻게 돼?", None, ["law"], "code"),
+    ("어제 초과한 굴뚝이랑 위반 시 과태료", None, ["law", "data"], "code"),  # 강한 법령 말(과태료)이 있으면 둘 다
+    ("초과 기준이 뭐야", None, ["law", "data"], "code"),  # '기준이 뭐야'는 결과가 아니라 규정을 묻는다
+    ("배출허용기준 초과하면 바로 법 위반이야?", None, ["law", "data"], "code"),  # '위반이야?'는 법령('위반 굴뚝'만 데이터)
 ])
 def test_code_route_table(question, prev, want, by):
     assert code_route(question, prev) == (want, by)

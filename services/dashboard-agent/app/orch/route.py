@@ -15,6 +15,12 @@ W_DEC = re.compile(r"판정|주의\s*(단계|이상)|경고\s*(단계|뜬|야|�
 W_VID = re.compile(r"영상|카메라|CCTV|사진")
 W_DATA = re.compile(r"초과|농도|값|수치|순위|추이|수신|안\s*들어|평균|최고|최대|최소|여유|높은|낮은|ppm|비교|상태|요약|정보|어때|몇\s*곳|목록|번\s*굴뚝|굴뚝들|1등|1위|\d+위"
                     r"|가동\s*중지|그래프|넘었|가까운|근접|합계|총합|(?:번째|처음|마지막)(?:으로|로)?\s*본|자료|언제부터|패턴|시간대|기준\s*(?:대비|까지)|남았|퍼센트|\d+\s*%|넘[은긴는었]\s*(?:곳|굴뚝|데)|근접|찾아|어디\s*있|주소|상위|제일\s*높|가장\s*높|높았던|\d+\s*곳|끊[기긴김겼]|공백|결측|null|리스트|모든\s*(?:굴뚝|사업장)|굴뚝\s*(?:다|전부|전체)|몇\s*개|현황|사업장\s*별|시군구|지역\s*별|성적표|밤사이", re.I)  # 상태·목록 말(2026-12-05)
+# 법령 말이 데이터 질문 속에 쓰인 꼴(12-06 리뷰: '오늘 상태가 뭐야'·'1위가 뭐야'가 법령+데이터, '이번달 위반 굴뚝'이 법령만).
+# 이 꼴만 걸렸고 데이터 말이 함께 있으면 법령으로 보내지 않는다. 데이터 말이 없으면('위반하면 어떻게 돼?') 그대로 법령.
+_RESULT_ASK = r"(?:상태|\d+\s*위|1등|값|수치|순위|결과|최고|최대|최소|평균|요약|현황|목록|추이)\s*(?:이|가)\s*뭐야"  # 결과를 묻는 '~가 뭐야'(용어 '표준산소농도가 뭐야'는 아니다)
+_VIOLATING_RX = r"위반\s*(?:한|했던|된)?\s*(?:굴뚝|사업장|곳)"  # '위반 굴뚝' = 기준을 넘은 굴뚝(데이터). '법 위반이야?'는 법령
+_LAW_WEAK = re.compile(_RESULT_ASK + "|" + _VIOLATING_RX + "|주기")
+_VIOLATING = re.compile(_VIOLATING_RX)
 _DATA_STRONG = re.compile(r"초과|수신|순위|추이|평균|값")
 # 규정을 묻는 말투(12-06 측정: '30분 평균이 몇 번 넘어야 초과로 쳐?'가 데이터 말 때문에 데이터로만 갔다).
 # 분야를 정하지 않고 모델 분류로 넘긴다(데이터 말과 함께 있고 법령 말이 없을 때만: 확실하지 않으면 모델로)
@@ -46,6 +52,10 @@ def code_route(question: str, prev_domain: str | None) -> tuple[list[str], str]:
     """(분야 목록, 방식). 방식: code(분야 말) · follow(이어지는 질문) · ''(모름 → 모델 분류)."""
     q = _PRED_VALUE.sub("예측", question)  # '예측값·예상값'의 '값'은 측정값이 아니다(12-04 운영: 판정+데이터로 나뉨)
     d = [n for n, rx in (("video", W_VID), ("law", W_LAW), ("decision", W_DEC), ("data", W_DATA)) if rx.search(q)]
+    if _VIOLATING.search(q) and "data" not in d:
+        d.append("data")
+    if "law" in d and "data" in d and not W_LAW.search(_LAW_WEAK.sub(" ", q)):
+        d.remove("law")  # 법령 말이 약한 것뿐이고 데이터 말이 있다: 데이터 질문
     if "decision" in d and "data" in d and not _DATA_STRONG.search(q):
         d.remove("data")  # '굴뚝 판정 상태'처럼 데이터 말이 일반어(상태·정보)뿐이면 판정만
     if "data" in d and "law" not in d and _RULE_ASK.search(q):
