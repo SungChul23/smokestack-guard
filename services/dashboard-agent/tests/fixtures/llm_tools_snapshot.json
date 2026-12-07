@@ -1277,7 +1277,7 @@
        "type": "string"
       },
       "focus": {
-       "description": "줄 세울 이유. 사용자가 특정 이유를 말했을 때만: stopped 가동중지, no_signal 미수신, maintenance 보수, inspection 점검, checking 확인중, not_monitored 미측정, null_value 값 없음, no_row 수신 기록 없음. 말 안 했으면 비운다(빈 칸 많은 순, 표에는 모든 이유가 보인다). [비우면 기본값 empty]",
+       "description": "줄 세울 이유. 사용자가 특정 이유를 말했을 때만: breaks 끊김(값이 들어오다 끊긴 횟수 — '끊긴·끊김이 잦은'), stopped 가동중지, no_signal 미수신, maintenance 보수, inspection 점검, checking 확인중, not_monitored 미측정, null_value 값 없음, no_row 수신 기록 없음. 말 안 했으면 비운다(빈 칸 많은 순, 표에는 모든 이유가 보인다). [비우면 기본값 empty]",
        "enum": [
         "empty",
         "stopped",
@@ -1287,7 +1287,8 @@
         "checking",
         "not_monitored",
         "null_value",
-        "no_row"
+        "no_row",
+        "breaks"
        ],
        "type": "string"
       },
@@ -1428,6 +1429,12 @@
       "time_to": {
        "description": "끝 시각 HH:MM(포함하지 않음, 24:00 가능). 시각을 말했을 때만.",
        "type": "string"
+      },
+      "top_n": {
+       "description": "몇 곳. '하나만'·'가장 높은 곳 하나'는 1.",
+       "maximum": 40,
+       "minimum": 1,
+       "type": "integer"
       }
      },
      "type": "object"

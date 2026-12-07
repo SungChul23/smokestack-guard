@@ -343,7 +343,7 @@ def _card_limit_status(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 def _card_empty_cells(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     from app.tools.queries_empty import empty_cells
 
-    return empty_cells(ctx.db, scope, _item(a), _period(ctx, a, "today"), str(a.get("focus") or "empty"), _asof(ctx))
+    return empty_cells(ctx.db, scope, _item(a), _period(ctx, a, "today"), str(a.get("focus") or "empty"), _asof(ctx), top_n=a.get("top_n"))
 
 
 def _card_surge(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -551,7 +551,7 @@ HANDLERS: dict[str, Handler] = {
     "trend": _h(_card_trend, "stack", "pollutant", "period", "date", "grain", "date_from", "date_to", "time_from", "time_to"),
     "last_ok": _h(_card_last_ok, "stack", "pollutant", "view"),
     "limit_status": _h(_card_limit_status, "any", "pollutant", "period", "date", "look", "condition", "threshold", "since", "date_from", "date_to", "time_from", "time_to"),
-    "empty_cells": _h(_card_empty_cells, "any", "pollutant", "period", "date", "focus", "date_from", "date_to", "time_from", "time_to"),
+    "empty_cells": _h(_card_empty_cells, "any", "pollutant", "period", "date", "focus", "top_n", "date_from", "date_to", "time_from", "time_to"),
     "surge": _h(_card_surge, "any", "pollutant", "hours"),
     "hour_pattern": _h(_card_hour_pattern, "any", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to"),
     "margin": _h(_card_margin, "stack", "pollutant", "period"),

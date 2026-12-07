@@ -76,7 +76,7 @@ DATA_ONLY = {"measure": _st(["last", "mean", "max", "min", "median", "stddev", "
              "min_stacks": {"type": "integer", "description": "굴뚝 N개 이상 사업장만(signal)"},
              "direction": _st(["high", "low"]), "metric": _st(["value", "ratio"]), "top_n": {"type": "integer"}, "query": _st(),
              "look": _st(["now", "any", "count", "duration", "new"], "기준 대비 현황에서 볼 것(말한 것만)"),
-             "focus": _st(["empty", "stopped", "no_signal", "maintenance", "inspection", "checking", "not_monitored", "null_value", "no_row"], "빈 칸 현황에서 사용자가 말한 이유만(가동중지 stopped, 미수신 no_signal, 점검 inspection, 보수 maintenance)"),
+             "focus": _st(["empty", "stopped", "no_signal", "maintenance", "inspection", "checking", "not_monitored", "null_value", "no_row", "breaks"], "빈 칸 현황에서 사용자가 말한 것만(끊김 breaks, 가동중지 stopped, 미수신 no_signal, 점검 inspection, 보수 maintenance)"),
              "group_by": _st(["status", "sido", "sigungu", "site", "stack", "reason"]),
              "filter": {"type": "object", "properties": {  # 칸을 정의해 둔다(12-05: 자유 객체라 {only: no_data}로 뒤집어 씀)
                  "ratio_min": {"type": "number", "description": "기준% 이상(초과만 100,근접 90)"}, "ratio_max": {"type": "number"}, "rate_min": {"type": "number"}, "rate_max": {"type": "number"},

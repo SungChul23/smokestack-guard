@@ -511,3 +511,20 @@ def test_ambiguous_name_only_shows_site_candidates(pgdb, orch_on):
     bd = OrchBedrock()
     out = run(pgdb, bd, "가나")  # 12-07 운영: '포스코' → '범위 밖'
     assert bd.calls == [] and out["status"] == "needs_input" and {o["id"] for o in out["pick"]["options"]} == {"S1", "S5"}
+
+
+# ── 끊김(12-07 결정) ───────────────────────────────────────
+def test_breaks_count_value_then_empty_and_show_never_and_most_empty(pgdb):
+    r = _tool(pgdb, "empty_cells", {"scope": "national", "pollutant": "nox", "period": "week", "focus": "breaks", "top_n": 5})
+    # 12-07 운영: '일주일 동안 값이 들어오다 자주 끊긴 굴뚝 top 5'에 한 주 내내 기록이 없는 굴뚝이 1위, 표 40곳
+    assert [(x["subject"], x["n_breaks"]) for x in r.rows] == [("가나에너지(주) 굴뚝 1", 2), ("다라화학㈜ 굴뚝 1", 1)]
+    assert r.summary["n_never"] == 1 and r.summary["never"] == ["사아정유 굴뚝 1"]
+    text = render(r)
+    assert "끊긴 횟수가 가장 많은 곳은 가나에너지(주) 굴뚝 1 2번" in text
+    assert "기간 내내 값이 하나도 없던 굴뚝은 1곳입니다: 사아정유 굴뚝 1." in text
+    assert "빈 칸이 가장 많은 곳(값이 있던 굴뚝 중): " in text
+
+
+def test_empty_cells_top_n(pgdb):
+    r = _tool(pgdb, "empty_cells", {"scope": "national", "pollutant": "nox", "period": "week", "top_n": 2})
+    assert len(r.rows) == 2

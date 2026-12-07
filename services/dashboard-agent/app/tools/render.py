@@ -283,6 +283,9 @@ def _empty_why(x: dict) -> str:
     return "·".join(f"{k} {x[f]}" for f, k in _EMPTY_WHY if x.get(f))
 
 
+_EMPTY_LABEL = {"stopped": "가동중지", "no_signal": "미수신", "no_row": "수신 기록 없음"}
+
+
 def _empty_lines(r: ToolResult) -> list[str]:
     """빈 칸 현황(12-06): 몇 칸·어떤 이유·끝까지 이어진 빈 구간이 언제부터·마지막 정상. 모두 조회 결과의 사실."""
     s = r.summary
@@ -297,6 +300,22 @@ def _empty_lines(r: ToolResult) -> list[str]:
         runs = s.get("runs") or []
         run_txt = (" 빈 구간: " + ", ".join(f"{_t(g['from'])}부터 {_dur(g['minutes'])} {g['reason']}" for g in runs[:3]) + (f" 외 {len(runs) - 3}개" if len(runs) > 3 else "") + ".") if runs else ""
         return [f"{s['expected_slots']}칸 중 {x['n_empty']}칸이 비었습니다({_empty_why(x)}).{since}{last}{run_txt}"]
+    if s["focus"] == "breaks":  # 끊김(12-07 결정): 끊김 잦은 순 + 기간 내내 값 없음 + 빈 칸 많은 곳
+        when = r.meta.period_label or "이 기간"
+        out = []
+        if r.rows:
+            top = r.rows[0]
+            out.append(f"{when} 값이 들어오다 끊긴 횟수가 가장 많은 곳은 {top['subject']} {top['n_breaks']}번(빈 칸 {top['n_empty']}칸)입니다. "
+                       f"(끊김이 있던 굴뚝 {s['n_matched']}곳 · 끊김 = 정상 값 다음 칸이 빈 칸, 표 {len(r.rows)}곳)")
+        else:
+            out.append(f"{when} 값이 들어오다 끊긴 굴뚝은 없습니다.")
+        if s.get("n_never"):
+            more = f" 외 {s['n_never'] - len(s['never'])}곳" if s["n_never"] > len(s["never"]) else ""
+            out.append(f"기간 내내 값이 하나도 없던 굴뚝은 {s['n_never']}곳입니다: {', '.join(s['never'])}{more}.")
+        if s.get("most_empty"):
+            out.append("빈 칸이 가장 많은 곳(값이 있던 굴뚝 중): " + " · ".join(
+                f"{x['subject']} {x['n_empty']}칸" + (f"({', '.join(f'{_EMPTY_LABEL[k]} {v}' for k, v in x['why'].items())})" if x["why"] else "") for x in s["most_empty"]) + ".")
+        return out
     what = "빈 칸" if s["focus"] == "empty" else s["focus_label"]
     if not r.rows:
         return [f"굴뚝 {s['n_stacks']}곳 중 {what}이 있는 곳은 없습니다. (굴뚝마다 {s['expected_slots']}칸)"]
