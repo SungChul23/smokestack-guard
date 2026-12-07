@@ -1,13 +1,12 @@
 {
-  "version": "v1",
-  "note": "spec 019 data-model §3. 위에서부터 처음 맞는 규칙으로 판정한다. v0→v1(2026-12-01): 6칸 부족이라도 모델 결과가 있으면(SOx 부분 이력) 판단 보류로 끝내지 않는다. 모델 규칙 전에는 모델 없이 정할 수 있는 규칙만 둔다. 모델 규칙(확률 임계값·예측값 구간과 위치)은 E가 PR로 더한다. 현재 값 경계 70·80·90·100은 팀 단계 값.",
-  "primary_reg": {"nox": "nox_reg", "sox": "sox_reg"},
-  "primary_reg_note": "판정 행 pred_ratio_60m에 쓰는 물질별 주 회귀 슬롯. 직접(*_reg)·변화량(*_delta_reg) 중 E가 선정한 것으로 바꾼다. 나머지 회귀 슬롯은 기록·채점만 한다.",
+  "version": "v2",
+  "note": "위에서부터 처음 맞는 규칙으로 판정한다. 실측이 유효하면 추론 결과가 없어도 실측으로 판정한다.",
+  "primary_reg": {"nox": "nox_delta_reg", "sox": "sox_reg"},
   "rules": [
-    {"name": "status_not_ok", "when": {"status_not_ok": true}, "stage": "판단 보류"},
-    {"name": "insufficient_history", "when": {"eligible": false, "has_model": false}, "stage": "판단 보류"},
+    {"name": "observation_invalid", "when": {"observation_invalid": true}, "stage": "판단 보류"},
     {"name": "current_exceed", "when": {"ratio_gte": 100}, "stage": "초과"},
     {"name": "current_danger", "when": {"ratio_gte": 90}, "stage": "위험"},
+    {"name": "model_entry", "when": {"entry_positive": true}, "stage": "경고"},
     {"name": "current_warn", "when": {"ratio_gte": 80}, "stage": "경고"},
     {"name": "current_caution", "when": {"ratio_gte": 70}, "stage": "주의"},
     {"name": "normal", "when": {}, "stage": "정상"}
