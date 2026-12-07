@@ -18,8 +18,15 @@
 
 ## R1. SAM 2 설치·실행 방법
 
-- **상태**: **미확인**. 설치 명령과 박스 프롬프트 API는 버전에 따라 달라, 이 문서에 임의로 적지 않는다.
-- **결정**: 공식 저장소(`facebookresearch/sam2`)의 README와 예제를 기준으로 착수 시 확인한다. 가장 작은 모델부터 시험한다.
+- **상태**: **공식 README·INSTALL.md 확인(2026-11-30)**. 박스 프롬프트의 인자 형식과 반환 모양은 README에 없어, 공식 예제 노트북(`notebooks/image_predictor_example.ipynb`)과 이미지 1장 실행으로 확인한다.
+- **확인된 사실**
+  - 요구 사항: `python>=3.10`, `torch>=2.5.1`, `torchvision>=0.20.1`. 로컬 `.venv`는 Python 3.12.10, torch 2.11.0+cu128, torchvision 0.26.0+cu128로 충족한다.
+  - 설치: `git clone https://github.com/facebookresearch/sam2.git` 후 그 폴더에서 `pip install -e .`. 저장소 밖에 둔다(public 저장소에 외부 코드를 넣지 않음).
+  - Windows: 공식 권장은 WSL(Ubuntu). 네이티브 설치는 공식 경로가 아니다. CUDA 확장 빌드는 `SAM2_BUILD_CUDA=0`으로 건너뛸 수 있다. 건너뛰면 마스크의 작은 구멍·점 제거 후처리가 빠지지만 "대부분 결과에 영향 없음"(INSTALL.md).
+  - SAM 2.1 체크포인트(크기 M, A100 FPS): tiny 38.9 / 91.2, small 46 / 84.8, base_plus 80.8 / 64.1, large 224.4 / 39.5. 설정 파일은 `configs/sam2.1/sam2.1_hiera_{t,s,b+,l}.yaml`. 내려받기: `checkpoints/download_ckpts.sh` 또는 `https://dl.fbaipublicfiles.com/segment_anything_2/092824/`
+  - 이미지 API: `SAM2ImagePredictor(build_sam2(config, checkpoint))` → `set_image(이미지)` → `predict(...)`. 첫 반환값이 마스크다.
+  - 라이선스: 체크포인트와 코드 Apache 2.0(일부 연결 요소 처리 코드는 `cc_torch` 유래 BSD-3-Clause). Ultralytics(AGPL)와 달리 public 저장소 문제가 없다.
+- **결정**: 가장 작은 **tiny**로 이미지 1장 동작·메모리·시간을 먼저 확인하고, VRAM이 허락하면 small과 비교한다. Windows 네이티브에 `SAM2_BUILD_CUDA=0`으로 먼저 시도하고, 설치가 안 되면 WSL로 옮긴다.
 - **이유**: 설치 문제와 품질 문제를 분리하기 위해 이미지 1장 동작 확인을 먼저 한다.
 - **대안**: 클라우드 노트북(Colab 등)을 임시로 쓴다. 로컬 GPU가 없고 CPU가 너무 느릴 때만.
 
@@ -30,9 +37,10 @@
 
 ## R3. 로컬 GPU와 처리량
 
-- **상태**: GPU는 **확인됨**, 처리량은 **미측정**.
-- **확인된 사실**(2026-11-23, `nvidia-smi`): NVIDIA GeForce RTX 3050 Ti Laptop GPU, **VRAM 4,096 MiB**, 드라이버 572.83(CUDA 12.8 지원). 설치된 PyTorch는 CPU 빌드(`2.13.0+cpu`, CUDA 사용 불가)다.
-- **결정**: 시험(P2)과 Detection 소규모 학습(P1)은 로컬 GPU로 시도한다. 본 학습과 대량 마스크 생성은 SageMaker로 옮긴다.
+- **상태**: GPU **확인됨**, SAM 2 처리량 **측정됨**(2026-12-01, T035).
+- **측정 결과**(SAM 2.1 tiny, 박스 프롬프트, bfloat16, `SAM2_BUILD_CUDA=0` 설치): D-Fire 샘플 100장·박스 130개, **박스당 중앙값 0.10초**(최대 1.38초는 첫 이미지의 준비 시간 포함), 합계 12.8초, GPU 메모리 최대 약 0.5GB. D-Fire 전체 11,865박스는 **로컬에서 약 20분**으로 추정되어, 대량 마스크 생성은 SageMaker 없이 로컬로 한다(아래 결정을 갱신).
+- **확인된 사실**(2026-11-23, `nvidia-smi`): NVIDIA GeForce RTX 3050 Ti Laptop GPU, **VRAM 4,096 MiB**, 드라이버 572.83(CUDA 12.8 지원). 처음 설치된 PyTorch는 CPU 빌드였고, 이후 `smoke-video-analysis/.venv`에 CUDA 빌드(torch 2.11.0+cu128)를 설치해 Detection 학습(D02~D07)을 로컬 GPU로 했다.
+- **결정**: 시험(P2)과 Detection 소규모 학습(P1)은 로컬 GPU로 시도한다. 본 학습은 SageMaker로 옮긴다. 대량 마스크 생성은 측정 결과에 따라 로컬로 한다(2026-12-01 갱신).
 - **제약(VRAM 4GB)**: 가장 작은 SAM 2 모델로 시작하고, 큰 모델은 메모리 부족 가능성이 있다. YOLO11n 학습은 배치 크기와 이미지 크기를 낮춰야 할 수 있다. 어느 설정까지 되는지는 **실측 전에는 알 수 없다**(이 문서는 수치를 추정하지 않는다).
 - **할 일**: (1) CUDA 지원 PyTorch 설치(공식 설치 안내 확인 필요, R1·R2와 함께) (2) 이미지 1장 추론으로 메모리·시간을 측정해 plan Performance Goals에 되돌려 적는다.
 - **영향**: 마스크 생성 처리량이 대량 작업(D-Fire 11,865개 박스)의 환경(로컬/SageMaker)을 정한다.
@@ -91,11 +99,22 @@
 - **새로 확인된 사실**: 이 팀 저장소(`SungChul23/smokestack-guard`)는 **public**이다. Ultralytics를 쓰는 스크립트를 공개 저장소에 올리면 "내부 사용"과 상황이 다르다. 공개된 코드가 AGPL의 적용을 받는지, 어떤 의무가 생기는지는 이 문서에서 판단하지 않는다.
 - **결정**: 법적 판단은 하지 않는다. **PR 전에 팀(A 포함)과 라이선스 담당 확인을 받는다.** 확인 전에는 Ultralytics에 의존하는 학습 스크립트(P1 Detection·P3 Segmentation)를 저장소에 올리지 않거나, 올리더라도 이 위험을 PR 설명에 적는다. P2(SAM 2 시험: 샘플링·마스크·검수)는 Ultralytics를 쓰지 않는다.
 - **대안**: Ultralytics 대신 다른 라이선스의 구현을 쓴다(Segmentation 지원, 성능, 작업량을 비교해 선택). 이 경우 기획서의 YOLO11 전제가 바뀐다.
+- **2026-12-04 정리 (B 제안, 팀 확인 대기)**:
+  - 방향: 연구·학습 목적으로만 쓰고, 연계 기업도 결과물을 비공개·상업적으로 쓸 계획이 없다. 이 경우 Ultralytics를 유지하고 해당 코드를 AGPL-3.0으로 공개한다(선택지 A).
+  - 공식 문서 확인: ultralytics는 AGPL-3.0이고, Ultralytics는 학습한 모델과 SaaS·API 사용도 AGPL 대상이라고 본다(비공개로 쓰려면 Enterprise License). 연구 면제는 없으며 "완전히 공개된 연구"를 무료 사용 예로 든다.
+  - 남은 일: ① 저장소에 LICENSE가 없다 → `smoke-video-analysis/`에 AGPL-3.0 LICENSE를 둘지, 저장소 전체 라이선스를 정할지 결정한다(A 포함 팀). ② 웹 데모(라이브 스트림 분석)를 하면 페이지에 소스 링크를 표시한다. ③ 데모에 쓰는 가중치 공개 여부를 정한다(학습 데이터 조건: IJmond CC BY 4.0, D-Fire 출처별 확인, FrisseWind 허가 범위).
+  - 논의용 문서: Claude 문서 "Ultralytics AGPL과 웹 데모: 필요한 것과 대안"(저장소 밖).
+- **2026-12-04 결정 (B)**:
+  - `smoke-video-analysis/LICENSE`에 GNU AGPL-3.0 원문(gnu.org, 661줄)을 둔다. 이 폴더의 코드는 AGPL-3.0으로 공개한다. 저장소의 다른 폴더에는 적용하지 않는다.
+  - 웹 데모의 소스 링크 표시는 데모를 만들 때 추가한다.
+  - 학습한 가중치는 GitHub에 공개한다. 저장소 기록이 커지지 않도록 커밋하지 않고 GitHub Release 첨부 파일로 올리는 것을 권한다(`.gitignore`의 `runs/`·`weights/` 유지). 대상: D05(detect, 5.5MB), S07(seg, 6.0MB). 첨부 설명에 학습 데이터 출처(R6)를 적는다.
+  - 팀(A)에는 PR 설명으로 알린다.
 
 ## R6. 데이터셋 라이선스
 
 - **IJmond**: CC BY 4.0(논문 기준). 출처 표기 의무가 있다. 다운로드본 `README.dataset.txt`에도 CC BY 4.0이 적혀 있다(F5).
-- **D-Fire**: **미확인**. 출처마다 표기가 다르다(저장소 메타데이터 "other", 일부 미러 CC0, 한 논문은 GPL이라고 적음). 공식 저장소의 `LICENSE` 파일을 직접 읽어 확인한다.
+- **D-Fire**: **CC0 1.0** (2026-12-04, 공식 저장소 `gaiasd/DFireDataset`의 `LICENSE` 확인). 이미지 모음과 라벨을 CC0로 공개한다고 적혀 있다. 단 `PublicDataset`으로 시작하는 이미지(HPWREN, FESB Wildfire Observers, FireNet 출처)는 "원 제공자의 조건을 따른다". 인용은 요청 사항이다(Venâncio et al., Neural Computing and Applications, 2022). 가중치 공개 시 D-Fire 논문과 원 출처를 함께 적는다.
+- **FrisseWind**: 2026-12-04 Frisse Wind.nu에게 공개 라이브 스트림의 연구 사용 허가를 받았다(재배포 허가는 아님). 프레임·영상은 저장소에 올리지 않는다. 지금 가중치(D05·S07)는 이 데이터를 쓰지 않았다.
 - **결정**: 데이터는 저장소에 올리지 않는다(FR-009). 사용 조건과 인용 정보는 산출물 문서에 기록한다(FR-010).
 
 ## R7. IJmond 미라벨 연기의 처리

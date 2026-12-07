@@ -35,9 +35,10 @@ description: "104 굴뚝 연기 영상 분석 — SAM 2 마스크 시험과 Dete
 - [x] T003 D-Fire 클래스 번호를 확인한다(0 = smoke, 1 = fire, 공식 분포와 직접 대조). research F2.
 - [x] T004 IJmond 구조·카메라 분포·마스크 값(0/155/255)·제공 분할을 확인한다. research F5, F6.
 - [x] T005 🧑 로컬 GPU를 확인했다(`nvidia-smi`): **NVIDIA GeForce RTX 3050 Ti Laptop, VRAM 4GB**, 드라이버 572.83(CUDA 12.8 지원). 현재 설치된 PyTorch는 **CPU 빌드**(`2.13.0+cpu`, `cuda.is_available() = False`)라서 GPU를 쓰려면 CUDA 빌드 설치가 필요하다. 결과를 research R3에 적었다.
-- [ ] T006 🧑 SAM 2 **공식 README(`facebookresearch/sam2`)**로 설치 방법, 박스 프롬프트 사용법, 모델 크기를 확인하고 research R1을 갱신한다. (T034, T042의 선행)
+- [x] T006 🧑 SAM 2 **공식 README(`facebookresearch/sam2`)**로 설치 방법, 박스 프롬프트 사용법, 모델 크기를 확인하고 research R1을 갱신한다. (T034, T042의 선행) (2026-11-30. 박스 인자 형식은 예제 노트북과 이미지 1장 실행으로 최종 확인)
 - [ ] T007 🧑 D-Fire 공식 저장소의 `LICENSE`를 읽고 사용 조건·인용 방법을 research R6에 적는다.
 - [ ] T008 🧑 **Ultralytics AGPL-3.0과 public 저장소 문제를 팀(A 포함)에 확인**하고 결과를 research R5에 적는다. **P1(Detection)·P3(Segmentation)의 학습 스크립트를 저장소에 커밋하기 전에 반드시 끝내야 한다.** (P2 SAM 2 시험은 Ultralytics를 쓰지 않아 영향 없음)
+  - 2026-12-04 B 결정: 연구·학습 목적이므로 Ultralytics 유지, `smoke-video-analysis/LICENSE`(AGPL-3.0) 추가, 가중치는 GitHub Release로 공개, 웹 데모 소스 링크는 데모 때 추가. 팀(A)에는 PR 설명으로 알린 뒤 체크한다(research R5).
 - [ ] T009 🧑 새 폴더 `smoke-video-analysis/`를 `.github/CODEOWNERS`에 담당자 한 줄로 추가한다(그 파일은 A 소관이라 PR 리뷰 필요).
 - [x] T010 `smoke-video-analysis/requirements-dev.txt`에 `numpy`, `Pillow`, `pytest`를 적고 `smoke-video-analysis/tests/`, `smoke-video-analysis/src/` 폴더를 만든다. SAM 2·학습 의존성(`torch`, SAM 2, `ultralytics`)은 T006·T008 확인 후 별도 파일로 둔다.
 
@@ -54,17 +55,17 @@ description: "104 굴뚝 연기 영상 분석 — SAM 2 마스크 시험과 Dete
 ### 테스트 먼저 (실패 확인)
 
 - [x] T011 [P] `tests/test_labels.py`: YOLO 라벨 한 줄/여러 줄 파싱, 빈 파일, 필드 수가 5가 아닌 줄을 건너뜀을 검증한다.
-- [ ] T012 [P] `tests/test_boxes.py`: 정규화 `(cx, cy, w, h)` → 픽셀 `(x1, y1, x2, y2)` 변환, 이미지 경계 밖으로 나가는 좌표 자르기, 면적비 계산을 검증한다.
-- [ ] T013 [P] `tests/test_bins.py`: 면적비 구간 판정을 경계값(0.00, 0.0099, 0.01, 0.0999, 0.10, 1.0)으로 검증한다(small < 0.01 ≤ medium < 0.10 ≤ large).
-- [ ] T014 [P] `tests/test_metrics.py`: 이진 마스크 IoU(완전 일치 1.0, 겹침 없음 0.0, 일부 겹침, 둘 다 빈 마스크의 처리)를 검증한다.
+- [x] T012 [P] `tests/test_boxes.py`: 정규화 `(cx, cy, w, h)` → 픽셀 `(x1, y1, x2, y2)` 변환, 이미지 경계 밖으로 나가는 좌표 자르기, 면적비 계산을 검증한다.
+- [x] T013 [P] `tests/test_bins.py`: 면적비 구간 판정을 경계값(0.00, 0.0099, 0.01, 0.0999, 0.10, 1.0)으로 검증한다(small < 0.01 ≤ medium < 0.10 ≤ large).
+- [x] T014 [P] `tests/test_metrics.py`: 이진 마스크 IoU(완전 일치 1.0, 겹침 없음 0.0, 일부 겹침, 둘 다 빈 마스크의 처리)를 검증한다.
 - [x] T015 [P] `tests/test_schema.py`: CSV 열 상수가 [contracts/experiment-artifacts.md](contracts/experiment-artifacts.md)의 열과 순서까지 같은지 검증한다.
 
 ### 구현
 
 - [x] T016 [P] `src/labels.py`: YOLO 라벨 파서 `read_label(path)` → `[(cls, cx, cy, w, h), ...]`. T011이 통과해야 한다.
-- [ ] T017 [P] `src/boxes.py`: 정규화 → 픽셀 변환, 면적비. T012가 통과해야 한다.
-- [ ] T018 [P] `src/bins.py`: 면적비 → 구간 이름. 경계값은 상수로 한곳에 둔다. T013이 통과해야 한다.
-- [ ] T019 [P] `src/metrics.py`: 이진 마스크 IoU. T014가 통과해야 한다.
+- [x] T017 [P] `src/boxes.py`: 정규화 → 픽셀 변환, 면적비. T012가 통과해야 한다.
+- [x] T018 [P] `src/bins.py`: 면적비 → 구간 이름. 경계값은 상수로 한곳에 둔다. T013이 통과해야 한다.
+- [x] T019 [P] `src/metrics.py`: 이진 마스크 IoU. T014가 통과해야 한다.
 - [x] T020 `src/schema.py`: 계약의 CSV 열 상수(`sample_list`, `masks_info`, `review`, `iou_ijmond`, `experiments`). T015가 통과해야 한다.
 - [ ] T021 `specs/b-collection/104-smoke-video-sam2/results/` 폴더와 한 줄 안내 `README.md`를 만든다(여기에는 CSV 요약과 판단 메모만 커밋, 이미지·마스크 금지).
 
@@ -110,39 +111,40 @@ description: "104 굴뚝 연기 영상 분석 — SAM 2 마스크 시험과 Dete
 
 ### 샘플 추출
 
-- [ ] T028 [P] [US2] `tests/test_sampling.py`: 같은 seed·설정이면 같은 목록, 구간별 개수가 35/35/30, 모든 샘플에 연기 박스가 1개 이상, 불꽃 동반·박스 2개 이상이 구간마다 포함됨을 검증한다. 합성한 작은 라벨 폴더로 검증한다(D-Fire 원본 없이 동작).
-- [ ] T029 [US2] `scripts/sample_dfire.py`: D-Fire의 연기 박스 이미지에서 구간별 샘플을 추출하고 이미지·라벨을 `data/dfire_sam_sample/`로 복사, `sample_list.csv`를 쓴다. 사용자가 직접 작성하고 있는 파일이며, 설계는 plan D1·D2, 사용 함수는 T016·T018이다. T028가 통과해야 한다.
-- [ ] T030 🧑 [US2] 같은 seed로 두 번 실행해 `sample_list.csv`의 `file` 열이 같은지 확인하고 `results/sample_list.csv`로 둔다. (quickstart 시나리오 2, SC-002)
+- [x] T028 [P] [US2] `tests/test_sampling.py`: 같은 seed·설정이면 같은 목록, 구간별 개수가 35/35/30, 모든 샘플에 연기 박스가 1개 이상, 불꽃 동반·박스 2개 이상이 구간마다 포함됨을 검증한다. 합성한 작은 라벨 폴더로 검증한다(D-Fire 원본 없이 동작).
+- [x] T029 [US2] `scripts/sample_dfire.py`: D-Fire의 연기 박스 이미지에서 구간별 샘플을 추출하고 이미지·라벨을 `data/dfire_sam_sample/`로 복사, `sample_list.csv`를 쓴다. 사용자가 직접 작성하고 있는 파일이며, 설계는 plan D1·D2, 사용 함수는 T016·T018이다. T028가 통과해야 한다.
+- [x] T030 🧑 [US2] (2026-12-01, seed 42 두 번 실행 일치. 100장 = small 35 / medium 35 / large 30, 연기 박스 130개) 같은 seed로 두 번 실행해 `sample_list.csv`의 `file` 열이 같은지 확인하고 `results/sample_list.csv`로 둔다. (quickstart 시나리오 2, SC-002)
 
 ### 판단 기준 (결과를 보기 전에)
 
-- [ ] T031 🧑 [US2] `results/decision-memo.md`의 **"기준(결과 확인 전)"** 절에 판단 기준 표를 먼저 쓴다(기획서 §4.2.2, 숫자는 초기값). **T037 검수와 T042 일치도 결과를 보기 전에 끝낸다.** (FR-005, plan D8)
+- [x] T031 🧑 [US2] (2026-12-01, 메모 4절) `results/decision-memo.md`의 **"기준(결과 확인 전)"** 절에 판단 기준 표를 먼저 쓴다(기획서 §4.2.2, 숫자는 초기값). **T037 검수와 T042 일치도 결과를 보기 전에 끝낸다.** (FR-005, plan D8)
 
 ### 마스크 생성
 
-- [ ] T032 [P] [US2] `tests/test_maskstats.py`: 마스크의 이미지 대비 면적비, 박스 대비 면적비, 연결 조각 수 계산을 작은 배열로 검증한다.
-- [ ] T033 [US2] `src/maskstats.py`: 마스크 면적비, 박스 대비 비, 연결 조각 수. T032이 통과해야 한다.
-- [ ] T034 [US2] `scripts/gen_masks_sam2.py`: 샘플의 연기 박스(클래스 0)를 픽셀 좌표로 바꿔 SAM 2에 입력하고, 박스당 마스크 PNG(`<샘플 stem>_box<번호>.png`, 값 0/255)와 `masks_info.csv`를 쓴다. 모델 이름·크기를 열에 기록한다. **T006(공식 사용법 확인) 후 작성**한다. T017, T020, T033을 쓴다.
-- [ ] T035 🧑 [US2] 샘플 100장으로 실행해 `data/sam2_out/`과 `results/masks_info.csv`를 만든다. **이미지 1장으로 먼저 동작을 확인**하고, 처리 시간을 측정해 research R3·plan Performance Goals에 되돌려 적는다. (quickstart 시나리오 3, SC-003)
+- [x] T032 [P] [US2] `tests/test_maskstats.py`: 마스크의 이미지 대비 면적비, 박스 대비 면적비, 연결 조각 수 계산을 작은 배열로 검증한다.
+- [x] T033 [US2] `src/maskstats.py`: 마스크 면적비, 박스 대비 비, 연결 조각 수. T032이 통과해야 한다.
+- [x] T034 [US2] `scripts/gen_masks_sam2.py`: 샘플의 연기 박스(클래스 0)를 픽셀 좌표로 바꿔 SAM 2에 입력하고, 박스당 마스크 PNG(`<샘플 stem>_box<번호>.png`, 값 0/255)와 `masks_info.csv`를 쓴다. 모델 이름·크기를 열에 기록한다. **T006(공식 사용법 확인) 후 작성**한다. T017, T020, T033을 쓴다.
+- [x] T035 🧑 [US2] 샘플 100장으로 실행해 `data/sam2_out/`과 `results/masks_info.csv`를 만든다. **이미지 1장으로 먼저 동작을 확인**하고, 처리 시간을 측정해 research R3·plan Performance Goals에 되돌려 적는다. (quickstart 시나리오 3, SC-003) (2026-12-01. 마스크 130개, 박스당 중앙값 0.10초)
 
 ### 검수
 
-- [ ] T036 [US2] `scripts/overlay_dfire_masks.py`: 샘플 이미지 위에 박스 윤곽과 마스크를 겹친 시트를 만든다(`overlay_ijmond.py`와 같은 방식). 연기 박스 좌표는 T017을 쓴다.
-- [ ] T037 🧑 [US2] 겹침 시트를 보며 박스마다 `verdict`(ok/maybe/fail), `fail_type`, `steam`(**흰 수증기는 연기로 보지 않는다**, 마스크가 수증기를 연기로 포함했는지 기록)을 기록해 `results/review.csv`를 만든다. **T031 이후에 한다.** (quickstart 시나리오 4, FR-003)
-- [ ] T038 [P] [US2] `tests/test_review_summary.py`: 박스 크기 구간별 `ok` 비율 집계(빈 구간 처리 포함)를 검증한다.
-- [ ] T039 [US2] `scripts/summarize_review.py`: `review.csv`에서 구간별 `ok`/`maybe`/`fail` 개수와 비율을 계산한다. T038가 통과해야 한다. (SC-004)
+- [x] T036 [US2] `scripts/overlay_dfire_masks.py`: 샘플 이미지 위에 박스 윤곽과 마스크를 겹친 시트를 만든다(`overlay_ijmond.py`와 같은 방식). 연기 박스 좌표는 T017을 쓴다. (2026-12-01. 시트 17장, 박스마다 [원본 | 마스크 겹침])
+- [x] T037 🧑 [US2] 겹침 시트를 보며 박스마다 `verdict`(ok/maybe/fail), `fail_type`, `steam`(**흰 수증기는 연기로 보지 않는다**, 마스크가 수증기를 연기로 포함했는지 기록)을 기록해 `results/review.csv`를 만든다. **T031 이후에 한다.** (quickstart 시나리오 4, FR-003) (2026-12-01. AI가 1차 판정하고 사람이 시트와 대조해 수정 없이 확인. 불꽃을 칠한 마스크는 `배경 혼입`으로 판정)
+- [x] T038 [P] [US2] `tests/test_review_summary.py`: 박스 크기 구간별 `ok` 비율 집계(빈 구간 처리 포함)를 검증한다.
+- [x] T039 [US2] `scripts/summarize_review.py`: `review.csv`에서 구간별 `ok`/`maybe`/`fail` 개수와 비율을 계산한다. T038가 통과해야 한다. (SC-004) (2026-12-01. 전체 ok 53.1%, small 51.1% / medium 56.9% / large 50.0%. 집계 함수는 `src/review_summary.py`)
 
 ### IJmond 일치도
 
-- [ ] T040 [P] [US2] `tests/test_ijmond.py`: IJmond 파일명에서 카메라 추출(`kooks_1`, `kooks_2`, `hoogovens_6_7`), 정답 마스크(255+155 합침) → 이진화, 이진 마스크 → 외접 박스 추출을 검증한다.
-- [ ] T041 [US2] `src/ijmond.py`: 카메라 추출, 정답 이진화, 박스 추출(`box_source` 방식을 열에 기록). 같은 원본에서 나온 원본·크롭이 같은 분할에 배정되도록 원본 식별자 추출도 포함한다. T040가 통과해야 한다.
-- [ ] T042 [US2] `scripts/eval_sam2_ijmond.py`: 연기 있는 IJmond 크롭에서 카메라가 섞이도록 100~200장을 뽑아 정답 박스로 SAM 2 마스크를 만들고 `iou_ijmond.csv`를 쓴다. 카메라별 평균·중앙값 IoU를 출력한다. **T006 후 작성.** T019, T041를 쓴다.
-- [ ] T043 🧑 [US2] 실행하고 낮은 IoU 샘플의 `cause`(`label_missing`/`ambiguous_edge`/`sam_fail`)를 눈으로 분류한다. IJmond 정답이 SAM 기반이고 일부 연기가 미라벨이라 **IoU만으로 결론짓지 않는다.** (quickstart 시나리오 5, FR-004, SC-005)
+- [x] T040 [P] [US2] `tests/test_ijmond.py`: IJmond 파일명에서 카메라 추출(`kooks_1`, `kooks_2`, `hoogovens_6_7`), 정답 마스크(255+155 합침) → 이진화, 이진 마스크 → 외접 박스 추출을 검증한다. (2026-12-01. 카메라 추출은 기존 `src/ijmond_eval.camera_of`와 그 테스트를 재사용. 옅은 연기 비율, 크롭 샘플링 `pick_crops` 테스트 추가)
+- [x] T041 [US2] `src/ijmond.py`: 카메라 추출, 정답 이진화, 박스 추출(`box_source` 방식을 열에 기록). 같은 원본에서 나온 원본·크롭이 같은 분할에 배정되도록 원본 식별자 추출도 포함한다. T040가 통과해야 한다.
+- [x] T042 [US2] `scripts/eval_sam2_ijmond.py`: 연기 있는 IJmond 크롭에서 카메라가 섞이도록 100~200장을 뽑아 정답 박스로 SAM 2 마스크를 만들고 `iou_ijmond.csv`를 쓴다. 카메라별 평균·중앙값 IoU를 출력한다. **T006 후 작성.** T019, T041를 쓴다. (2026-12-01. 연기 100픽셀 이상 크롭 1,100장 중 원본마다 1장·카메라마다 최대 70장 → 149장(hoogovens 9 / kooks_1 70 / kooks_2 70). 박스는 정답 전체의 외접 박스(`gt_bbox_all`). IoU 중앙값 전체 0.823, hoogovens 0.854 / kooks_1 0.831 / kooks_2 0.802. 0.7 미만 30장)
+- [x] T043 🧑 [US2] 실행하고 낮은 IoU 샘플의 `cause`(`label_missing`/`ambiguous_edge`/`sam_fail`)를 눈으로 분류한다. IJmond 정답이 SAM 기반이고 일부 연기가 미라벨이라 **IoU만으로 결론짓지 않는다.** (quickstart 시나리오 5, FR-004, SC-005) (2026-12-01. IoU 0.7 미만 30장, 시트 `scripts/overlay_ijmond_iou.py`. AI 1차 분류 후 사람이 수정 없이 확정: ambiguous_edge 22 / sam_fail 7 / label_missing 1. sam_fail은 모두 박스 하나에 덩어리 여러 개)
 
 ### 판단
 
-- [ ] T044 🧑 [US2] 검수 결과(T039)와 일치도(T043)를 T031의 기준 표에 대입해 `results/decision-memo.md`의 "결과"·"결정"(`go`/`change`) 절을 쓴다. 기준 숫자를 조정했다면 조정 이력을 남긴다(한 번만). (quickstart 시나리오 6, SC-006)
-- [ ] T045 🧑 [US2] **게이트**: `go`이면 US3로 진행한다. `change`이면 계획 변경 내용을 기획서·plan에 반영하고 P2(SAM 2 시험)를 다시 하거나 US3의 구성을 바꾼다.
+- [x] T044 🧑 [US2] 검수 결과(T039)와 일치도(T043)를 T031의 기준 표에 대입해 `results/decision-memo.md`의 "결과"·"결정"(`go`/`change`) 절을 쓴다. 기준 숫자를 조정했다면 조정 이력을 남긴다(한 번만). (quickstart 시나리오 6, SC-006) (2026-12-01, 메모 4절. 1차 결과는 "그 사이" → 재시도 한 번. 기준 숫자 조정 없음)
+- [x] T044a 🧑 [US2] **재시도(한 번만)**: `gen_masks_sam2.py`에 fire 박스 negative point 옵션을 추가하고 tiny/small로 같은 100장 마스크를 다시 만들어(`data/sam2_out_v2/`) 같은 기준으로 검수한 뒤, 메모 4절에 1차와 나란히 결과를 추가한다. (메모 4절 "재시도 계획") (2026-12-01. `--neg-fire`, `src/boxes.fire_points`. tiny 52.3% / small 53.8%로 개선 없음)
+- [x] T045 🧑 [US2] **게이트**: `go`이면 US3로 진행한다. `change`이면 계획 변경 내용을 기획서·plan에 반영하고 P2(SAM 2 시험)를 다시 하거나 US3의 구성을 바꾼다. (2026-12-01. **`change`**: IJmond 주 데이터, IJmond 단독 기준선 먼저. D-Fire SAM 2 마스크는 비교 실험 재료. 메모 4절 "결정". 기획서·plan 반영은 남음)
 
 **Checkpoint**: US2(SAM 2 시험)가 끝나면 D-Fire 마스크를 학습에 쓸지에 대한 근거 있는 결정이 있다.
 
@@ -155,6 +157,10 @@ description: "104 굴뚝 연기 영상 분석 — SAM 2 마스크 시험과 Dete
 **Independent Test**: 세 학습 방식의 결과가 같은 분할·지표·기준선으로 정리된 표만으로 어느 방식이 나은지 판단할 수 있다(quickstart 시나리오 7).
 
 **게이트**: T045가 `go`일 때만 시작한다. T008(라이선스 확인)이 끝나야 학습 스크립트를 커밋한다.
+
+**2026-12-01 변경(T045 `change`)**: US3는 진행하되 구성을 바꾼다. IJmond를 주 데이터로 하고 **IJmond 단독 기준선(T052a)을 먼저** 만든다. D-Fire SAM 2 마스크(T050)는 검증된 정답이 아니라 비교 실험 재료다. T054의 비교 후보는 (1) IJmond 단독 (2) D-Fire 마스크 사전 학습 → IJmond (3) D-Fire + IJmond 혼합 (4) D05 Detection 가중치에서 시작 → IJmond, 기준으로 (5) 학습 없는 D05 박스 → SAM 2. 분할은 Detection과 같은 IJmond 목록(`ft_train`/`ft_val`, 선택용 `kooks_1_val`, 최종 1회 `heldout_v2`)을 쓴다. T047(라벨 없는 연기 방침)이 정해지기 전의 기준선은 (c) 그대로 사용으로 하고 결과 해석에 적는다.
+
+- [x] T052a [US3] (2026-12-01. S01: kooks_1_val Mask mAP50 0.453, ft_val 0.826. 같은 정답에서 D05 박스 성능과 거의 같음(S01b)) IJmond 단독 기준선: IJmond 정답 마스크 → YOLO 폴리곤 라벨(`src/seg_labels.py`, `tests/test_seg_labels.py`, `scripts/prepare_seg_dataset.py`)을 만들고 yolo11n-seg.pt에서 학습해 `kooks_1_val`로 평가, `results/experiments.csv`에 S01로 기록한다.
 
 ### P3-0: IJmond 미라벨 처리 (파인튜닝 전)
 
@@ -173,8 +179,8 @@ description: "104 굴뚝 연기 영상 분석 — SAM 2 마스크 시험과 Dete
 - [ ] T051 [P] [US3] `tests/test_prepare_seg.py`: 마스크 → 학습용 폴리곤 라벨 변환, IJmond를 카메라 단위로 학습/검증 분할(같은 카메라가 양쪽에 섞이지 않음), 원본과 크롭이 같은 분할에 배정됨을 검증한다.
 - [ ] T052 [US3] `scripts/prepare_yolo_dataset.py`(seg 모드): 학습 구성 세 가지(`dfire_sam2→ijmond`, `dfire+ijmond`, `ijmond`)의 데이터셋을 만든다. T047의 미라벨 방침을 적용한다. T051이 통과해야 한다.
 - [ ] T053 [US3] `scripts/train_segment.py`: YOLO11n Segmentation 사전 학습·파인튜닝 실행 스크립트. **T008 확인 후 커밋.**
-- [ ] T054 🧑 [US3] 순차/혼합/IJmond 단독을 **같은 분할(카메라 단위)·같은 지표·같은 기준선**으로 학습·평가해 `results/experiments.csv`에 기록한다. (FR-007)
-- [ ] T055 🧑 [US3] 비교표와 결론을 `results/decision-memo.md`에 추가한다. IJmond의 카메라 편중(학습은 `kooks_2` 1대)과 일반화 한계를 함께 적는다. (quickstart 시나리오 7, SC-007)
+- [x] T054 🧑 [US3] (2026-12-03. S01~S05 kooks_1_val Mask mAP50 0.453 / 0.404 / 0.469 / 0.441 / 0.443, 기준 +0.03을 넘은 후보 없음 → S01 채택. heldout_v2 0.655(S06)) 순차/혼합/IJmond 단독을 **같은 분할(카메라 단위)·같은 지표·같은 기준선**으로 학습·평가해 `results/experiments.csv`에 기록한다. (FR-007)
+- [x] T055 🧑 [US3] (2026-12-03. 메모 4절 "학습 후보 비교 결과", "2단계 기준 결과와 Segmentation 결정") 비교표와 결론을 `results/decision-memo.md`에 추가한다. IJmond의 카메라 편중(학습은 `kooks_2` 1대)과 일반화 한계를 함께 적는다. (quickstart 시나리오 7, SC-007)
 
 **Checkpoint**: 세 학습 방식의 비교 결과와 근거가 있다.
 

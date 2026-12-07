@@ -1,5 +1,5 @@
 import pytest
-from src.video_pipeline import analyze
+from src.video_pipeline import analyze, latest_row_index
 
 # 모델 대신 쓰는 가짜 검출기: 프레임 값이 1이면 화면의 4%(0.2 x 0.2) 박스 하나, 0이면 없음
 BOX = (0.5, 0.5, 0.2, 0.2)
@@ -56,3 +56,26 @@ def test_smoothing_does_not_create_events():
 def test_rows_active_flag():
     rows, _ = go([0, 1, 1, 1, 0 ,0])
     assert [r["active"] for r in rows] == [False, False, True, True, True, False]
+
+def fake_segment(frame):
+    if frame == 1:
+        return {"boxes": [BOX], "area": 1.5, "polys": [[(0.4, 0.4), (0.6, 0.4), (0.5, 0.6)]]}
+    return {"boxes": [], "area": 0.0, "polys": []}
+
+def test_segment_area_and_polys():
+    rows, events = analyze(frames_of([0, 1, 1, 0, 0]), fake_segment, dt = 0.5, thr_on = 0.01, n_on = 2, m_off = 2, window = 1)
+    assert [r["area"] for r in rows] == pytest.approx([0, 1.5, 1.5, 0, 0])
+    assert rows[1]["polys"] == [[(0.4, 0.4), (0.6, 0.4), (0.5, 0.6)]]
+    assert rows[0]["polys"] == []
+    assert len(events) == 1
+
+def test_detect_rows_have_empty_polys():
+    rows, _ = go([1])
+    assert rows[0]["polys"] == []
+
+# overlay: 원본 프레임 시각마다 그 시각까지 가장 최근에 분석한 행을 고름
+def test_latest_row_index():
+    ts = [0.0, 0.5, 1.0]                                    # 분석한 프레임 시각 (2fps)
+    got = [latest_row_index(ts, t) for t in [0.0, 0.2, 0.5, 0.99, 1.0, 3.0]]
+    assert got == [0, 0, 1, 1, 2, 2]
+

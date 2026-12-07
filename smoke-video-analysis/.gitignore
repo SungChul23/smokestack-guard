@@ -11,10 +11,12 @@ videos/
 # 로컬 실행 결과(오버레이 영상, 예측 JSON 등). 커밋할 요약은 specs/.../104-smoke-video-sam2/results/에 둔다
 results/
 
+
 # Python
 __pycache__/
 *.pyc
 .venv/
+.venv-sm/
 .ipynb_checkpoints/
 
 # OS/IDE

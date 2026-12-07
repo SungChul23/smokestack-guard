@@ -1,0 +1,131 @@
+﻿file,box_idx,verdict,fail_type,steam,bin,note
+train__AoF04352.jpg,0,ok,,n/a,small,
+train__AoF04324.jpg,0,maybe,배경 혼입,n/a,small,불꽃
+train__AoF05003.jpg,0,ok,,n/a,small,
+train__AoF04940.jpg,0,maybe,배경 혼입,n/a,small,불꽃
+train__AoF04935.jpg,0,maybe,배경 혼입,n/a,small,불꽃
+train__AoF05332.jpg,0,maybe,과대 마스크,n/a,small,"옅은 연기, 박스 덩어리"
+train__AoF05332.jpg,1,ok,,n/a,small,
+test__AoF07965.jpg,0,ok,,n/a,small,
+test__AoF07965.jpg,1,ok,,n/a,small,
+test__AoF07965.jpg,2,ok,,n/a,small,
+train__AoF05282.jpg,0,ok,,n/a,small,
+train__AoF05282.jpg,1,ok,,n/a,small,
+train__WEB07121.jpg,0,ok,,n/a,small,
+train__WEB07121.jpg,1,ok,,n/a,small,
+train__WEB07121.jpg,2,ok,,n/a,small,
+train__WEB07121.jpg,3,ok,,n/a,small,
+test__WEB11738.jpg,0,maybe,과대 마스크,n/a,small,"옅은 연기, 나무 포함"
+test__WEB11738.jpg,1,maybe,과대 마스크,n/a,small,박스 거의 통째
+train__AoF06553.jpg,0,maybe,과대 마스크,n/a,small,가는 연기 기둥인데 덩어리
+train__AoF05214.jpg,0,maybe,과대 마스크,n/a,small,박스 위로 넘침
+train__AoF06699.jpg,0,maybe,배경 혼입,n/a,small,건물
+train__AoF06141.jpg,0,ok,,n/a,small,
+train__AoF04934.jpg,0,ok,,n/a,small,
+train__AoF04930.jpg,0,ok,,n/a,small,
+train__AoF05231.jpg,0,maybe,과대 마스크,n/a,small,박스 밖으로 넘침
+train__AoF05622.jpg,0,maybe,과대 마스크,n/a,small,"박스 통째, 나무 포함"
+train__AoF05654.jpg,0,maybe,배경 혼입,n/a,small,흰 건물
+train__AoF06458.jpg,0,maybe,과대 마스크,n/a,small,옅은 연기
+train__PublicDataset00227.jpg,0,ok,,n/a,small,
+train__AoF04723.jpg,0,maybe,배경 혼입,n/a,small,"불꽃·빛, 박스 밖"
+train__AoF06593.jpg,0,maybe,배경 혼입,n/a,small,건물 지붕
+train__AoF05540.jpg,0,ok,,n/a,small,
+train__WEB08576.jpg,0,maybe,과대 마스크,n/a,small,연기 거의 안 보임
+train__PublicDataset00820.jpg,0,ok,,n/a,small,
+train__WEB07817.jpg,0,ok,,n/a,small,
+train__AoF06136.jpg,0,maybe,과대 마스크,n/a,small,옅은 연기
+train__AoF05626.jpg,0,ok,,n/a,small,
+train__AoF06299.jpg,0,ok,,n/a,small,
+train__AoF06299.jpg,1,maybe,과대 마스크,n/a,small,옅은 연기
+train__AoF06696.jpg,0,ok,,n/a,small,
+train__AoF05773.jpg,0,maybe,과대 마스크,n/a,small,옅은 연기
+test__AoF08160.jpg,0,maybe,과대 마스크,n/a,small,옅은 연기
+test__AoF08317.jpg,0,maybe,배경 혼입,n/a,small,하늘·나무
+train__AoF04321.jpg,0,ok,,n/a,small,불꽃 잘 뺌
+test__AoF07823.jpg,0,ok,,n/a,medium,
+test__WEB10566.jpg,0,maybe,배경 혼입,n/a,medium,불꽃
+train__AoF04246.jpg,0,maybe,배경 혼입,n/a,medium,불꽃
+train__WEB09059.jpg,0,ok,,n/a,small,
+train__WEB09059.jpg,1,ok,,n/a,medium,불꽃 잘 뺌
+train__WEB09059.jpg,2,maybe,과대 마스크,n/a,small,언덕
+train__PublicDataset01021.jpg,0,maybe,과대 마스크,n/a,medium,박스 통째
+train__WEB05737.jpg,0,ok,,n/a,medium,
+train__WEB05737.jpg,1,ok,,n/a,medium,
+train__WEB05737.jpg,2,maybe,경계 부정확,n/a,medium,"불티, 구멍·점"
+train__WEB05005.jpg,0,ok,,n/a,medium,
+train__WEB05005.jpg,1,ok,,n/a,medium,
+train__WEB03957.jpg,0,maybe,옅은 연기 누락,n/a,medium,
+train__WEB03957.jpg,1,maybe,옅은 연기 누락,n/a,medium,점 많음
+train__WEB04653.jpg,0,maybe,배경 혼입,n/a,medium,불꽃
+train__WEB04653.jpg,1,maybe,배경 혼입,n/a,medium,불꽃
+test__WEB10572.jpg,0,ok,,n/a,medium,불꽃 잘 뺌
+test__WEB10572.jpg,1,ok,,n/a,medium,
+train__WEB06919.jpg,0,maybe,경계 부정확,n/a,medium,"야간, 판단 어려움"
+train__AoF05118.jpg,0,ok,,n/a,medium,
+train__AoF05054.jpg,0,maybe,배경 혼입,n/a,medium,불꽃
+train__WEB07996.jpg,0,ok,,n/a,medium,
+train__AoF05088.jpg,0,ok,,n/a,medium,
+train__WEB07390.jpg,0,ok,,n/a,medium,
+train__WEB07099.jpg,0,maybe,배경 혼입,n/a,medium,건물
+train__WEB04270.jpg,0,ok,,n/a,medium,불꽃 잘 뺌
+train__AoF04261.jpg,0,maybe,배경 혼입,n/a,medium,불꽃
+test__AoF08065.jpg,0,ok,,n/a,medium,
+test__WEB11794.jpg,0,ok,,n/a,medium,
+train__AoF05457.jpg,0,maybe,배경 혼입,n/a,medium,불꽃
+train__WEB07980.jpg,0,ok,,n/a,medium,
+train__AoF04701.jpg,0,maybe,배경 혼입,n/a,medium,불꽃
+train__WEB05776.jpg,0,maybe,경계 부정확,n/a,medium,"야간, 판단 어려움"
+train__WEB07451.jpg,0,ok,,n/a,medium,
+train__AoF06618.jpg,0,ok,,n/a,medium,
+train__AoF04550.jpg,0,ok,,n/a,medium,
+train__AoF04272.jpg,0,maybe,배경 혼입,n/a,medium,불꽃
+train__PublicDataset00456.jpg,0,ok,,n/a,medium,
+train__WEB05600.jpg,0,maybe,배경 혼입,n/a,medium,불꽃
+train__AoF04720.jpg,0,maybe,배경 혼입,n/a,medium,불꽃
+train__PublicDataset00610.jpg,0,fail,배경 혼입,n/a,medium,구름을 칠함
+train__AoF05112.jpg,0,ok,,n/a,medium,
+train__WEB04880.jpg,0,maybe,과대 마스크,n/a,medium,"야간, 박스 통째"
+train__WEB04880.jpg,1,fail,배경 혼입,n/a,medium,불꽃을 칠함
+train__WEB05880.jpg,0,maybe,경계 부정확,n/a,large,점무늬
+train__WEB08379.jpg,0,ok,,n/a,medium,
+train__WEB08379.jpg,1,ok,,n/a,large,
+test__WEB11043.jpg,0,ok,,n/a,large,
+train__WEB05368.jpg,0,maybe,과대 마스크,n/a,large,숲·하늘
+train__WEB05368.jpg,1,ok,,n/a,medium,
+train__WEB05368.jpg,2,fail,배경 혼입,n/a,large,나뭇가지를 칠하고 연기 놓침
+train__WEB04332.jpg,0,maybe,옅은 연기 누락,n/a,large,
+train__WEB04332.jpg,1,ok,,n/a,medium,
+train__WEB06981.jpg,0,ok,,n/a,medium,
+train__WEB06981.jpg,1,ok,,n/a,large,
+train__WEB06717.jpg,0,maybe,배경 혼입,n/a,large,"땅, 점"
+train__WEB06717.jpg,1,ok,,n/a,medium,
+train__WEB05222.jpg,0,ok,,n/a,medium,
+train__WEB05222.jpg,1,fail,배경 혼입,n/a,large,나무를 칠하고 연기 놓침
+test__WEB11540.jpg,0,ok,,n/a,large,
+test__WEB11540.jpg,1,ok,,n/a,large,
+train__WEB05584.jpg,0,maybe,배경 혼입,n/a,small,불꽃
+train__WEB05584.jpg,1,maybe,배경 혼입,n/a,large,불꽃
+test__WEB10945.jpg,0,maybe,배경 혼입,n/a,large,불꽃
+test__WEB10757.jpg,0,fail,배경 혼입,n/a,large,나무·불빛
+test__PublicDataset01243.jpg,0,ok,,n/a,large,
+train__PublicDataset00609.jpg,0,maybe,배경 혼입,n/a,large,"구름, 점"
+train__WEB09201.jpg,0,ok,,n/a,large,
+test__AoF08169.jpg,0,maybe,과대 마스크,n/a,large,언덕
+train__WEB04629.jpg,0,ok,,n/a,large,
+train__WEB08458.jpg,0,maybe,배경 혼입,n/a,large,산 안개
+train__WEB08458.jpg,1,maybe,배경 혼입,n/a,medium,산
+test__WEB11271.jpg,0,maybe,배경 혼입,n/a,large,"나무, 점"
+train__WEB05342.jpg,0,ok,,n/a,large,
+train__WEB04554.jpg,0,ok,,n/a,large,
+train__WEB07712.jpg,0,ok,,n/a,large,
+train__WEB06866.jpg,0,maybe,과대 마스크,n/a,large,하늘
+train__WEB05638.jpg,0,maybe,배경 혼입,n/a,large,불꽃
+test__PublicDataset01138.jpg,0,ok,,n/a,large,
+test__WEB10797.jpg,0,ok,,n/a,large,
+test__WEB10797.jpg,1,ok,,n/a,medium,
+test__WEB10797.jpg,2,ok,,n/a,medium,
+train__WEB08687.jpg,0,ok,,n/a,large,
+train__WEB05105.jpg,0,ok,,n/a,large,
+test__WEB10766.jpg,0,maybe,배경 혼입,n/a,large,불꽃
+train__WEB06231.jpg,0,ok,,n/a,large,
