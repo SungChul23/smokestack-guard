@@ -346,6 +346,13 @@ def _card_empty_cells(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     return empty_cells(ctx.db, scope, _item(a), _period(ctx, a, "today"), str(a.get("focus") or "empty"), _asof(ctx))
 
 
+def _card_surge(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    """급등(12-07): 최근 N시간(기본 3, 최대 24)."""
+    from app.tools.queries_surge import surge
+
+    return surge(ctx.db, scope, _item(a), a.get("hours"), ctx.now, _asof(ctx))
+
+
 def _card_hour_pattern(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     return q.hour_pattern(ctx.db, scope, _item(a), _period(ctx, a, "week"), _asof(ctx))
 
@@ -541,6 +548,7 @@ HANDLERS: dict[str, Handler] = {
     "last_ok": _h(_card_last_ok, "stack", "pollutant", "view"),
     "limit_status": _h(_card_limit_status, "any", "pollutant", "period", "date", "look", "condition", "threshold", "since", "date_from", "date_to", "time_from", "time_to"),
     "empty_cells": _h(_card_empty_cells, "any", "pollutant", "period", "date", "focus", "date_from", "date_to", "time_from", "time_to"),
+    "surge": _h(_card_surge, "any", "pollutant", "hours"),
     "hour_pattern": _h(_card_hour_pattern, "any", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to"),
     "margin": _h(_card_margin, "stack", "pollutant", "period"),
     "stack_summary": _h(_card_stack_summary, "stack", "pollutant"),
@@ -570,7 +578,7 @@ CARD_ONLY: dict[str, Handler] = {
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}
-AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
+AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status", "surge"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
 
 
 FILTERABLE = frozenset({"attention", "rank", "reception", "site_view", "signal", "exceed_history"})

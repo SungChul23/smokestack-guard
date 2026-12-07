@@ -25,6 +25,7 @@ DATA_TOOLS = {
     "margin": "기준까지 여유",
     "first_seen": "자료가 언제부터 있나(처음 들어온 때)",
     "hour_pattern": "시각(0~23시)별 평균('주로 몇 시에')",
+    "surge": "급등·갑자기 오른 굴뚝(최근 hours시간, 기본 3·최대 24)",
     "stack_summary": "굴뚝 한 장 요약(막연할 때)",
     "site_view": "사업장 굴뚝들 상태·비교",
     "site_info": "사업장 정보",
@@ -71,6 +72,7 @@ COMMON = {
                                               "measure": _st(["last", "mean", "max", "min", "median", "stddev"]), "pollutant": _st(POLLUTANTS)}},
 }
 DATA_ONLY = {"measure": _st(["last", "mean", "max", "min", "median", "stddev", "ratio", "peak_time"]), "condition": _st(["exceed", "near"]), "threshold": {"type": "number"},
+             "hours": {"type": "integer", "description": "급등을 볼 최근 N시간(말했을 때만)"},
              "direction": _st(["high", "low"]), "metric": _st(["value", "ratio"]), "top_n": {"type": "integer"}, "query": _st(),
              "look": _st(["now", "any", "count", "duration", "new"], "기준 대비 현황에서 볼 것(말한 것만)"),
              "focus": _st(["empty", "stopped", "no_signal", "maintenance", "inspection", "checking", "not_monitored", "null_value", "no_row"], "빈 칸 현황에서 사용자가 말한 이유만(가동중지 stopped, 미수신 no_signal, 점검 inspection, 보수 maintenance)"),

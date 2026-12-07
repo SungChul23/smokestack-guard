@@ -283,3 +283,63 @@ def test_count_words_after_a_number_are_not_stack_codes(text, code):
     from app.tools.plan_call import split_name_code
 
     assert split_name_code(text)[1] == code  # 12-07: '굴뚝 5개'의 5는 개수
+
+
+# ── 급등(12-07 결정) ───────────────────────────────────────
+def _series(*vals):
+    from datetime import datetime, timedelta
+
+    t0 = datetime(2026, 11, 12, 8, 0)
+    return {t0 + timedelta(minutes=30 * i): v for i, v in enumerate(vals) if v is not None}, t0
+
+
+@pytest.mark.parametrize(("vals", "want"), [
+    ((100, 150, 150), [1]),  # 셋째 칸은 1시간 전(100)의 1.5배지만 앞 칸의 급등이 이어진 것
+    ((150, 100, 150), [2]),  # V자: 30분 전(100)의 1.5배
+    ((40, 60), []),  # 오른 뒤 값이 기준의 70% 이하면 보지 않는다(12-07 결정)
+    ((50, 75), [1]),
+    ((30, 80), [1]),  # 앞 값이 낮아도 오른 뒤가 70%를 넘으면 급등
+    ((40, 70), []),  # 70%는 '이하'라 빠진다
+    ((0, 90), []),  # 앞 칸 0은 배수를 셀 수 없다
+    ((100, 130, 160), [2]),  # 30분씩은 1.3·1.23배, 1시간 전(100)의 1.6배
+    ((100, None, 150), [2]),  # 30분 전이 비어도 1시간 전으로
+    ((100, 149), []),
+])
+def test_surge_rule(vals, want):
+    from datetime import timedelta
+
+    from app.tools.queries_surge import _jumps
+
+    series, t0 = _series(*vals)
+    got, computed = _jumps(series, t0)
+    assert [int((j["at"] - t0) / timedelta(minutes=30)) for j in got] == want and computed
+
+
+def test_surge_needs_a_value_30_or_60_minutes_before():
+    from app.tools.queries_surge import _jumps
+
+    series, t0 = _series(100, None, None, 150)  # 150 앞 30분·1시간이 모두 비었다
+    got, computed = _jumps({k: v for k, v in series.items() if k != t0}, t0)
+    assert got == [] and not computed
+
+
+def test_surge_tool_finds_the_jump_and_counts_stacks_it_could_not_compute(pgdb):
+    key = stack_key("S1", "2")  # 평소 46 ppm(92%)
+    pgdb.conn.execute("UPDATE obs.measurement_30m SET value=69, ratio_pct=138 WHERE stack_key=%s AND item='nox' AND measured_at='2026-11-12 11:00'", (key,))
+    try:
+        r = _tool(pgdb, "surge", {"scope": "national", "pollutant": "nox"})
+        assert r.status == "ok" and [x["subject"] for x in r.rows] == ["가나에너지(주) 굴뚝 2"]
+        assert r.rows[0]["before_pct"] == 92.0 and r.rows[0]["after_pct"] == 138.0 and r.rows[0]["gap"] == "30분"
+        assert r.summary["n_uncomputed"] == 1  # 사아정유: 값이 없다
+        text = render(r)
+        assert "급등한 굴뚝은 1곳" in text and "92.0% → 138.0%(1.5배)" in text and "계산할 수 없던 곳 1곳" in text
+        assert _tool(pgdb, "surge", {"scope": "national", "pollutant": "nox", "hours": 48}).meta.period_label.startswith("최근 24시간")
+    finally:
+        pgdb.conn.execute("UPDATE obs.measurement_30m SET value=46, ratio_pct=92 WHERE stack_key=%s AND item='nox' AND measured_at='2026-11-12 11:00'", (key,))
+
+
+def test_surge_question_goes_to_data_without_the_route_model():
+    from app.orch.route import code_route
+
+    assert code_route("최근 3시간 이내에 Nox 수치가 급등한 굴뚝들을 찾아줘", None) == (["data"], "code")
+    assert code_route("갑자기 오른 곳 있어?", None) == (["data"], "code")

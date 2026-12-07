@@ -431,6 +431,16 @@ def render(r: ToolResult) -> str:
         if r.status == "ok":
             ok = f", 처음 정상 값은 {_t(s['first_ok'])}" if s.get("first_ok") else ", 정상 값은 아직 없습니다"
             lines.append(f"이 굴뚝 자료는 {_t(s['first_row'])}부터 있습니다{ok}. (모두 {s['n_rows']}칸)")
+    elif r.tool == "surge":
+        when = r.meta.period_label or "최근"
+        tail = f"(굴뚝 {s['n_stacks']}곳 중 30분·1시간 전 값이 없어 계산할 수 없던 곳 {s['n_uncomputed']}곳)" if s.get("n_uncomputed") else f"(굴뚝 {s['n_stacks']}곳)"
+        if r.status == "ok":
+            x = r.rows[0]
+            lines.append(f"{when}에 급등한 굴뚝은 {s['n_matched']}곳입니다. 가장 크게 오른 곳은 {x['subject']}로 {_t(x['at'])}에 {x['gap']} 전 {_n(x['before_pct'], 1)}% → "
+                         f"{_n(x['after_pct'], 1)}%({_n(x['times'], 1)}배)입니다. {tail}")
+        elif s.get("n_stacks") is not None:
+            lines.append(f"{when}에 급등한 굴뚝은 없습니다. {tail}")
+        lines += [n for n in r.notices if n.startswith("급등:") and n not in lines]
     elif r.tool == "hour_pattern":
         if r.status == "ok":
             many = f", 굴뚝 {s['n_stacks']}곳 평균" if s["n_stacks"] > 1 else ""
