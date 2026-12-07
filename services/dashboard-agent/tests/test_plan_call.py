@@ -673,7 +673,8 @@ def test_range_period_whole_days_times_and_limits():
     n = range_period("2026-11-11", "2026-11-12", "22:00", "06:00", now, as_of)  # 자정을 넘는 야간
     assert (n.start, n.end, n.slots, n.label) == (_dt(2026, 11, 11, 22), _dt(2026, 11, 12, 6), 16, "2026-11-11 22:00 ~ 2026-11-12 06:00")
     assert range_period("2026-11-12", "2026-11-12", None, None, now, as_of).end == _dt(2026, 11, 12, 12, 0)  # 아직 오지 않은 칸은 자른다
-    for bad in [("2026-11-11", "2026-11-10", None, None), ("2026-08-01", "2026-11-11", None, None), ("2026-11-11", "2026-11-11", "09:15", None),
+    assert range_period("2026-11-11", "2026-11-11", "09:15", "09:45", now, as_of).start == _dt(2026, 11, 11, 9, 0)  # 30분 칸에 맞춘다(12-07)
+    for bad in [("2026-11-11", "2026-11-10", None, None), ("2026-08-01", "2026-11-11", None, None), ("2026-11-11", "2026-11-11", "25:00", None),
                 ("2026-11-11", "2026-11-11", "24:00", None), ("2026-11-20", "2026-11-21", None, None), ("11월", "2026-11-11", None, None)]:
         with pytest.raises(RangeError):
             range_period(*bad, now, as_of)

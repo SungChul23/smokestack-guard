@@ -443,3 +443,10 @@ def test_decision_basis_says_judgment_time():
 
     text = basis_text([{"q": "판정 어때", "tool": "decision_status", "args": {"name": "가나에너지(주) 1번"}, "result": "-", "as_of": "2026-11-12T11:00"}])
     assert "판정 기준 시각 2026-11-12 11:00" in text
+
+
+@pytest.mark.parametrize(("frm", "to", "want"), [("12:00", "12:59", (12 * 60, 13 * 60)), ("12:10", "12:40", (12 * 60, 13 * 60)), ("23:45", "23:59", (23 * 60 + 30, 24 * 60)), ("09:00", "09:30", (9 * 60, 9 * 60 + 30))])
+def test_free_times_snap_to_30_minute_slots(frm, to, want):
+    from app.tools.report_range import _hhmm
+
+    assert (_hhmm(frm, end=False).seconds // 60, int(_hhmm(to, end=True).total_seconds() // 60)) == want  # 12-07 운영: '12시 NOx' → 12:00~12:59가 오류
