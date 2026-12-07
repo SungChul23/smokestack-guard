@@ -200,7 +200,7 @@ class TestRender:
 
     def test_list_sentences(self, pgdb):
         base = {"scope": "national", "pollutant": "nox", "period": "yesterday"}
-        assert "허용기준을 넘은 굴뚝은 1곳입니다. (정상 값이 있던 굴뚝 3곳 중)" in render(run(pgdb, "attention", {**base, "condition": "exceed"}))
+        assert "허용기준을 넘은 굴뚝은 1곳(사업장 1곳)입니다. (정상 값이 있던 굴뚝 3곳 중)" in render(run(pgdb, "attention", {**base, "condition": "exceed"}))
         none = render(run(pgdb, "attention", {"scope": "national", "pollutant": "sox", "period": "yesterday", "condition": "exceed"}))
         assert "굴뚝은 없습니다. (정상 값이 있던 굴뚝 3곳 중)" in none
 

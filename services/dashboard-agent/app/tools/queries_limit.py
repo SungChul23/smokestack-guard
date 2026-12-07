@@ -172,7 +172,7 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
     counts = {k: sum(1 for x in out if x["state"] == k) for k in ("초과", "근접", "정상", "자료 없음")}
     n_rep = sum(1 for x in out if x["n_valid"])
     summary = {"focus": focus, "condition": condition, "threshold": low, "at_least": at_least and condition == "near", "basis": "latest" if latest_basis else "max", "n_stacks": len(out), "n_reporting": n_rep,
-               "n_matched": len(matched), "n_listed": len(listed), "counts": counts, "total_events": sum(x["n_events"] for x in out), "one_stack": scope.kind == "stack"}
+               "n_matched": len(matched), "n_sites": len({x["site_id"] for x in matched}), "n_listed": len(listed), "counts": counts, "total_events": sum(x["n_events"] for x in out), "one_stack": scope.kind == "stack"}
     res = ToolResult("limit_status", "ok" if n_rep else "empty", title, cols_by[focus], listed, summary, _meta(item, period, as_of))
     if not n_rep:
         res.notices.append("이 범위·기간에는 정상 숫자 관측이 있는 굴뚝이 없습니다.")

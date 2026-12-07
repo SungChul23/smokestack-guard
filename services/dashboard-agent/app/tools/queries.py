@@ -190,7 +190,8 @@ def list_by_condition(
         params = [low, low, low, *base, *having_params]
         order = "ORDER BY max_ratio DESC, stack_key"
     rows = db.query(f"SELECT * FROM ({inner}) x {order} LIMIT %s", [*params, limit + 1])
-    n_matched = int(db.query(f"SELECT count(*) AS n FROM ({inner}) x", params)[0]["n"])  # 잘라 보여도 전체 몇 곳인지 말한다
+    cnt = db.query(f"SELECT count(*) AS n, count(DISTINCT site_id) AS n_sites FROM ({inner}) x", params)[0]  # 잘라 보여도 전체 몇 곳인지 말한다
+    n_matched, n_sites = int(cnt["n"]), int(cnt["n_sites"])  # 굴뚝 수와 사업장 수를 함께(12-07: 화면 카드는 사업장 단위로 센다)
     n_rep = db.query(
         f"SELECT count(DISTINCT s.stack_key) AS n {FROM_VALID} WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where}",
         base,
@@ -229,7 +230,7 @@ def list_by_condition(
     status = "empty" if int(n_rep) == 0 else "ok"
     r = ToolResult(
         "list_by_condition", status, f"{scope.label} {ITEM_LABEL[item]} {'허용기준 초과' if condition == 'exceed' else f'기준 {int(low)}% 이상 근접'} 굴뚝",
-        columns, out_rows, {"condition": condition, "threshold": low, "n_listed": len(out_rows), "n_matched": n_matched, "n_reporting": int(n_rep), "limited": limited, "limit": limit,
+        columns, out_rows, {"condition": condition, "threshold": low, "n_listed": len(out_rows), "n_matched": n_matched, "n_sites": n_sites, "n_reporting": int(n_rep), "limited": limited, "limit": limit,
          "basis": "latest" if latest else "max"}, meta,
     )
     if status == "empty":

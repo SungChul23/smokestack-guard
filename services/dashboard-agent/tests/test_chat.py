@@ -79,7 +79,7 @@ def test_smalltalk_skips_the_model(pgdb):
 def test_tool_call_runs_and_the_code_renders_the_numbers(pgdb):
     bd = FakeBedrock(use(("attention", ATTENTION)), say("조회했습니다."))
     out = run(pgdb, bd, "어제 NOx 초과한 곳")
-    assert out["status"] == "ok" and "허용기준을 넘은 굴뚝은 1곳입니다" in out["text"]
+    assert out["status"] == "ok" and "허용기준을 넘은 굴뚝은 1곳(사업장 1곳)입니다" in out["text"]
     assert "조회했습니다" not in out["text"]  # 모델 글이 아니라 도구 결과로 만든 문장
     assert out["result"]["rows"][0]["max_ratio_pct"] == 120.0 and out["plan"]["card"] == "attention"
     assert stages(out)[:3] == ["입력", "정규식 가드", "가드레일 입력"]

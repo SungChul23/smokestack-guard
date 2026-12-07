@@ -19,6 +19,11 @@ def _t(v: datetime | None) -> str:
     return "-" if v is None else v.strftime("%Y-%m-%d %H:%M")
 
 
+def _sites(s: dict) -> str:
+    """굴뚝 수 뒤에 붙는 사업장 수(12-07: 화면 카드는 사업장 단위로 세어 숫자가 달라 보였다)."""
+    return f"(사업장 {s['n_sites']}곳)" if s.get("n_sites") else ""
+
+
 def _rank_head(r: ToolResult) -> str:
     """순위 결과 한 줄(2026-12-04, 표만 나오면 딱딱하다는 의견): '1위는 ○○ 굴뚝 3, 최댓값 45.20 ppm(허용기준의 96.0%)입니다.'"""
     top = r.rows[0]
@@ -356,9 +361,10 @@ def _limit_lines(r: ToolResult) -> list[str]:
     x = s.get("top") or r.rows[0]  # 사업장별로 묶은 표면 맨 앞 굴뚝은 summary.top(12-07)
     if look == "now":
         since = f", {_t(x['exceeding_since'])}부터 넘은 상태가 이어집니다" if x.get("exceeding_since") else ""
-        head = f"지금 {word} 굴뚝은 {s['n_matched']}곳입니다. 가장 높은 곳은 {x['subject']} {_n(x['latest_ratio_pct'], 1)}%({_t(x['latest_at'])}){since}."
+        at = f"({r.meta.start:%H:%M} 측정분)" if r.meta.start else ""
+        head = f"지금{at} {word} 굴뚝은 {s['n_matched']}곳{_sites(s)}입니다. 가장 높은 곳은 {x['subject']} {_n(x['latest_ratio_pct'], 1)}%({_t(x['latest_at'])}){since}."
     elif look == "any":
-        head = f"{when}에 {word} 굴뚝은 {s['n_matched']}곳입니다. 가장 높았던 곳은 {x['subject']} {_n(x['max_ratio_pct'], 1)}%({_t(x['max_at'])})입니다."
+        head = f"{when}에 {word} 굴뚝은 {s['n_matched']}곳{_sites(s)}입니다. 가장 높았던 곳은 {x['subject']} {_n(x['max_ratio_pct'], 1)}%({_t(x['max_at'])})입니다."
     elif look == "count":
         head = f"{when}에 기준을 넘은 굴뚝은 {s['n_matched']}곳, 초과는 모두 {s['total_events']}번입니다. 가장 많은 곳은 {x['subject']} {x['n_events']}번(넘은 칸 {x['n_exceed_slots']})입니다."
     elif look == "duration":
@@ -404,9 +410,9 @@ def render(r: ToolResult) -> str:
         elif s["n_listed"] == 0:
             lines.append(f"{what} 굴뚝은 없습니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중{basis})")
         elif s["limited"]:
-            lines.append(f"{what} 굴뚝은 {s.get('n_matched', s['n_listed'])}곳입니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중{basis}, 표는 비율 높은 {s['n_listed']}곳)")
+            lines.append(f"{what} 굴뚝은 {s.get('n_matched', s['n_listed'])}곳{_sites(s)}입니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중{basis}, 표는 비율 높은 {s['n_listed']}곳)")
         else:
-            lines.append(f"{what} 굴뚝은 {s['n_listed']}곳입니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중{basis})")
+            lines.append(f"{what} 굴뚝은 {s['n_listed']}곳{_sites(s)}입니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중{basis})")
     elif r.tool in ("rank_stacks", "site_stacks"):
         if r.rows:
             cap = ", 최대 40곳까지" if len(r.rows) >= 40 else ""

@@ -641,7 +641,7 @@ def test_a_stated_percent_counts_measured_ratio_not_ai_stages(pgdb):
     (got,), _ = fix_calls("지금 100% 넘은 곳 몇 곳", [{"id": "x", "tool": "forecast", "args": {"scope": "national"}}], set())
     assert got["args"]["condition"] == "exceed" and "at_least" not in got["args"]
     r = _tool(pgdb, "limit_status", {"scope": "national", "look": "now", "period": "latest", "condition": "near", "threshold": 80, "at_least": True})
-    assert r.summary["at_least"] and render(r).splitlines()[1].startswith("지금 기준의 80% 이상인(초과 포함) 굴뚝은 1곳입니다.")
+    assert r.summary["at_least"] and render(r).splitlines()[1].startswith("지금(11:30 측정분) 기준의 80% 이상인(초과 포함) 굴뚝은 1곳(사업장 1곳)입니다.")
 
 
 def test_a_judgment_without_a_target_is_the_national_forecast():
@@ -809,3 +809,11 @@ def test_said_favorites_runs_without_asking(pgdb, orch_on):
     c = q("rank", scope="favorites", period="yesterday", top_n=3)
     out = run(pgdb, OrchBedrock(route=DATA, data=[[c]]), "즐겨찾기 중에 NOx 제일 높은 굴뚝")
     assert out["status"] != "needs_input" and out["pick"] is None
+
+
+def test_one_hour_later_is_not_a_forecast_word():
+    """12-07 결정: '1시간 뒤'는 자료가 늦어 실시간으로 맞출 수 없는 애매한 말이라 앞일 신호로 쓰지 않는다('지금 경고 단계'는 지금 값)."""
+    from app.orch.fixups import fix_calls
+
+    (got,), _ = fix_calls("지금 경고 단계 이상인 굴뚝 1시간 뒤에도 그럴까", [{"id": "x", "tool": "forecast", "args": {"scope": "national"}}], set())
+    assert got["tool"] == "limit_status" and got["args"]["threshold"] == 80
