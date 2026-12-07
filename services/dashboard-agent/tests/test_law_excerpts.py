@@ -75,3 +75,28 @@ def test_summary_with_a_number_not_in_the_excerpts_is_dropped():
     bd = FakeBedrock(say("질소산화물 발전시설 기준은 999 ppm 이하입니다 [1]."))
     r = run_law_card("limits", {"pollutant": "nox", "topic": "발전시설"}, DocSearch(rt=None, br=bd, kb_id="kb"), None)
     assert r.summary["status"] == "unverified" and "999 ppm 이하입니다" not in r.summary["text"] and "확인하지 못해" in r.summary["text"]
+
+
+def test_annex36_item7_outside_special_area_keeps_its_own_steps():
+    """12-07 검토: 7호 가)의 이름 뒷부분이 다음 쪽 머리로 넘어가 밖 사업장에 안 기준(4차 허가취소)을 답했다. 변환 때 이름을 잇는다."""
+    import json
+    from pathlib import Path
+
+    d = json.loads((Path(lx.__file__).parents[1] / "law_data" / "law_excerpts.json").read_text(encoding="utf-8"))
+    for text in (next(p["text"] for p in d["penalty"] if "운전미숙" in p["text"]), d["laws"]["rule"]["annexes"]["별표36"]["text"]):
+        out = text.index("특별대책지역 외에 있는 사업장인 경우")
+        inside = text.index("대책지역 안에 있는 사업장인 경우")
+        assert out < text.index("개선명령 개선명령 개선명령 조업정지", out) < inside  # 밖: 3차까지 개선명령, 4차 조업정지
+        assert text.index("개선명령 개선명령 조업정지 허가취소", inside) > inside  # 안: 3차 조업정지, 4차 허가취소
+
+
+def test_page_join_leaves_other_page_breaks_alone():
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("ble", Path(lx.__file__).parents[2] / "scripts" / "build_law_excerpts.py")
+    ble = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ble)
+    table = "\n  나) 2010년 1월 1일 이후 설치시설 20(12) 이하\n16) 그 밖의 배출시설 200 이하\n===== PAGE 3 =====\n질소산화물\n"  # 별표 8: 표 줄이 쪽을 넘음
+    other = "\n   나) 관리기준을 위\n반한 경우\n영업정지\n14) 다음 항목 법 등록취소\n===== PAGE 2 =====\n행한 경우\n"  # 가운데 새 항목
+    assert ble.join_page_split(table) == table and ble.join_page_split(other) == other

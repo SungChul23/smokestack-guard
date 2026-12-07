@@ -96,6 +96,21 @@ def chunks(text: str, size: int = 1200) -> list[str]:
     return out
 
 
+# 쪽 경계에서 끊긴 항목 이름(12-07 검토: 별표 36 7호 가)). PDF 표에서 이름 칸의 마지막 줄이 다음 쪽 머리로 넘어가
+# '가) … 특별 / 법 제33조 … / 개선명령×3 조업정지 / ===== PAGE 2 ===== / 대책지역 외에 있는 사업장인 경우 / 나) …'가 되어
+# 밖 사업장의 처분 값이 이름 앞에, 이름 뒤에는 나)(안)의 값이 왔다 → 모델이 밖 사업장에 안 기준을 답했다.
+# 이름이 '경우'로 끝나지 않고, 가운데가 근거 조항·처분 값 줄뿐이고, 다음 쪽 첫 줄이 '…경우'로 끝날 때만 이름 뒤로 옮긴다(원문 파일은 손대지 않는다).
+PAGE_SPLIT = re.compile(
+    r"(?P<name>\n[ \t]*[가-하]\)[^\n]*?[^\n경우])\n"
+    r"(?P<mid>(?:(?:법\s*제\d+조[^\n]*|(?:개선명령|조업정지|허가취소|폐쇄|경고|또는|사용중지|영업정지|등록취소|\d+개월|\s)+)\n)+)"
+    r"=====\s*PAGE\s*\d+\s*=====\n(?P<cont>[가-힣][^\n]*경우)\n"
+)
+
+
+def join_page_split(text: str) -> str:
+    return PAGE_SPLIT.sub(lambda m: m["name"] + m["cont"] + "\n" + m["mid"], text)
+
+
 def items(text: str) -> list[dict]:
     """별표 36·15를 항목으로: '1)', '가.', '1.' 로 시작하는 줄에서 나눈다. 위 단계 제목(가. …)을 붙여 둔다."""
     lines = text.split("\n")
@@ -190,6 +205,7 @@ def main() -> None:
     for key, ak, label in (("rule", "별표36", "대기환경보전법 시행규칙 별표 36 행정처분기준"), ("decree", "별표15", "대기환경보전법 시행령 별표 15 과태료의 부과기준")):
         a = data["laws"][key]["annexes"].get(ak)
         if a:
+            a["text"] = join_page_split(a["text"])  # 조문 보기(law_text)도 같은 글을 본다
             for it in items(a["text"]):
                 data["penalty"].append({**it, "source": label, "file": a["file"]})
     OUT.parent.mkdir(parents=True, exist_ok=True)
