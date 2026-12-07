@@ -372,7 +372,7 @@
        "type": "string"
       },
       "metric": {
-       "description": "value 측정값(ppm) 순, ratio 기준 대비 % 순('비율'). 비우면 value.",
+       "description": "ratio 기준 대비 % 순(기본, '가장 높은·위험한 곳'), value 측정값(ppm) 크기 순. 'ppm·농도·측정값 크기'를 말할 때만 value. 비우면 ratio.",
        "enum": [
         "value",
         "ratio"

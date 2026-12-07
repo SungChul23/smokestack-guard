@@ -295,7 +295,9 @@ def _card_value(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_rank(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
-    metric = "ratio" if a.get("metric") == "ratio" else "value"  # '비율 높은 곳'은 기준 대비 % 순(12-04 운영: ppm 순으로 답함)
+    # 기본은 기준 대비 % 순(12-07 결정): 허용기준이 굴뚝마다 달라 ppm 순은 위험 순서와 거꾸로일 수 있다
+    # (운영: '울산 지금 가장 높은 굴뚝' 1위가 85 ppm·81%, 같은 때 128% 초과 굴뚝은 아래). ppm 순은 metric=value를 말했을 때만
+    metric = "value" if a.get("metric") == "value" else "ratio"
     period = _period(ctx, a, "yesterday")
     measure = "last" if period.id == "latest" else str(a.get("measure") or "max")  # '지금 가장 높은 곳'은 굴뚝마다 지금 값으로(12-07 재시험: 최댓값 174 ppm인데 지금 값은 103 ppm)
     return q.rank_stacks(ctx.db, scope, _item(a), period, measure, metric, str(a.get("direction") or "high"), int(a.get("top_n") or 5), _asof(ctx))

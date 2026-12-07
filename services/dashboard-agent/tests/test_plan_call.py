@@ -112,10 +112,12 @@ class TestCards:
 
     def test_rank_defaults(self, pgdb):
         r = run(pgdb, "rank", {"scope": "national", "pollutant": "nox", "period": "yesterday", "measure": "max", "direction": "high", "top_n": 2})
-        assert [x["score"] for x in r.rows] == [60.0, 46.0]
+        assert [(x["score"], x["ppm"]) for x in r.rows] == [(120.0, 60.0), (92.0, 46.0)] and r.summary["metric"] == "ratio"  # 기본은 기준 대비 %(12-07)
+        v = run(pgdb, "rank", {"scope": "national", "pollutant": "nox", "period": "yesterday", "measure": "max", "direction": "high", "top_n": 2, "metric": "value"})
+        assert [x["score"] for x in v.rows] == [60.0, 46.0] and "ppm" not in v.rows[0]
 
     def test_date_period(self, pgdb):
-        r = run(pgdb, "rank", {"scope": "national", "pollutant": "nox", "period": "date", "date": "2026-11-10", "measure": "max", "direction": "high", "top_n": 1})
+        r = run(pgdb, "rank", {"scope": "national", "pollutant": "nox", "period": "date", "date": "2026-11-10", "measure": "max", "direction": "high", "top_n": 1, "metric": "value"})
         assert r.status == "ok" and r.meta.period_label == "2026-11-10(화) 하루" and r.rows[0]["score"] == 150.0
 
     def test_date_period_without_date_is_a_clear_error(self, pgdb):

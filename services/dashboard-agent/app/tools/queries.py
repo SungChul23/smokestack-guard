@@ -255,7 +255,7 @@ def rank_stacks(
             f"""
             WITH lastv AS (
               SELECT DISTINCT ON (s.stack_key) s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu,
-                     {METRICS[metric]} AS score, v.limit_value, v.is_extreme, v.measured_at
+                     {METRICS[metric]} AS score, v.value AS ppm, v.limit_value, v.is_extreme, v.measured_at
               {FROM_VALID}
               WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where} AND {METRICS[metric]} IS NOT NULL
               ORDER BY s.stack_key, v.measured_at DESC
@@ -270,7 +270,7 @@ def rank_stacks(
     rows = db.query(
         f"""
         SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu,
-               {agg} AS score, count(*) AS n_used, max(v.limit_value) AS limit_value, count(*) FILTER (WHERE v.is_extreme) AS n_extreme
+               {agg} AS score, {MEASURES[measure]}(v.value) AS ppm, count(*) AS n_used, max(v.limit_value) AS limit_value, count(*) FILTER (WHERE v.is_extreme) AS n_extreme
         {FROM_VALID}
         WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where} AND {METRICS[metric]} IS NOT NULL
         GROUP BY s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu
@@ -293,6 +293,7 @@ def _rank_result(rows: list[dict], scope: Scope, item: str, period: Period, meas
             "stack_key": r["stack_key"],
             "region": " ".join(x for x in (r["region_sido"], r["region_sigungu"]) if x),
             "score": _round(r["score"], 1 if metric == "ratio" else 2),
+            **({"ppm": _round(r["ppm"])} if metric == "ratio" else {}),  # 기준 대비 % 순에도 측정값을 함께(12-07)
             "n_used": int(r["n_used"]),
             "limit_value": _round(r["limit_value"]),
             "extreme": int(r["n_extreme"]) > 0,
@@ -305,7 +306,7 @@ def _rank_result(rows: list[dict], scope: Scope, item: str, period: Period, meas
     res = ToolResult(
         "rank_stacks", "ok" if out else "empty",
         f"{scope.label} {ITEM_LABEL[item]} {what}{word} {'높은' if direction == 'high' else '낮은'} 순서",
-        [col("rank", "순위"), col("subject", "굴뚝"), col("score", f"{what}{word}", unit),
+        [col("rank", "순위"), col("subject", "굴뚝"), col("score", f"{what}{word}", unit), *([col("ppm", f"{word} 측정값", "ppm")] if metric == "ratio" else []),
          *([col("at", "측정 시각")] if measure == "last" else [col("n_used", "사용 건수")]), col("limit_value", "허용기준", "ppm"), col("extreme", "극단값")],
         out, {"measure": measure, "metric": metric, "direction": direction, "top_n": top_n, "unit": unit}, meta,
     )

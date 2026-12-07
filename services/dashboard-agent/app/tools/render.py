@@ -27,7 +27,8 @@ def _rank_head(r: ToolResult) -> str:
     s = r.summary
     word = {"max": "최댓값", "mean": "평균", "min": "최솟값", "last": "지금 값"}.get(s.get("measure"), "값")
     if s.get("unit") == "%":
-        return f"1위는 {top['subject']}{_ro(top['subject'])} 기준 대비 {word} {_n(top['score'], 1)}%입니다."
+        ppm = f"({_n(top['ppm'])} ppm)" if top.get("ppm") is not None else ""
+        return f"1위는 {top['subject']}{_ro(top['subject'])} 기준 대비 {word} {_n(top['score'], 1)}%{ppm}입니다."
     pct = f"(허용기준의 {_n(100 * top['score'] / top['limit_value'], 1)}%)" if top.get("limit_value") else ""
     return f"1위는 {top['subject']}{_ro(top['subject'])} {word} {_n(top['score'])} ppm{pct}입니다."
 

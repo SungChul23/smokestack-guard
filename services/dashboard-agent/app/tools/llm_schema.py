@@ -90,7 +90,7 @@ _ARG_OVERRIDES: dict[str, dict[str, dict[str, Any]]] = {
     "last_ok": {"view": {"type": "string", "enum": ["last", "first"], "description": "last 마지막 정상 수신(기본), first 자료가 언제부터 있나."}},
     "value": {"measure": {"type": "string", "enum": ["last", "mean", "max", "min", "median", "stddev", "ratio", "peak_time"], "description": "last 최신 값, mean 평균, max 최댓값, min 최솟값, median 중앙값, stddev 표준편차, ratio 기준 대비 %, peak_time 가장 높았던 시각. 지금이 아닌 기간(어제·오늘·이번 달 등)을 말하고 집계를 말하지 않았으면 mean을 넣는다."}},
     "rank": {"measure": {"type": "string", "enum": ["max", "mean", "min"], "description": "순위를 매길 집계. max 최댓값, mean 평균, min 최솟값."},
-             "metric": {"type": "string", "enum": ["value", "ratio"], "description": "value 측정값(ppm) 순, ratio 기준 대비 % 순('비율'). 비우면 value."}},
+             "metric": {"type": "string", "enum": ["value", "ratio"], "description": "ratio 기준 대비 % 순(기본, '가장 높은·위험한 곳'), value 측정값(ppm) 크기 순. 'ppm·농도·측정값 크기'를 말할 때만 value. 비우면 ratio."}},
     "site_view": {"measure": {"type": "string", "enum": ["max", "mean", "min"], "description": "굴뚝별로 보여 줄 집계."}},
     "decision_status": {
         "view": {"type": "string", "enum": ["status", "cause"], "description": "status 판정 상태(단계·판정 이유·진입 확률), cause 판정 근거('왜 경고야': 판정 이유 + 모델이 본 근거 후보). [비우면 기본값 status]"},

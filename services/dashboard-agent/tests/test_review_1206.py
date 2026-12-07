@@ -621,7 +621,7 @@ def test_limit_now_ignores_a_day_period(pgdb):
 def test_rank_now_uses_each_stacks_current_value(pgdb):
     r = _tool(pgdb, "rank", {"scope": "national", "period": "latest", "measure": "max", "top_n": 3})
     assert r.summary["measure"] == "last" and r.rows[0]["at"] is not None  # 12-07 재시험: '지금 가장 높은 곳'을 최댓값으로
-    assert render(r).splitlines()[1].startswith("1위는 가나에너지(주) 굴뚝 2로 지금 값 46.00 ppm")  # 굴뚝 1은 지금 20(어제 60이 최댓값)
+    assert render(r).splitlines()[1].startswith("1위는 가나에너지(주) 굴뚝 2로 기준 대비 지금 값 92.0%(46.00 ppm)")  # 굴뚝 1은 지금 20(어제 60이 최댓값)
 
 
 @pytest.mark.parametrize(("text", "kind"), [("어제 운영 요약 보고", "daily"), ("주간 보고서 보여줘", "weekly"), ("지난달 리포트", "last_month")])
