@@ -142,6 +142,8 @@ class TestCards:
         r = run(pgdb, "stack_summary", {"scope": "stack_selected", "target": "S1:1", "pollutant": "nox"})
         assert [x["label"] for x in r.rows] == ["지금 값", "오늘 최고", "어제 평균"]
         assert [x["value"] for x in r.rows] == [20.0, 20.0, pytest.approx(21.74, abs=0.01)]
+        today = r.rows[1]  # 오늘 최고는 그 값이 나온 시각도 준다(12-07 운영)
+        assert today["at"] is not None and today["at"].date() == NOW.date() and r.rows[2]["at"] is None
 
     def test_find_and_status_help_need_no_scope(self, pgdb):
         assert run(pgdb, "find", {"query": "마바"}).rows[0]["site_id"] == "S3"

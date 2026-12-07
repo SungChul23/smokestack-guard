@@ -383,10 +383,10 @@ def _card_stack_summary(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     item = _item(a)
     as_of = _asof(ctx)
     now_r = q.stack_value(ctx.db, scope, item, resolve_period("latest", ctx.now, as_of), "last", as_of)
-    today_max = q.stack_value(ctx.db, scope, item, resolve_period("today", ctx.now, as_of), "max", as_of)
+    today_max = q.stack_value(ctx.db, scope, item, resolve_period("today", ctx.now, as_of), "peak_time", as_of)  # 최고값과 그 시각(같은 값이 여럿이면 처음 시각, 12-07)
     yday_mean = q.stack_value(ctx.db, scope, item, resolve_period("yesterday", ctx.now, as_of), "mean", as_of)
     rows = []
-    for label, r, extra in (("지금 값", now_r, "at"), ("오늘 최고", today_max, None), ("어제 평균", yday_mean, None)):
+    for label, r, extra in (("지금 값", now_r, "at"), ("오늘 최고", today_max, "at"), ("어제 평균", yday_mean, None)):
         s = r.summary
         rows.append({"label": label, "value": s.get("value"), "ratio_pct": s.get("ratio_pct"), "n_used": s.get("n_used"), "n_excluded": s.get("n_excluded"), "n_missing": s.get("n_missing"), "at": s.get(extra) if extra else None})
     out = ToolResult(
