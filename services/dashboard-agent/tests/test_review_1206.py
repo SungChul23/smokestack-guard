@@ -233,3 +233,24 @@ def test_this_week_and_last_week_are_calendar_weeks():
 def test_limit_status_this_week(pgdb):
     r = _tool(pgdb, "limit_status", {"scope": "national", "condition": "exceed", "period": "this_week"})
     assert r.status == "ok" and r.meta.period_label.startswith("이번 주")
+
+
+# ── 12-07 운영 기록(이어서) ──────────────────────────────────
+def test_soil_is_found_by_korean_spelling():
+    from app.site_names import match, parse
+
+    sites = [parse("130140", "S-OIL㈜ 온산공장", "울산광역시", "울주군"), parse("130102", "에스케이어드밴스드㈜", "울산광역시", "남구")]
+    for text in ("에스오일", "에쓰오일", "S-OIL", "에스오일 온산"):  # 12-07 운영: '에스오일'을 못 찾음
+        assert [s.site_id for s in match(text, sites)[1]] == ["130140"], text
+
+
+def test_wrong_province_says_where_the_city_is(pgdb):
+    r = _tool(pgdb, "signal", {"scope": "region", "region": "충북 화성시", "group_by": "site"})  # 12-07 운영: '강원도 이천시'
+    assert r.status == "error" and "화성시(경기도)에 있습니다" in r.notices[0]
+
+
+def test_site_group_rows_keep_names_in_the_record():
+    from app.conversation_store import _shown
+
+    rows = [{"group": "가나에너지(주)", "site_id": "S1", "n_stacks": 2}, {"group": "경기도 화성시", "n_stacks": 2}]
+    assert [s["label"] for s in _shown({"rows": rows})] == ["가나에너지(주)"]  # 12-07 운영: 사업장별 묶음의 보여 준 대상 이름이 비어 있었다(시군구 묶음은 대상이 아니다)

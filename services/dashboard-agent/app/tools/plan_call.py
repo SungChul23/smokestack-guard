@@ -182,6 +182,13 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
         where, sp = sc.sql()  # 지역 조건(별칭 적용: 충북 → 충청북도, '경기 이천' → 경기 + 이천)
         n = db.query(f"SELECT count(*) AS n FROM ref.site si WHERE {where}", sp)[0]["n"]
         if not n:
+            words = region.split()
+            if len(words) >= 2:  # 시·도와 시·군·구가 어긋남('강원도 이천시', 12-07 운영): 시·군·구가 있는 시·도를 알려 준다
+                rest = " ".join(words[1:])
+                at = db.query("SELECT DISTINCT si.region_sido AS sido, si.region_sigungu AS sgg FROM ref.site si WHERE si.region_sigungu LIKE %s ORDER BY 1 LIMIT 3", [f"{rest}%"])
+                if at:
+                    where_ = ", ".join(f"{x['sgg']}({x['sido']})" for x in at)
+                    return ToolResult(tool, "error", notices=[f"'{_short(region)}' 지역은 없습니다. {where_}에 있습니다. 시·군·구 이름만으로 물어보셔도 됩니다."])
             return ToolResult(tool, "error", notices=[f"'{_short(region)}' 지역의 사업장을 찾지 못했습니다. 시·도 또는 시·군·구 이름으로 입력해 주십시오."])
         return sc
     if kind == "national":

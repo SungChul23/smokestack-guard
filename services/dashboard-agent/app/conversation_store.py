@@ -126,6 +126,8 @@ def _shown(res: dict | None, n: int = SHOWN_MAX) -> list[dict]:
         if i > n:
             break
         label = r.get("subject") or r.get("display_name") or r.get("site_name") or r.get("name") or r.get("stack") or ""
+        if not label and r.get("site_id"):  # 사업장별 묶음 행은 이름이 group 칸에(12-07 운영: 보여 준 사업장 이름이 비어 '그중 2번'을 못 이어 받음)
+            label = r.get("group") or ""
         ident = r.get("stack_key") or r.get("site_id")
         if not ident and not label:  # 굴뚝·사업장이 아닌 행(추이의 시각 행 등)은 '보여 준 대상'이 아니다
             continue
