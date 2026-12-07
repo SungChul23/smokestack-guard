@@ -69,6 +69,8 @@ CHAIN_FAIL = "죄송합니다. 앞 결과에서 이어 볼 대상을 찾지 못�
 # 폼(12-06 결정): 대상을 몰라서 연 폼은 사과를 붙이고, 모델 도구에 없는 기능의 카드 폼은 안내만 한다
 FORM_SORRY = "죄송합니다. 어느 굴뚝·사업장인지 이해하지 못했습니다. 이름을 알려 주시거나 아래 폼에서 대상을 골라 주십시오."
 FORM_FILL = "아래 폼에서 빈 칸을 채워 주십시오."
+SCOPE_ASK = "전국에서 볼까요, 내 즐겨찾기에서 볼까요?"
+FAV_WORDS = re.compile(r"즐겨\s*찾기|즐찾|관심\s*(?:굴뚝|사업장)|내\s*(?:굴뚝|사업장|목록)|저장(?:한|해\s*둔)")
 FORM_CHOOSE = "아래 폼에서 볼 내용을 골라 주십시오. 기본값 그대로 [보기]를 눌러도 됩니다."
 # 답할 수 없을 때의 문장(모델 cannot의 이유별). 모델 글은 사용자에게 보이지 않는다(2026-12-04 운영 분석: 검사 피드백·내부 규칙이 답으로 샘)
 CANNOT_TEXT = {
@@ -948,6 +950,13 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
         prefill = {k: v for k, v in args.items() if k not in ("scope", "name") and v not in (None, "")}
         out["form"] = {"card": tool, "args": prefill, "missing": ["name"], "message": FORM_SORRY}
         return None
+    if scope == "favorites" and not FAV_WORDS.search(question or inp.message or ""):
+        # 즐겨찾기를 말하지 않았는데 모델이 즐겨찾기 범위를 골랐다(12-07 측정: 'NOx ppm 제일 큰 굴뚝'이 즐겨찾기 순위).
+        # 고르지 않고 묻는다: 고르면 화면이 값을 target에 넣어 보내고, 실행부가 범위로 옮긴다(card_runner._run_asked, ask_scope)
+        tr.add("code", "범위 물음", f"{tool} · 즐겨찾기를 말하지 않음 → 전국/즐겨찾기 고르기")
+        res = ToolResult(tool, "needs_input", needs={"message": SCOPE_ASK, "options": [{"id": "national", "label": "전국"}, {"id": "favorites", "label": "내 즐겨찾기"}]})
+        res._plan = {"tool": tool, "args": {**{k: v for k, v in plan["args"].items() if k != "scope"}, "ask_scope": True}}
+        return res
     t = time.perf_counter()
     try:
         res = run_tool(tool, plan["args"], ctx)

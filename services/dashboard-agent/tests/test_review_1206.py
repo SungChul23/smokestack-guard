@@ -745,3 +745,26 @@ def test_vague_report_form_starts_from_the_last_target(pgdb, orch_on):
     out2 = run(pgdb, OrchBedrock(), "리포트 요약해줘")
     assert out2["form"]["args"] == {}  # 앞에 본 대상이 없으면 전국 기본값
 
+
+
+# ── 12-07 측정: 'NOx ppm 제일 큰 굴뚝'에 모델이 즐겨찾기 범위 → 말하지 않았으면 전국/즐겨찾기를 묻고 고른 범위로 실행 ──
+def test_unasked_favorites_scope_becomes_a_national_or_favorites_choice(pgdb, orch_on):
+    from app.chat import SCOPE_ASK
+
+    c = q("rank", scope="favorites", metric="value", period="yesterday", top_n=3)
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[c]]), "NOx ppm 제일 큰 굴뚝")
+    assert out["status"] == "needs_input" and out["text"].startswith(SCOPE_ASK)
+    assert [o["id"] for o in out["pick"]["options"]] == ["national", "favorites"]
+    plan = out["pick"]["plan"]
+    assert plan["via"] == "ask" and plan["args"]["ask_scope"] is True and plan["args"]["metric"] == "value"  # 범위는 고른 값으로 덮어쓴다
+    res, _ = _click(pgdb, plan, "national")
+    assert res.status == "ok" and res.title.startswith("전국") and res.summary["metric"] == "value"
+    fav = {**plan, "args": {**plan["args"], "target": "favorites"}}
+    res2, _ = run_card(fav, ctx=lambda: Ctx(PsycopgDb(pgdb.conn), NOW, ["S1"]), docs=None, guardrail=lambda: None)
+    assert res2.status == "ok" and res2.title.startswith("내 즐겨찾기") and {r["site_id"] for r in res2.rows} == {"S1"}
+
+
+def test_said_favorites_runs_without_asking(pgdb, orch_on):
+    c = q("rank", scope="favorites", period="yesterday", top_n=3)
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[c]]), "즐겨찾기 중에 NOx 제일 높은 굴뚝")
+    assert out["status"] != "needs_input" and out["pick"] is None
