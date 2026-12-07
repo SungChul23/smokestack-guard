@@ -24,6 +24,7 @@ DATASETS: dict[str, tuple[str, dict[str, str]]] = {
         "fp": "INTEGER", "fn": "INTEGER", "unscored": "INTEGER", "reg_n": "INTEGER", "reg_abs_err_sum": "DECIMAL",
         "reg_sq_err_sum": "DECIMAL", "reg_err_sum": "DECIMAL", "reg_naive_abs_err_sum": "DECIMAL",
         "reg_entry_tp": "INTEGER", "reg_entry_fp": "INTEGER", "reg_entry_fn": "INTEGER", "reg_entry_tn": "INTEGER",
+        "reg_lbl_tp": "INTEGER", "reg_lbl_fp": "INTEGER", "reg_lbl_fn": "INTEGER", "reg_lbl_tn": "INTEGER",
     }),
     "coverage": ("ops-coverage", {
         "measured_at": "DATETIME", "measured_date": "DATETIME", "item": "STRING", "reason": "STRING",
@@ -140,6 +141,8 @@ CALCS: list[tuple[str, str, str]] = [
     ("score", "reg_entry_pos", "sum({reg_entry_tp}) + sum({reg_entry_fn})"),
     ("score", "reg_entry_recall", "sum({reg_entry_tp}) / nullIf(sum({reg_entry_tp}) + sum({reg_entry_fn}), 0)"),
     ("score", "reg_entry_precision", "sum({reg_entry_tp}) / nullIf(sum({reg_entry_tp}) + sum({reg_entry_fp}), 0)"),
+    # 014 보조: 분류 라벨(+30 또는 +60분 ≥ 90) 기준 회귀 진입 재현율. 분류와 나란히 볼 때만
+    ("score", "reg_lbl_recall", "sum({reg_lbl_tp}) / nullIf(sum({reg_lbl_tp}) + sum({reg_lbl_fn}), 0)"),
     *[c for it in ITEMS for c in (
         ("score", f"recall_{it}",
          f"sumIf({{tp}}, {{item}} = '{it}') / nullIf(sumIf({{tp}} + {{fn}}, {{item}} = '{it}'), 0)"),
@@ -150,6 +153,9 @@ CALCS: list[tuple[str, str, str]] = [
         ("coverage", f"seen_ratio_{it}",
          (f"sumIf({{n_entered}}, {{reason}} = '모델이 봄' AND {{item}} = '{it}') "
           f"/ nullIf(sumIf({{n_entered}}, {{item}} = '{it}'), 0)")),
+        # 전체 관측 진입 대비 탐지율: 상태 이상·이력 부족으로 모델이 못 본 진입까지 분모에 넣는다(재현율과 따로 유지)
+        ("coverage", f"caught_all_{it}",
+         f"sumIf({{n_caught}}, {{item}} = '{it}') / nullIf(sumIf({{n_entered}}, {{item}} = '{it}'), 0)"),
     )],
 ]
 CALC_EXPR = {name: expr for _, name, expr in CALCS}
@@ -550,29 +556,33 @@ def e_model() -> dict:
         name = it.upper().replace("X", "x")  # NOx·SOx
         return [
             (kpi(f"e-k-rec-{it}", f"{name} 재현율", num(f"e-k-rec-{it}-v", s, f"recall_{it}", fmt="pct", places=1),
-                 sub="잡음 / 실제 진입 · 목표(안) ≥ 70%"), 9),
+                 sub="입력 가능 행 기준 · 잡음 / 실제 진입 · 목표(안) ≥ 70%"), 8),
             (kpi(f"e-k-pre-{it}", f"{name} 정밀도",
                  num(f"e-k-pre-{it}-v", s, f"precision_{it}", fmt="pct", places=1),
-                 sub="잡음 / 경고 · 목표(안) ≥ 20%"), 9),
+                 sub="잡음 / 경고 · 목표(안) ≥ 20%"), 7),
             (kpi(f"e-k-fp-{it}", f"{name} 회차당 헛경보", num(f"e-k-fp-{it}-v", s, f"fp_per_run_{it}", places=1),
-                 sub="목표(안) ≤ 20"), 9),
+                 sub="목표(안) ≤ 20"), 7),
             (kpi(f"e-k-cov-{it}", f"{name} 모델이 본 진입 비율",
                  num(f"e-k-cov-{it}-v", "coverage", f"seen_ratio_{it}", fmt="pct", places=0),
-                 sub="참고 · 나머지는 상태 이상·이력 부족"), 9),
+                 sub="참고 · 나머지는 상태 이상·이력 부족"), 7),
+            (kpi(f"e-k-all-{it}", f"{name} 전체 진입 대비 탐지율",
+                 num(f"e-k-all-{it}-v", "coverage", f"caught_all_{it}", fmt="pct", places=1),
+                 sub="참고 · 모델이 못 본 진입까지 분모 · 모델 필터와 무관"), 7),
         ]
 
     summary = table(
         "e-summary", "항목별 채점 (기간 합계)",
-        [dim("e-sum-item", s, "item")],
+        [dim("e-sum-item", s, "item"), dim("e-sum-model", s, "model_id")],
         [num("e-sum-recall", s, "recall", fmt="pct", places=1),
          num("e-sum-precision", s, "precision", fmt="pct", places=1),
          num("e-sum-fprun", s, "fp_per_run", places=1),
          num("e-sum-pos", s, "positives"), num("e-sum-tp", s, "tp"), num("e-sum-fn", s, "fn"),
          num("e-sum-alert", s, "alerts"), num("e-sum-fp", s, "fp"), num("e-sum-unscored", s, "unscored")],
-        {"e-sum-item": "항목", "e-sum-recall": "재현율", "e-sum-precision": "정밀도", "e-sum-fprun": "회차당 헛경보",
+        {"e-sum-item": "항목", "e-sum-model": "모델", "e-sum-recall": "재현율", "e-sum-precision": "정밀도", "e-sum-fprun": "회차당 헛경보",
          "e-sum-pos": "실제 진입", "e-sum-tp": "잡음", "e-sum-fn": "놓침", "e-sum-alert": "경고",
          "e-sum-fp": "헛경보", "e-sum-unscored": "채점 불가"},
-        sub="재현율 = 잡음 / 실제 진입(잡음+놓침), 정밀도 = 잡음 / 경고(잡음+헛경보). 실제 진입이 없으면 재현율은 빈 칸",
+        sub=("분류 슬롯만, 모델별. 재현율 = 잡음 / 실제 진입(잡음+놓침), 정밀도 = 잡음 / 경고(잡음+헛경보). "
+             "실제 진입이 없으면 재현율은 빈 칸"),
     )
     per_run = table(
         "e-runs", "회차별 채점",
@@ -596,14 +606,17 @@ def e_model() -> dict:
          num("e-reg-rmse", s, "reg_rmse", places=2), num("e-reg-bias", s, "reg_bias", places=2),
          num("e-reg-pos", s, "reg_entry_pos"), num("e-reg-tp", s, "reg_entry_tp"), num("e-reg-fp", s, "reg_entry_fp"),
          num("e-reg-recall", s, "reg_entry_recall", fmt="pct", places=1),
-         num("e-reg-precision", s, "reg_entry_precision", fmt="pct", places=1)],
+         num("e-reg-precision", s, "reg_entry_precision", fmt="pct", places=1),
+         num("e-reg-lbl-recall", s, "reg_lbl_recall", fmt="pct", places=1)],
         {"e-reg-slot": "슬롯", "e-reg-model": "모델", "e-reg-n": "채점 행", "e-reg-mae": "MAE (%p)",
          "e-reg-naive": "기준선 MAE", "e-reg-gain": "기준선 대비 개선", "e-reg-rmse": "RMSE", "e-reg-bias": "편향",
          "e-reg-pos": "실제 진입", "e-reg-tp": "잡음", "e-reg-fp": "헛경보", "e-reg-recall": "진입 재현율",
-         "e-reg-precision": "진입 정밀도"},
+         "e-reg-precision": "진입 정밀도", "e-reg-lbl-recall": "(보조) 분류 라벨 기준 재현율"},
         sort=("e-reg-slot", "ASC"),
         sub=("기준선 = '60분 뒤에도 지금 비율 그대로'. 개선이 0% 이하면 모델이 쓸모없다. 편향 > 0이면 높게 예측. "
-             "진입 칸은 지금 90% 미만인 행에서 예측 ≥ 90을 경고로 본 값(분류와 같은 조건). *_reg = 직접, *_delta_reg = 변화량, 판정에는 직접만"),
+             "진입 칸은 지금 90% 미만인 행에서 예측 ≥ 90을 경고, +60분 실제 ≥ 90을 진입으로 본 값. "
+             "(보조)는 분류 라벨(+30 또는 +60분 ≥ 90) 기준. *_reg = 직접, *_delta_reg = 변화량, "
+             "판정 행에는 rules.json primary_reg 슬롯만"),
     )
     trend = line("e-trend", "날짜별 재현율", dim("e-tr-date", s, "measured_date", date="DAY"),
                  [num("e-tr-recall", s, "recall", fmt="pct", places=0)], color=dim("e-tr-item", s, "item"),
@@ -634,10 +647,49 @@ def e_model() -> dict:
          ("회차당 헛경보", "30분 회차 하나에 울린 틀린 경고 수", "(안) ≤ 20")],
         note="(안)은 E가 확정하기 전 제안값. 답지(+30·+60분 값)가 아직 없는 행은 채점 불가로 따로 센다. KPI 카드는 윗줄 NOx, 아랫줄 SOx. SOx는 진입이 드물어 한두 건에도 크게 흔들린다.",
     )
-    return sheet("e", "E · 모델", head,
-                 [cards("nox"), cards("sox"), [(summary, 36)], [(per_run, 24), (trend, 12)],
-                  [(reg, 36)], [(coverage, 36)], [(cases, 36)]],
-                 [4, 4, 6, 10, 7, 7, 12])
+    layout = [cards("nox"), cards("sox"), [(summary, 36)], [(per_run, 24), (trend, 12)],
+              [(reg, 36)], [(coverage, 36)], [(cases, 36)]]
+    out = sheet("e", "E · 모델", head, layout, [4, 4, 6, 10, 7, 7, 12])
+    # 모델 ID 필터: 채점(score) 데이터셋을 쓰는 시각화에만 건다. 모델 교체 전후가 합산되지 않게 골라 본다(#106 E 리뷰)
+    scored = [visual_id(v) for line_items in layout for v, _ in line_items
+              if any(f.get("Column", {}).get("DataSetIdentifier") == s for f in _fields(v))]
+    out["FilterControls"] = [{"Dropdown": {
+        "FilterControlId": "e-model-ctrl", "Title": "모델", "SourceFilterId": "e-model-filter", "Type": "MULTI_SELECT"}}]
+    out["SheetControlLayouts"] = [{"Configuration": {"GridLayout": {"Elements": [
+        {"ElementId": "e-model-ctrl", "ElementType": "FILTER_CONTROL", "ColumnSpan": 2, "RowSpan": 1}]}}}]
+    E_FILTER_GROUPS[:] = [{
+        "FilterGroupId": "e-model-group", "CrossDataset": "SINGLE_DATASET", "Status": "ENABLED",
+        "Filters": [{"CategoryFilter": {
+            "FilterId": "e-model-filter", "Column": _col(s, "model_id"),
+            "Configuration": {"FilterListConfiguration": {"MatchOperator": "CONTAINS",
+                                                          "SelectAllOptions": "FILTER_ALL_VALUES"}}}}],
+        "ScopeConfiguration": {"SelectedSheets": {"SheetVisualScopingConfigurations": [
+            {"SheetId": "e", "Scope": "SELECTED_VISUALS", "VisualIds": scored}]}},
+    }]
+    return out
+
+
+E_FILTER_GROUPS: list[dict] = []  # e_model()이 채운다
+
+
+def _fields(v: dict) -> list[dict]:
+    """시각화 안의 모든 칸(측정·차원). 칸에는 Column이 있다."""
+    found: list[dict] = []
+
+    def walk(o):
+        if isinstance(o, dict):
+            if "FieldId" in o and "Column" in o:
+                found.append(o)
+            for x in o.values():
+                walk(x)
+        elif isinstance(o, list):
+            for x in o:
+                walk(x)
+        else:
+            return
+
+    walk(v)
+    return found
 
 
 def definition() -> dict:
@@ -647,6 +699,7 @@ def definition() -> dict:
             for ident, (ds_id, _) in DATASETS.items()
         ],
         "Sheets": [a_platform(), b_collect(), c_contract(), d_agent(), e_model()],
+        "FilterGroups": E_FILTER_GROUPS,
         "CalculatedFields": [{"DataSetIdentifier": ds, "Name": name, "Expression": expr} for ds, name, expr in CALCS],
         "AnalysisDefaults": {"DefaultNewSheetConfiguration": {
             "InteractiveLayoutConfiguration": {"Grid": {"CanvasSizeOptions": {

@@ -86,3 +86,14 @@ def test_count_fields_use_string_columns():
         if "CategoricalMeasureField" in n:
             col = n["CategoricalMeasureField"]["Column"]
             assert build.DATASETS[col["DataSetIdentifier"]][1][col["ColumnName"]] == "STRING", col
+
+
+def test_model_filter_scopes_only_score_visuals():
+    """E 탭 모델 필터는 채점(score) 데이터셋 시각화에만 걸린다. 커버리지·사례는 다른 데이터셋이라 빠진다(#106 E 리뷰)."""
+    d = build.definition()
+    (group,) = d["FilterGroups"]
+    ids = group["ScopeConfiguration"]["SelectedSheets"]["SheetVisualScopingConfigurations"][0]["VisualIds"]
+    assert {"e-summary", "e-runs", "e-reg", "e-trend", "e-k-rec-nox", "e-k-rec-sox"} <= set(ids)
+    assert not {"e-coverage", "e-cases", "e-k-cov-nox", "e-k-all-nox"} & set(ids)
+    e_sheet = next(s for s in d["Sheets"] if s["SheetId"] == "e")
+    assert e_sheet["FilterControls"][0]["Dropdown"]["SourceFilterId"] == group["Filters"][0]["CategoryFilter"]["FilterId"]

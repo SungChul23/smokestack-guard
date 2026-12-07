@@ -19,6 +19,8 @@ locals {
         # 013 회귀 채점 (2026-12-04)
         ["reg_sq_err_sum", "DECIMAL"], ["reg_err_sum", "DECIMAL"], ["reg_naive_abs_err_sum", "DECIMAL"],
         ["reg_entry_tp", "INTEGER"], ["reg_entry_fp", "INTEGER"], ["reg_entry_fn", "INTEGER"], ["reg_entry_tn", "INTEGER"],
+        # 014 회귀 진입 보조 지표(분류 라벨 기준, 2026-12-07). 마이그레이션 014를 먼저 적용해야 한다
+        ["reg_lbl_tp", "INTEGER"], ["reg_lbl_fp", "INTEGER"], ["reg_lbl_fn", "INTEGER"], ["reg_lbl_tn", "INTEGER"],
       ]
     }
     "ops-coverage" = {
