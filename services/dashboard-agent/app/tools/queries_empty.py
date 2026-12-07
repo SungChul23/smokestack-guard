@@ -26,10 +26,12 @@ REASONS = {  # 열 이름 → (상태 코드, 표 머리)
     "not_monitored": ((8,), "미측정"),
     "other": ((9, 99), "확인 불가·기타"),
 }
-FOCUS = ("empty", *REASONS, "null_value", "no_row")  # 줄 세우기 기준(사용자가 특정 이유를 말했을 때만)
+FOCUS = ("empty", *REASONS, "null_value", "no_row", "breaks")  # 줄 세우기 기준(사용자가 특정 이유를 말했을 때만)
+# breaks(12-07 결정): '값이 들어오다 끊긴' = 정상 값 칸 다음 칸이 빈 칸인 횟수(값 있음 → 없음). 기간 내내 값이 없던 굴뚝과
+# 빈 칸이 가장 많은 굴뚝은 따로 알린다(사람이 보고 싶은 게 '아예 안 들어온 곳'·'많이 빈 곳'일 수 있다)
 
 
-def empty_cells(db: Db, scope: Scope, item: str, period: Period, focus: str, as_of: datetime | None) -> ToolResult:
+def empty_cells(db: Db, scope: Scope, item: str, period: Period, focus: str, as_of: datetime | None, top_n: int | None = None) -> ToolResult:
     _check_item(item)
     if focus not in FOCUS:
         raise ValueError(f"지원하지 않는 기준입니다: {focus}")
@@ -58,14 +60,22 @@ def empty_cells(db: Db, scope: Scope, item: str, period: Period, focus: str, as_
           FROM obs.measurement_30m m JOIN st ON st.stack_key = m.stack_key
           WHERE m.item = %s AND m.status_code = 0 AND m.value IS NOT NULL AND m.measured_at < %s
           GROUP BY m.stack_key
+        ), brk AS (
+          -- 끊김: 정상 값의 다음 정상 값이 30분 뒤가 아니다(그 사이가 빈 칸). 기간 끝 바로 앞의 마지막 정상 값 다음이 기간 안이면 그것도 끊김
+          SELECT v.stack_key, count(*) FILTER (WHERE v.nxt IS DISTINCT FROM v.measured_at + interval '30 minutes' AND v.measured_at + interval '30 minutes' < %s) AS n_breaks
+          FROM (SELECT m.stack_key, m.measured_at, lead(m.measured_at) OVER (PARTITION BY m.stack_key ORDER BY m.measured_at) AS nxt
+                FROM obs.measurement_30m m JOIN st ON st.stack_key = m.stack_key
+                WHERE m.item = %s AND m.measured_at >= %s AND m.measured_at < %s AND m.status_code = 0 AND m.value IS NOT NULL) v
+          GROUP BY v.stack_key
         )
-        SELECT st.stack_key, st.stack_code, st.display_name, st.region_sido,
+        SELECT st.stack_key, st.stack_code, st.display_name, st.region_sido, coalesce(brk.n_breaks, 0) AS n_breaks,
                agg.n_rows, agg.n_ok, agg.n_null_value, {", ".join(f"agg.n_{k}" for k in REASONS)},
                tail.tail_at, tail.tail_code, c.display_ko AS tail_reason, lastok.last_ok
         FROM st LEFT JOIN agg ON agg.stack_key = st.stack_key LEFT JOIN tail ON tail.stack_key = st.stack_key
         LEFT JOIN ref.status_code c ON c.code = tail.tail_code LEFT JOIN lastok ON lastok.stack_key = st.stack_key
+        LEFT JOIN brk ON brk.stack_key = st.stack_key
         """,
-        [*sp, item, period.start, period.end, item, period.start, period.end, item, period.end],
+        [*sp, item, period.start, period.end, item, period.start, period.end, item, period.end, period.end, item, period.start, period.end],
     )
     expected = period.slots
     last_slot = period.end - SLOT
@@ -74,7 +84,8 @@ def empty_cells(db: Db, scope: Scope, item: str, period: Period, focus: str, as_
     for r in rows:
         n_rows, n_ok = int(r["n_rows"] or 0), int(r["n_ok"] or 0)
         x = {"subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack_key": r["stack_key"], "sido": r["region_sido"],
-             "n_slots": expected, "n_empty": max(expected - n_ok, 0), "n_no_row": max(expected - n_rows, 0), "n_null_value": int(r["n_null_value"] or 0)}
+             "n_slots": expected, "n_empty": max(expected - n_ok, 0), "n_no_row": max(expected - n_rows, 0), "n_null_value": int(r["n_null_value"] or 0),
+             "n_ok": n_ok, "n_breaks": int(r["n_breaks"] or 0)}
         for k in REASONS:
             x[f"n_{k}"] = int(r[f"n_{k}"] or 0)
         x["empty_pct"] = round(100 * x["n_empty"] / expected, 1) if expected else None
@@ -91,15 +102,21 @@ def empty_cells(db: Db, scope: Scope, item: str, period: Period, focus: str, as_
             by_reason[k] = by_reason.get(k, 0) + x[f"n_{k}"]
         out.append(x)
     key = "n_empty" if focus == "empty" else f"n_{focus}"
-    listed = sorted((x for x in out if x[key] > 0), key=lambda x: (-x[key], -x["n_empty"], x["subject"]))[:MAX_ROWS]
-    label = "빈 칸" if focus == "empty" else ({k: v[1] for k, v in REASONS.items()} | {"null_value": "값 없음", "no_row": "줄 없음"})[focus]
+    limit = max(1, min(int(top_n), MAX_ROWS)) if top_n else MAX_ROWS
+    listed = sorted((x for x in out if x[key] > 0), key=lambda x: (-x[key], -x["n_empty"], x["subject"]))[:limit]
+    label = "빈 칸" if focus == "empty" else ({k: v[1] for k, v in REASONS.items()} | {"null_value": "값 없음", "no_row": "줄 없음", "breaks": "끊김"})[focus]
     title = f"{scope.label} {ITEM_LABEL[item]} 빈 칸 현황" + ("" if focus == "empty" else f"({label} 많은 순)")
-    cols = [col("subject", "굴뚝"), col("n_empty", "빈 칸"), col("empty_pct", "빈 칸 비율", "%"), col("n_stopped", "가동중지"), col("n_no_signal", "미수신"),
+    cols = [col("subject", "굴뚝"), *([col("n_breaks", "끊김 횟수")] if focus == "breaks" else []), col("n_empty", "빈 칸"), col("empty_pct", "빈 칸 비율", "%"), col("n_stopped", "가동중지"), col("n_no_signal", "미수신"),
             col("n_check", "보수·점검"), col("n_no_row", "줄 없음"), col("n_etc", "그 밖"), col("empty_since", "끝까지 빈 구간 시작"), col("empty_reason", "그 이유"),
             col("last_ok", "마지막 정상")]
     summary = {"n_stacks": len(out), "n_with_empty": sum(1 for x in out if x["n_empty"] > 0), "n_matched": sum(1 for x in out if x[key] > 0),
                "expected_slots": expected, "focus": focus, "focus_label": label, "one_stack": scope.kind == "stack",
                "by_reason": by_reason, "n_empty_all": sum(x["n_empty"] for x in out)}
+    if focus == "breaks":  # 따로 보일 것: 기간 내내 값이 없던 굴뚝, 값이 있던 굴뚝 중 빈 칸이 가장 많은 곳
+        never = sorted((x for x in out if x["n_ok"] == 0), key=lambda x: x["subject"])
+        most = sorted((x for x in out if x["n_ok"] > 0 and x["n_empty"] > 0), key=lambda x: (-x["n_empty"], x["subject"]))[:5]
+        summary.update(n_never=len(never), never=[x["subject"] for x in never[:5]],
+                       most_empty=[{"subject": x["subject"], "n_empty": x["n_empty"], "why": {k: x[f"n_{k}"] for k in ("stopped", "no_signal", "no_row") if x[f"n_{k}"]}} for x in most])
     res = ToolResult("empty_cells", "ok" if out else "empty", title, cols, listed, summary, _meta(item, period, as_of))
     if not out:
         res.notices.append("이 범위에 굴뚝이 없습니다.")

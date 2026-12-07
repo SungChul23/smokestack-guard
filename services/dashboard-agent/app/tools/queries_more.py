@@ -49,7 +49,7 @@ def compare_values(db: Db, item: str, measure: str, a: tuple[Scope, Period], b: 
         [col("label", "구분"), col("subject", "굴뚝"), col("period", "기간"), col("value", CMP_MEASURES[measure], "ppm"), col("ratio_pct", "기준 대비", "%"), col("n_used", "사용"), col("n_excluded", "제외")],
         rows, summary, _meta(item, None, as_of), notices=notices,
     )
-    res.meta.period_label = "A와 B"
+    res.meta.period_label = a[1].label if a[1].label == b[1].label else f"{a[1].label} 대 {b[1].label}"  # 기록·기준 문장이 쓴다(12-07: 'A와 B'로만 남았다)
     return res
 
 

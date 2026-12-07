@@ -5,21 +5,25 @@
 - law_fixed: 원문을 읽고 정리해 둔 고정 답(law_fixed). 모델·검색 호출 없음.
 - law_search: 문서 검색 + 모델 요약(chat._search_law). 카드 가운데 유일하게 모델을 부른다.
 
+질문(모델 도구)에서 나온 후보를 고른 계획(via=ask)은 카탈로그 검사 없이 그 모델 도구로 실행한다(_run_asked, 12-07).
 결과가 정상이면 follow_up이 꼬리물기 카드 1장을 고른다(catalog.pick_next, cards.json의 next). 모델 호출 없음.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from app.tools import catalog as cat_
 from app.tools.core import ToolResult
-from app.tools.plan_call import Ctx, PlanError, _site_name, run_tool
+from app.tools.plan_call import TOOLS, Ctx, PlanError, _site_name, run_tool
 
 
 def run_card(plan: dict[str, Any], *, ctx: Callable[[], Ctx], docs: Any = None, guardrail: Callable[[], Any] | None = None) -> tuple[ToolResult, cat_.Prepared]:
     """ctx·guardrail은 만드는 함수로 받아 필요한 카드에서만 만든다(법령 카드는 DB를, DB 카드는 가드레일을 쓰지 않는다)."""
+    if plan.get("via") == "ask":
+        return _run_asked(plan, ctx)
     p = cat_.prepare(plan)
     if p.status != "ok":
         return ToolResult(p.card, p.status, notices=p.notices), p
@@ -33,6 +37,25 @@ def run_card(plan: dict[str, Any], *, ctx: Callable[[], Ctx], docs: Any = None, 
         return run_tool(p.tool, p.args, ctx()), p
     except PlanError as e:
         return ToolResult(p.card, "error", notices=[str(e)]), p
+
+
+def _run_asked(plan: dict[str, Any], ctx: Callable[[], Ctx]) -> tuple[ToolResult, cat_.Prepared]:
+    """질문에서 나온 후보를 고른 실행(chat._pick_plan이 via=ask를 단다). 카드 목록이 아니라 그 질문이 부른 모델 도구를 같은 검사로 실행한다:
+    카드는 모델 도구보다 받는 칸·값이 좁아 고르면 막혔다(12-07 운영: 포스코 굴뚝). 화면이 넣은 대상(target·target_b)은 도구 형식 검사 밖의 칸이다."""
+    from app.tools.llm_schema import validate_call
+
+    tool = str(plan.get("card") or "")
+    args = dict(plan["args"]) if isinstance(plan.get("args"), dict) else {}
+    p = cat_.Prepared(tool, "db", tool, args, card_args=args, key=cat_.plan_key(tool, args))
+    if tool not in TOOLS:
+        return ToolResult(tool, "error", notices=[f"모르는 도구입니다: {tool or '-'}"]), replace(p, status="error")
+    problems = validate_call(tool, {k: v for k, v in args.items() if k not in ("target", "target_b")})
+    if problems:
+        return ToolResult(tool, "error", notices=["이 요청은 실행할 수 없습니다: " + "; ".join(problems[:3])]), replace(p, status="error")
+    try:
+        return run_tool(tool, args, ctx()), p
+    except PlanError as e:
+        return ToolResult(tool, "error", notices=[str(e)]), p
 
 
 NO_NEXT = frozenset({"error", "needs_input", "unsupported"})

@@ -107,7 +107,13 @@ def summarize_answer(out: dict, route: str = "ask", chosen: dict | None = None) 
         "law": law or None,
         "route": route,
         "plan": out.get("plan"),
-        "result": {"status": (res or {}).get("status"), "title": (res or {}).get("title"), "n_rows": len((res or {}).get("rows") or [])} if res else None,
+        "result": {"status": (res or {}).get("status"), "title": (res or {}).get("title"), "n_rows": len((res or {}).get("rows") or []),
+                   # 답에 쓴 기간·자료 시각(12-07: '몇 시간 기준이야?'에 칸만 보고 '물질 NOx'만 답함. 도구가 정한 기본 기간은 칸에 없다)
+                   "period": ((res or {}).get("meta") or {}).get("period_label"), "as_of": ((res or {}).get("meta") or {}).get("as_of"),
+                   "basis": ((res or {}).get("meta") or {}).get("basis")} if res else None,
+        # 결과마다의 기준(12-07: 도구를 둘 이상 부른 턴은 첫 결과의 기간만 남았다)
+        "bases": [{"title": r.get("title"), "period": (r.get("meta") or {}).get("period_label"), "as_of": (r.get("meta") or {}).get("as_of"),
+                   "basis": (r.get("meta") or {}).get("basis")} for r in results if r.get("status") in ("ok", "empty")] if len(results) > 1 else None,
         "shown": shown,
         "parts": parts,  # 여러 도구를 함께 부른 턴: 결과마다(첫 결과만 남기면 뒤의 법령 등이 다음 턴 맥락에서 빠진다)
         "lead": mask_pii((out.get("lead") or {}).get("text") or "") or None,  # 모델이 쓴 글이라 저장 전에 가린다
@@ -126,6 +132,8 @@ def _shown(res: dict | None, n: int = SHOWN_MAX) -> list[dict]:
         if i > n:
             break
         label = r.get("subject") or r.get("display_name") or r.get("site_name") or r.get("name") or r.get("stack") or ""
+        if not label and r.get("site_id"):  # 사업장별 묶음 행은 이름이 group 칸에(12-07 운영: 보여 준 사업장 이름이 비어 '그중 2번'을 못 이어 받음)
+            label = r.get("group") or ""
         ident = r.get("stack_key") or r.get("site_id")
         if not ident and not label:  # 굴뚝·사업장이 아닌 행(추이의 시각 행 등)은 '보여 준 대상'이 아니다
             continue
@@ -197,7 +205,9 @@ def load_context(conn: Any, conversation_id: str, state: dict, today: Any = None
             continue
         ev, shown_targets = _canonical_shown(conn, t["assistant"]["evidence"] or {})
         plan = ev.get("plan") or {}
-        h = {"q": t["user"]["body_masked"], "tool": plan.get("card") or "", "args": plan.get("args") or {}, "result": _result_text(ev), "shown_targets": shown_targets}
+        h = {"q": t["user"]["body_masked"], "tool": plan.get("card") or "", "args": plan.get("args") or {}, "result": _result_text(ev), "shown_targets": shown_targets,
+             "period_label": (ev.get("result") or {}).get("period"), "as_of": (ev.get("result") or {}).get("as_of"),
+             "calc": (ev.get("result") or {}).get("basis"), "bases": ev.get("bases")}
         day = t["assistant"]["created_at"].astimezone(ZoneInfo("Asia/Seoul")).date()
         if today is not None and day < today:  # 오늘보다 앞선 턴만(시험의 고정 '지금'보다 뒤에 저장된 행은 오늘로 본다)
             h["day"] = f"{day:%m-%d}({'월화수목금토일'[day.weekday()]})"

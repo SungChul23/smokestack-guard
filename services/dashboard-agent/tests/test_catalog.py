@@ -157,13 +157,18 @@ def test_llm_tool_list_unchanged():
     # 2026-12-06 갱신: limit_status(기준 대비 현황 — 넘은·가까운 곳·횟수·이어진 시간·새로 넘음을 한 조회로)와 look 칸, 이어 보기 출발에 limit_status·empty_cells.
     # 2026-12-06 갱신: empty_cells(빈 칸 현황 — 끊김·공백·미수신·가동중지·점검·왜 비었나·언제부터를 한 조회로)와 focus 칸.
     # 2026-12-06 갱신: site_view scope에 sites_named(여러 사업장 굴뚝들을 한 표로, 계획 측정 94문항에서 모델이 이미 그렇게 부름).
+    # 2026-12-07 갱신: empty_cells 설명에 '자주 끊긴 → focus=breaks'(측정: '자주 끊긴 굴뚝 top 5'가 empty로 감).
+    # 2026-12-07 갱신: empty_cells focus에 breaks(값 있음 → 없음 끊김 횟수)와 top_n(운영: '자주 끊긴 굴뚝 top 5'에 안 들어온 굴뚝이 1위, 40곳).
+    # 2026-12-07 갱신: signal에 min_stacks(굴뚝 N개 이상 사업장, 운영: '굴뚝 개수가 5개 이상 되는 사업장'에 무관한 상태 표).
+    # 2026-12-07 갱신: surge(급등 — 최근 N시간 30분·1시간 전보다 1.5배, 그 칸이 기준 70% 초과일 때만)와 hours 칸.
+    # 2026-12-07 갱신: period에 this_week(이번 주 월~지금)·last_week(지난주 월~일)를 더했다(운영: '이번주 경기도 초과'를 지난 7일로 답함).
     # 도구 선택 정확도는 생성 문항으로 다시 재지 않는다 — 운영 질의 기록(spec 323)의 반응 신호로 본다.
     now = json.loads(json.dumps(build_tools(), ensure_ascii=False, sort_keys=True))
     before = json.loads((FIX / "llm_tools_snapshot.json").read_text(encoding="utf-8"))
     assert now == before, "모델 도구 목록이 바뀌었다: 도구 선택 평가를 다시 하고 스냅숏을 갱신한다"
 
 
-@pytest.mark.parametrize("tool", sorted(set(DEFAULTS) - {"hour_pattern", "empty_cells", "limit_status"}))  # 에이전트 전용(카드 없음)
+@pytest.mark.parametrize("tool", sorted(set(DEFAULTS) - {"hour_pattern", "empty_cells", "limit_status", "surge"}))  # 에이전트 전용(카드 없음)
 def test_llm_defaults_match_card_defaults(tool):
     """모델이 비운 칸의 기본값 = 그 도구를 부르는 카드의 기본값(범위는 제외: 카드는 '선택한 …'이 기본)."""
     paths = C.cards_for_tool("gaps" if tool == "why_empty" else tool)
