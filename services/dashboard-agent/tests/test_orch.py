@@ -201,7 +201,7 @@ def test_form_for_an_unknown_target_apologizes_but_a_feature_form_does_not(pgdb,
     from app.chat import FORM_CHOOSE, FORM_SORRY
 
     out = run(pgdb, OrchBedrock(route=[[tu("route", d=["data"])]], data=[[tu("request_form", card="site_view")]]), "1~10까지의 굴뚝을 보여줘")
-    assert out["form"]["message"] == FORM_SORRY and out["text"].startswith("죄송합니다.")
+    assert out["form"]["message"] == FORM_SORRY and out["text"].startswith("어느 굴뚝·사업장을 볼지") and "죄송" not in out["text"]  # 12-07: 대상만 필요하니 중립 문구
     out2 = run(pgdb, OrchBedrock(route=[[tu("route", d=["data"])]], data=[[tu("request_form", card="report")]]), "보고서 하나 뽑아 줘 봐")
     assert out2["form"]["message"] == FORM_CHOOSE and out2["form"]["missing"] == ["kind", "scope"]  # 12-07: 빈 칸 없는 폼은 고를 칸을 연다
 

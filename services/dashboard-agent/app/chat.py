@@ -20,7 +20,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from app import targets
@@ -67,7 +67,7 @@ PART_DOWN = "죄송합니다. 일부 질문은 AI 응답이 원활하지 않아 
 # 연계(이어 보기 then): 앞 결과가 있어야 뒤를 보는 묶음이라 어느 단계든 실패하면 묶어서 사과 한 번
 CHAIN_FAIL = "죄송합니다. 앞 결과에서 이어 볼 대상을 찾지 못해 답하지 못했습니다."
 # 폼(12-06 결정): 대상을 몰라서 연 폼은 사과를 붙이고, 모델 도구에 없는 기능의 카드 폼은 안내만 한다
-FORM_SORRY = "죄송합니다. 어느 굴뚝·사업장인지 이해하지 못했습니다. 이름을 알려 주시거나 아래 폼에서 대상을 골라 주십시오."
+FORM_SORRY = "어느 굴뚝·사업장을 볼지 아래 폼에서 골라 주시거나 이름을 알려 주십시오."  # 질문은 알아들었고 대상만 필요하다(12-07: 사과 문구가 '이해 못함'처럼 읽혔다)
 FORM_FILL = "아래 폼에서 빈 칸을 채워 주십시오."
 SCOPE_ASK = "전국에서 볼까요, 내 즐겨찾기에서 볼까요?"
 FAV_WORDS = re.compile(r"즐겨\s*찾기|즐찾|관심\s*(?:굴뚝|사업장)|내\s*(?:굴뚝|사업장|목록)|저장(?:한|해\s*둔)")
@@ -262,6 +262,19 @@ def _to_plan(tool: str, args: dict[str, Any]) -> dict[str, Any]:
 
 def _last_tool(inp: Any) -> str | None:
     return next((str(h["tool"]) for h in reversed(inp.history or []) if isinstance(h, dict) and h.get("tool")), None)
+
+
+def lag_note(results: Any, now: datetime) -> str:
+    """지금까지 닿는 기간(끝이 최신 자료 시각을 넘는 기간: 지금·오늘·최근 N시간 등)을 답했는데, 최신 자료가 지금보다 LAG_NOTICE_HOURS 이상 늦으면 안내 한 줄.
+    지난 기간(어제 등)만 답했으면 말하지 않는다. 평소 지연은 약 70분이다."""
+    from app.tools.core import LAG_NOTICE_HOURS
+
+    as_of = next((r.meta.as_of for r in results if r.meta and r.meta.as_of and r.meta.end and r.meta.end > r.meta.as_of), None)
+    if as_of is None or now - as_of < timedelta(hours=LAG_NOTICE_HOURS):
+        return ""
+    hours = int((now - as_of).total_seconds() // 3600)
+    return (f"자료 지연: 가장 최근 자료가 {as_of:%m-%d %H:%M} 측정분으로 지금({now:%H:%M})보다 {hours}시간 넘게 늦습니다. "
+            "공개 자료(CleanSYS)가 늦게 들어오거나 보내지 않은 것일 수 있어, '지금' 값은 그 시각 기준입니다.")
 
 
 def _last_target(inp: Any, db: Any) -> tuple[str, str] | None:
@@ -771,6 +784,9 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         part_notes.append(CHAIN_FAIL)
     if done and _future_words(g.text, now) and any(r.tool in ("forecast", "decision_status") for r in done.values()):
         part_notes.append(FUTURE_NOTE)  # '내일 NOx 예측해줘'(12-07 재시험): 판정은 60분 앞까지만이라는 것을 밝힌다
+    lag = lag_note(done.values(), now) if done else ""
+    if lag:
+        part_notes.append(lag)  # 자료가 실제 시각보다 2시간 이상 늦다(12-07 결정: 공개 API가 늦게·안 보낼 수 있다)
     if done and _EMISSION.search(g.text) and any(r.tool not in ("search_law", "decision_status", "forecast") for r in done.values()):
         part_notes.append(EMISSION_NOTE)  # 배출량을 물었는데 농도로 답했다: 바꿔 답한 것을 말한다(12-07 감중)
     texts = _one_footer(_no_repeated_title(texts))  # 같은 제목(NOx·SOx 두 결과)은 한 번, 기준 시각이 같으면 끝에 한 번만

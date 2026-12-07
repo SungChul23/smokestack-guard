@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 from datetime import datetime
 
-from app.tools.core import LATEST_HOURS, ToolResult
+from app.tools.core import ToolResult
 
 _WORD = {"mean": "평균", "max": "최댓값", "min": "최솟값", "median": "중앙값", "stddev": "표준편차"}
 
@@ -398,7 +398,7 @@ def render(r: ToolResult) -> str:
             lines += _value_lines(r)
     elif r.tool == "list_by_condition":
         what = "허용기준을 넘은" if s["condition"] == "exceed" else f"기준의 {int(s['threshold'])}% 이상 100% 미만인"
-        basis = f", 굴뚝마다 최근 {LATEST_HOURS}시간 안 가장 최근 정상 값" if s.get("basis") == "latest" else ""
+        basis = ", 가장 최근 측정분(30분 한 칸) 기준" if s.get("basis") == "latest" else ""
         if r.status == "empty":
             lines.append("이 범위·기간에는 정상 숫자 관측이 있는 굴뚝이 없습니다.")
         elif s["n_listed"] == 0:
@@ -454,7 +454,7 @@ def render(r: ToolResult) -> str:
     elif r.tool == "why_now":  # '왜 지금 초과로 나와?'(12-07 결정 틀): 판단 근거만, 원인은 추정하지 않는다
         if r.status != "ok":
             last = f" 마지막 정상 값은 {_t(s['last_ok'])}입니다." if s.get("last_ok") else ""
-            lines.append(f"최근 {s['hours']}시간 동안 정상 측정값이 없어 지금 상태를 판단할 수 없습니다.{last}")
+            lines.append(f"가장 최근 측정분에 정상 값이 없어 지금 상태를 판단할 수 없습니다.{last}")
         else:
             head = f"가장 최근에 받은 {_t(s['at'])} 측정값(30분 평균)이 {_n(s['value'])} ppm으로 허용기준 {_n(s['limit_value'])} ppm의 {_n(s['ratio_pct'], 1)}%"
             if s["state"] == "초과":

@@ -153,7 +153,7 @@ def list_by_condition(
     base = [item, period.start, period.end, *sp]
     latest = period.id == "latest"
     if latest:
-        # '지금': 굴뚝마다 기간(최근 3시간, core.LATEST_HOURS) 안의 가장 최근 정상 값 하나로 가른다(signal·화면 첫 카드 숫자와 같은 정의).
+        # '지금': 굴뚝마다 기간(가장 최근 한 칸, core.LATEST_LABEL) 안의 정상 값 하나로 가른다(signal·화면 첫 카드 숫자와 같은 정의).
         # 기간 중 한 번이라도 넘은 곳은 '오늘'·'최근 24시간' 같은 기간으로 본다(아래 max 갈래).
         cond = "lv.ratio_pct >= %s" + (" AND lv.ratio_pct < %s" if high is not None else "")
         cond_params = [low] + ([high] if high is not None else [])

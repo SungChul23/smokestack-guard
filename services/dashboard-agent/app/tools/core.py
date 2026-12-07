@@ -43,8 +43,11 @@ CARD_ONLY_PERIODS = ("week", "this_week", "last_week")
 # 모델 도구에도 따로 넣는 주 단위 기간(llm_schema·prompts가 PERIOD_IDS 뒤에 붙인다). 이번 주·지난주는 달력 주(월~일): 모델이 날짜를 세지 않게 코드가 정한다(12-07 결정,
 # 운영: '이번주 경기도 초과'를 지난 7일로 답함)
 WEEK_PERIODS = ("week", "this_week", "last_week")
-# '지금'(latest)은 최근 N시간 안 마지막 정상 값(12-07 결정: 화면 지도·상단 공지의 3시간 규칙과 맞춘다. 24시간이면 어제 오후 값이 '지금 초과'로 나왔다)
-LATEST_HOURS = 3
+# '지금'(latest)은 가장 최근 한 칸(30분)만(12-07 2차 결정: 3시간 창이면 굴뚝마다 다른 시각의 값이 섞였다. 그 칸에 값이 없는 굴뚝은 '자료 없음').
+# 자료가 실제 시각보다 늦으면(LAG_NOTICE_HOURS 이상) 답에 지연을 알린다(chat.lag_note). 공개 API 지연은 평소 약 70분
+LATEST_HOURS = 0.5
+LATEST_LABEL = "가장 최근 측정분(30분 한 칸)"
+LAG_NOTICE_HOURS = 2
 
 
 @dataclass(frozen=True)
@@ -92,7 +95,7 @@ def resolve_period(period_id: str, now: datetime, as_of: datetime | None, day: d
     today0 = datetime.combine(now.date(), datetime.min.time())
     cap = as_of + SLOT if as_of else now  # 최신 칸까지 포함(그 뒤는 아직 오지 않은 칸)
     if period_id == "latest":
-        start, end, label = cap - timedelta(hours=LATEST_HOURS), cap, f"최근 {LATEST_HOURS}시간 안의 가장 최근 값"
+        start, end, label = cap - SLOT, cap, LATEST_LABEL
     elif period_id == "yesterday":
         start, end = today0 - timedelta(days=1), today0
         label = f"{_day(start.date())} 하루"

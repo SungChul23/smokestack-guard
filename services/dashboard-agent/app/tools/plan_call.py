@@ -337,7 +337,7 @@ def _card_limit_status(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
             raise PlanError("기준 시점을 다시 선택해 주십시오.")
         start, end = qm.overnight_window(since, ctx.now, as_of)
         period = Period("range", f"{start:%m-%d %H:%M} ~ {end:%m-%d %H:%M}", start, end, max(int((end - start) / SLOT), 0))
-    elif look == "now":  # '지금 넘은 곳'은 기간 말과 상관없이 최근 3시간 안 마지막 값(12-07 재시험: period=today와 함께 와서 03:30 값까지 '지금 초과' 17곳)
+    elif look == "now":  # '지금 넘은 곳'은 기간 말과 상관없이 가장 최근 한 칸(12-07 재시험: period=today와 함께 와서 03:30 값까지 '지금 초과' 17곳)
         period = resolve_period("latest", ctx.now, as_of)
     else:
         period = _period(ctx, a, "today")

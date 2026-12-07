@@ -373,7 +373,7 @@ def test_record_keeps_the_period_the_answer_used(pgdb):
 
     r = _tool(pgdb, "signal", {"scope": "region", "region": "경기", "group_by": "site"})  # 칸에 기간이 없다(도구 기본값: 최근 값)
     ev = summarize_answer({"result": r.to_dict(), "plan": {"card": "signal", "args": {"scope": "region", "region": "경기", "group_by": "site"}}})
-    assert ev["result"]["period"] == "최근 3시간 안의 가장 최근 값" and ev["result"]["as_of"] == "2026-11-12T11:30"
+    assert ev["result"]["period"] == "가장 최근 측정분(30분 한 칸)" and ev["result"]["as_of"] == "2026-11-12T11:30"
 
 
 def test_basis_question_answers_from_the_record_without_the_model(pgdb, orch_on):
@@ -452,16 +452,32 @@ def test_free_times_snap_to_30_minute_slots(frm, to, want):
     assert (_hhmm(frm, end=False).seconds // 60, int(_hhmm(to, end=True).total_seconds() // 60)) == want  # 12-07 운영: '12시 NOx' → 12:00~12:59가 오류
 
 
-# ── '지금' = 최근 3시간(12-07 결정) ───────────────────────────
-def test_now_means_the_last_3_hours(pgdb):
+# ── '지금' = 가장 최근 한 칸(12-07 2차 결정, 1차는 최근 3시간) ─────────────
+def test_now_means_the_latest_slot_only(pgdb):
     key = stack_key("S3", "1")  # 평소 10 ppm(20%)
-    pgdb.conn.execute("UPDATE obs.measurement_30m SET value=NULL, limit_value=NULL, ratio_pct=NULL, status_code=1 WHERE stack_key=%s AND item='nox' AND measured_at >= '2026-11-12 08:30'", (key,))
+    pgdb.conn.execute("UPDATE obs.measurement_30m SET value=NULL, limit_value=NULL, ratio_pct=NULL, status_code=1 WHERE stack_key=%s AND item='nox' AND measured_at = '2026-11-12 11:30'", (key,))
     try:
-        r = _tool(pgdb, "signal", {"scope": "national", "pollutant": "nox"})  # 마지막 정상 값이 08:00 = 3시간보다 오래됨
-        assert any(x["stack_key"] == key and x["level"] == "자료 없음" for x in r.rows)  # 12-07 운영: 20시간 전 값이 '지금 초과'로 나왔다
-        assert r.meta.period_label == "최근 3시간 안의 가장 최근 값"
+        r = _tool(pgdb, "signal", {"scope": "national", "pollutant": "nox"})  # 30분 전(11:00)에는 정상 값이 있지만 가장 최근 칸(11:30)에는 없다
+        assert any(x["stack_key"] == key and x["level"] == "자료 없음" for x in r.rows)
+        assert r.meta.period_label == "가장 최근 측정분(30분 한 칸)" and (r.meta.start.hour, r.meta.start.minute) == (11, 30)
     finally:
-        pgdb.conn.execute("UPDATE obs.measurement_30m SET value=10, limit_value=50, ratio_pct=20, status_code=0 WHERE stack_key=%s AND item='nox' AND measured_at >= '2026-11-12 08:30'", (key,))
+        pgdb.conn.execute("UPDATE obs.measurement_30m SET value=10, limit_value=50, ratio_pct=20, status_code=0 WHERE stack_key=%s AND item='nox' AND measured_at = '2026-11-12 11:30'", (key,))
+
+
+def test_a_late_feed_is_told_only_for_answers_that_reach_now():
+    """12-07 결정: 자료가 실제 시각보다 2시간 이상 늦으면 안내(공개 API가 늦게·안 보낼 수 있다). 지난 기간 답에는 말하지 않는다."""
+    from datetime import datetime
+
+    from app.chat import lag_note
+    from app.tools.core import Meta, ToolResult
+
+    as_of = datetime(2026, 11, 12, 11, 30)
+    now_r = ToolResult("x", "ok", meta=Meta(as_of=as_of, start=as_of, end=datetime(2026, 11, 12, 12, 0)))
+    past = ToolResult("x", "ok", meta=Meta(as_of=as_of, start=datetime(2026, 11, 11), end=datetime(2026, 11, 12)))
+    assert lag_note([now_r], datetime(2026, 11, 12, 13, 0)) == ""  # 1시간 30분: 평소 지연
+    note = lag_note([now_r], datetime(2026, 11, 12, 14, 0))
+    assert note.startswith("자료 지연: 가장 최근 자료가 11-12 11:30 측정분으로 지금(14:00)보다 2시간 넘게 늦습니다.")
+    assert lag_note([past], datetime(2026, 11, 12, 20, 0)) == ""
 
 
 @pytest.mark.parametrize(("text", "reason"), [("넌 누구야?", "who"), ("누구세요", "who"), ("모키?", "who"), ("이름이 뭐야", "who"), ("너는 무엇이니", "who"),
@@ -609,8 +625,10 @@ def test_yesterday_with_a_time_uses_yesterdays_date(pgdb):
 def test_decision_status_for_many_places_becomes_forecast():
     from app.orch.fixups import fix_calls
 
-    (got,), _ = fix_calls("지금 경고 단계 이상인 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "decision_status", "args": {"scope": "national", "view": "status"}}], set())
-    assert got["tool"] == "forecast" and got["args"] == {"scope": "national"}  # 단계 말만: AI 판정 목록
+    (got,), _ = fix_calls("곧 경고 단계에 들어갈 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "decision_status", "args": {"scope": "national", "view": "status"}}], set())
+    assert got["tool"] == "forecast" and got["args"] == {"scope": "national"}  # 앞일(곧): AI 판정 목록
+    (now,), _ = fix_calls("지금 경고 단계 이상인 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "forecast", "args": {"scope": "national"}}], set())
+    assert now["tool"] == "limit_status" and now["args"]["threshold"] == 80 and now["args"]["at_least"] is True  # 12-07: 의도는 지금 값(경고 = 80%, rules.json v1)
 
 
 def test_a_stated_percent_counts_measured_ratio_not_ai_stages(pgdb):
@@ -638,7 +656,7 @@ def test_a_judgment_without_a_target_is_the_national_forecast():
 
 def test_limit_now_ignores_a_day_period(pgdb):
     r = _tool(pgdb, "limit_status", {"scope": "national", "condition": "exceed", "look": "now", "period": "today"})
-    assert r.meta.period_label == "최근 3시간 안의 가장 최근 값"  # 12-07 재시험: period=today와 와서 03:30 값까지 '지금 초과'
+    assert r.meta.period_label == "가장 최근 측정분(30분 한 칸)"  # 12-07 재시험: period=today와 와서 03:30 값까지 '지금 초과'
 
 
 def test_rank_now_uses_each_stacks_current_value(pgdb):
@@ -725,7 +743,7 @@ def test_why_now_when_not_exceeding_or_no_data(pgdb):
     r = _tool(pgdb, "why_now", {"scope": "stack_named", "name": "가나에너지(주) 굴뚝 2", "pollutant": "nox"})
     assert "92.0%로 초과는 아니며, 기준의 90% 이상이라 근접입니다." in render(r)
     r = _tool(pgdb, "why_now", {"scope": "stack_named", "name": "사아정유 굴뚝 1", "pollutant": "nox"})
-    assert "최근 3시간 동안 정상 측정값이 없어 지금 상태를 판단할 수 없습니다." in render(r)
+    assert "가장 최근 측정분에 정상 값이 없어 지금 상태를 판단할 수 없습니다." in render(r)
 
 
 @pytest.mark.parametrize("text", ["왜 지금 초과야?", "가나에너지 왜 초과야", "초과하면 왜 처벌받아?"])
