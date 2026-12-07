@@ -88,12 +88,20 @@ def test_count_fields_use_string_columns():
             assert build.DATASETS[col["DataSetIdentifier"]][1][col["ColumnName"]] == "STRING", col
 
 
-def test_model_filter_scopes_only_score_visuals():
-    """E 탭 모델 필터는 채점(score) 데이터셋 시각화에만 걸린다. 커버리지·사례는 다른 데이터셋이라 빠진다(#106 E 리뷰)."""
+def test_model_filters_split_classification_and_regression():
+    """E 탭: 분류 시각화는 분류 슬롯·분류 모델 드롭다운만, 회귀 표는 회귀 슬롯·회귀 모델 드롭다운만 받는다(#106 E 리뷰).
+    커버리지·사례는 다른 데이터셋이라 어느 필터에도 걸리지 않는다."""
     d = build.definition()
-    (group,) = d["FilterGroups"]
-    ids = group["ScopeConfiguration"]["SelectedSheets"]["SheetVisualScopingConfigurations"][0]["VisualIds"]
-    assert {"e-summary", "e-runs", "e-reg", "e-trend", "e-k-rec-nox", "e-k-rec-sox"} <= set(ids)
-    assert not {"e-coverage", "e-cases", "e-k-cov-nox", "e-k-all-nox"} & set(ids)
+    scope = {g["FilterGroupId"]: set(g["ScopeConfiguration"]["SelectedSheets"]["SheetVisualScopingConfigurations"][0]
+                                     ["VisualIds"]) for g in d["FilterGroups"]}
+    clf = {"e-summary", "e-runs", "e-trend", "e-k-rec-nox", "e-k-pre-sox", "e-k-fp-nox"}
+    assert clf <= scope["e-clf-slots-group"] == scope["e-clf-model-group"]
+    assert scope["e-reg-slots-group"] == scope["e-reg-model-group"] == {"e-reg"}
+    assert not {"e-coverage", "e-cases", "e-k-cov-nox", "e-k-all-nox", "e-reg"} & scope["e-clf-model-group"]
+    fixed = {g["FilterGroupId"]: g["Filters"][0]["CategoryFilter"]["Configuration"]["FilterListConfiguration"]
+             ["CategoryValues"] for g in d["FilterGroups"] if g["FilterGroupId"].endswith("slots-group")}
+    assert fixed == {"e-clf-slots-group": ["nox_clf", "sox_clf"],
+                     "e-reg-slots-group": ["nox_delta_reg", "nox_reg", "sox_delta_reg", "sox_reg"]}
     e_sheet = next(s for s in d["Sheets"] if s["SheetId"] == "e")
-    assert e_sheet["FilterControls"][0]["Dropdown"]["SourceFilterId"] == group["Filters"][0]["CategoryFilter"]["FilterId"]
+    assert [c["Dropdown"]["SourceFilterId"] for c in e_sheet["FilterControls"]] == ["e-clf-model-filter",
+                                                                                   "e-reg-model-filter"]

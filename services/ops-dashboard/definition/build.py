@@ -141,6 +141,9 @@ CALCS: list[tuple[str, str, str]] = [
     ("score", "reg_entry_pos", "sum({reg_entry_tp}) + sum({reg_entry_fn})"),
     ("score", "reg_entry_recall", "sum({reg_entry_tp}) / nullIf(sum({reg_entry_tp}) + sum({reg_entry_fn}), 0)"),
     ("score", "reg_entry_precision", "sum({reg_entry_tp}) / nullIf(sum({reg_entry_tp}) + sum({reg_entry_fp}), 0)"),
+    # E 탭 모델 드롭다운용: 분류·회귀 모델을 따로 고른다(분류 지표에 회귀 모델이 섞여 "데이터 없음"이 되지 않게)
+    ("score", "clf_model", "ifelse(right({slot}, 4) = '_clf', {model_id}, '')"),
+    ("score", "reg_model", "ifelse(right({slot}, 4) = '_reg', {model_id}, '')"),
     # 014 보조: 분류 라벨(+30 또는 +60분 ≥ 90) 기준 회귀 진입 재현율. 분류와 나란히 볼 때만
     ("score", "reg_lbl_recall", "sum({reg_lbl_tp}) / nullIf(sum({reg_lbl_tp}) + sum({reg_lbl_fn}), 0)"),
     *[c for it in ITEMS for c in (
@@ -650,26 +653,50 @@ def e_model() -> dict:
     layout = [cards("nox"), cards("sox"), [(summary, 36)], [(per_run, 24), (trend, 12)],
               [(reg, 36)], [(coverage, 36)], [(cases, 36)]]
     out = sheet("e", "E · 모델", head, layout, [4, 4, 6, 10, 7, 7, 12])
-    # 모델 ID 필터: 채점(score) 데이터셋을 쓰는 시각화에만 건다. 모델 교체 전후가 합산되지 않게 골라 본다(#106 E 리뷰)
+    # 분류 시각화는 분류 슬롯만, 회귀 표는 회귀 슬롯만 보이고(고정), 모델은 분류·회귀 드롭다운으로 따로 고른다.
+    # 모델 교체 전후가 합산되지 않게 골라 보기 위함(#106 E 리뷰). 커버리지·사례는 다른 데이터셋이라 걸지 않는다
     scored = [visual_id(v) for line_items in layout for v, _ in line_items
               if any(f.get("Column", {}).get("DataSetIdentifier") == s for f in _fields(v))]
-    out["FilterControls"] = [{"Dropdown": {
-        "FilterControlId": "e-model-ctrl", "Title": "모델", "SourceFilterId": "e-model-filter", "Type": "MULTI_SELECT"}}]
+    reg_ids = [visual_id(reg)]
+    clf_ids = [i for i in scored if i not in reg_ids]
+    clf_slots = sorted(sl for sl in SLOT_NAMES if sl.endswith("_clf"))
+    reg_slots = sorted(sl for sl in SLOT_NAMES if sl.endswith("_reg"))
+
+    def group(gid: str, flt: dict, ids: list[str]) -> dict:
+        return {"FilterGroupId": gid, "CrossDataset": "SINGLE_DATASET", "Status": "ENABLED",
+                "Filters": [{"CategoryFilter": flt}],
+                "ScopeConfiguration": {"SelectedSheets": {"SheetVisualScopingConfigurations": [
+                    {"SheetId": "e", "Scope": "SELECTED_VISUALS", "VisualIds": ids}]}}}
+
+    def fixed(fid: str, values: list[str]) -> dict:
+        return {"FilterId": fid, "Column": _col(s, "slot"), "Configuration": {"FilterListConfiguration": {
+            "MatchOperator": "CONTAINS", "CategoryValues": values}}}
+
+    def pick(fid: str, col: str) -> dict:
+        return {"FilterId": fid, "Column": _col(s, col), "Configuration": {"FilterListConfiguration": {
+            "MatchOperator": "CONTAINS", "SelectAllOptions": "FILTER_ALL_VALUES"}}}
+
+    E_FILTER_GROUPS[:] = [
+        group("e-clf-slots-group", fixed("e-clf-slots", clf_slots), clf_ids),
+        group("e-reg-slots-group", fixed("e-reg-slots", reg_slots), reg_ids),
+        group("e-clf-model-group", pick("e-clf-model-filter", "clf_model"), clf_ids),
+        group("e-reg-model-group", pick("e-reg-model-filter", "reg_model"), reg_ids),
+    ]
+    out["FilterControls"] = [
+        {"Dropdown": {"FilterControlId": "e-clf-model-ctrl", "Title": "분류 모델 (-C) · KPI·채점 표·추세",
+                      "SourceFilterId": "e-clf-model-filter", "Type": "MULTI_SELECT"}},
+        {"Dropdown": {"FilterControlId": "e-reg-model-ctrl", "Title": "회귀 모델 (-R) · 회귀 표",
+                      "SourceFilterId": "e-reg-model-filter", "Type": "MULTI_SELECT"}},
+    ]
     out["SheetControlLayouts"] = [{"Configuration": {"GridLayout": {"Elements": [
-        {"ElementId": "e-model-ctrl", "ElementType": "FILTER_CONTROL", "ColumnSpan": 2, "RowSpan": 1}]}}}]
-    E_FILTER_GROUPS[:] = [{
-        "FilterGroupId": "e-model-group", "CrossDataset": "SINGLE_DATASET", "Status": "ENABLED",
-        "Filters": [{"CategoryFilter": {
-            "FilterId": "e-model-filter", "Column": _col(s, "model_id"),
-            "Configuration": {"FilterListConfiguration": {"MatchOperator": "CONTAINS",
-                                                          "SelectAllOptions": "FILTER_ALL_VALUES"}}}}],
-        "ScopeConfiguration": {"SelectedSheets": {"SheetVisualScopingConfigurations": [
-            {"SheetId": "e", "Scope": "SELECTED_VISUALS", "VisualIds": scored}]}},
-    }]
+        {"ElementId": "e-clf-model-ctrl", "ElementType": "FILTER_CONTROL", "ColumnSpan": 2, "RowSpan": 1},
+        {"ElementId": "e-reg-model-ctrl", "ElementType": "FILTER_CONTROL", "ColumnSpan": 2, "RowSpan": 1}]}}}]
     return out
 
 
 E_FILTER_GROUPS: list[dict] = []  # e_model()이 채운다
+# 추론 슬롯 이름(services/tms-inference/common.py SLOTS와 같다). 분류 = *_clf, 회귀 = *_reg
+SLOT_NAMES = ("nox_clf", "sox_clf", "nox_reg", "sox_reg", "nox_delta_reg", "sox_delta_reg")
 
 
 def _fields(v: dict) -> list[dict]:
