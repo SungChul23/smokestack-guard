@@ -495,6 +495,13 @@ RECENT_LIST_MAX = 20
 LOAD_MESSAGES_MAX = 40  # 화면 탭 보관소와 같은 상한
 
 
+def _kst(t: Any) -> str:
+    """대화 목록·말풍선 시각을 한국 시각(+09:00)으로 적는다(같은 순간, 표시만, 12-07). DB는 UTC 세션이라 +00:00으로 나갔다."""
+    from zoneinfo import ZoneInfo
+
+    return t.astimezone(ZoneInfo("Asia/Seoul")).isoformat(timespec="seconds")
+
+
 def list_conversations(conn: Any, sub: str, limit: int = RECENT_LIST_MAX) -> list[dict] | None:
     """본인 대화 목록(최근 사용 순). 제목은 첫 질문(가림). 턴이 없는 대화는 뺀다. DB 실패면 None."""
     try:
@@ -504,8 +511,8 @@ def list_conversations(conn: Any, sub: str, limit: int = RECENT_LIST_MAX) -> lis
     except Exception:  # noqa: BLE001
         _rollback(conn)
         return None
-    return [{"conversation_id": r["conversation_id"], "title": r["title"] or "(제목 없음)", "started_at": r["started_at"].isoformat(timespec="seconds"),
-             "last_at": r["last_at"].isoformat(timespec="seconds"), "turns": int(r["next_seq"]) // 2} for r in rows]
+    return [{"conversation_id": r["conversation_id"], "title": r["title"] or "(제목 없음)", "started_at": _kst(r["started_at"]),
+             "last_at": _kst(r["last_at"]), "turns": int(r["next_seq"]) // 2} for r in rows]
 
 
 def load_messages(conn: Any, conversation_id: str, sub: str, limit: int = LOAD_MESSAGES_MAX) -> list[dict] | None:
@@ -524,7 +531,7 @@ def load_messages(conn: Any, conversation_id: str, sub: str, limit: int = LOAD_M
         return None
     out = []
     for r in reversed(rows):
-        m = {"seq": r["seq"], "who": "user" if r["role"] == "user" else "agent", "text": r["body_masked"], "status": r["status"], "at": r["created_at"].isoformat(timespec="seconds")}
+        m = {"seq": r["seq"], "who": "user" if r["role"] == "user" else "agent", "text": r["body_masked"], "status": r["status"], "at": _kst(r["created_at"])}
         if r["role"] == "assistant":
             ev = r["evidence"] or {}
             m["replays"] = replay_list(ev)

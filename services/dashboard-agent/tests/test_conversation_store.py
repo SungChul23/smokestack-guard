@@ -287,6 +287,7 @@ def test_recent_conversations_list_and_load_only_my_own(api):
     assert items["items"][0]["title"] == "지금 NOx 값 [전화번호]"  # 제목은 가린 첫 질문
     msgs = client.get(f"/agent/conversations/{cid}").json()["messages"]
     assert [m["who"] for m in msgs] == ["user", "agent", "user", "agent"] and msgs[0]["text"] == "지금 NOx 값 [전화번호]" and "가나에너지" in msgs[1]["text"]
+    assert items["items"][0]["last_at"].endswith("+09:00") and msgs[0]["at"].endswith("+09:00")  # 한국 시각으로 표시(12-07)
     who["sub"] = "someone-else"
     assert client.get(f"/agent/conversations/{cid}").status_code == 404  # 남의 대화는 없는 것과 같다
     assert all(x["conversation_id"] != cid for x in client.get("/agent/conversations").json()["items"])
