@@ -390,3 +390,56 @@ def test_basis_words_with_data_words_stay_data_questions():
     from app.orch.route import basis_ask
 
     assert not basis_ask("몇 시간 동안 초과했어?") and not basis_ask("배출허용기준이 뭐야") and not basis_ask("어제 기준 순위")
+
+
+@pytest.mark.parametrize("text", ["이건 뭔 기준이야", "무슨 기준이야?", "이거 어떤 기준으로 본 거야", "기준이 뭐야", "언제 자료야", "이거 최신이야?", "몇 시 데이터야", "평균은 몇 개로 낸 거야"])
+def test_more_ways_to_ask_the_basis(text):
+    from app.orch.route import basis_ask
+
+    assert basis_ask(text)  # 12-07: 전에는 '몇 시간·언제 + 기준' 꼴만
+
+
+@pytest.mark.parametrize("text", ["배출허용기준이 뭐야", "초과 기준이 뭐야", "과태료 기준이 뭐야", "몇 시 값이 제일 높아?", "어떤 굴뚝이 기준 넘었어", "기준이 몇 ppm이야"])
+def test_law_and_data_questions_are_not_basis_questions(text):
+    from app.orch.route import basis_ask
+
+    assert not basis_ask(text)
+
+
+def test_basis_after_a_law_answer_goes_to_the_agents(pgdb, orch_on):
+    hist = [{"q": "과태료 얼마야", "tool": "search_law", "args": {"query": "과태료"}, "result": "-"}]
+    bd = OrchBedrock(route=[[tu("route", d=["law"])]], law=[[tu("search_law", query="기준")]])
+    run(pgdb, bd, "무슨 기준이야?", history=hist)
+    assert bd.calls  # 법령 답 뒤의 '무슨 기준이야'는 법령 질문일 수 있다: 코드가 기준 문장으로 가로채지 않는다
+
+
+def test_basis_lists_each_result_and_how_values_were_computed():
+    from app.orch.fixups import basis_text
+
+    hist = [{"q": "어제 초과랑 지금 수신", "tool": "limit_status", "args": {}, "result": "-", "calc": "정상 관측만으로 계산했고 상태 행(미수신·점검 등)은 뺐습니다.",
+             "period_label": "2026-11-11(수) 하루", "as_of": "2026-11-12T11:30",
+             "bases": [{"title": "전국 NOx 허용기준 초과 굴뚝", "period": "2026-11-11(수) 하루", "as_of": "2026-11-12T11:30"},
+                       {"title": "전국 NOx 수신 현황", "period": "최근 24시간 안의 가장 최근 값", "as_of": "2026-11-12T11:30"}]}]
+    text = basis_text(hist)
+    assert "- 전국 NOx 허용기준 초과 굴뚝: 기간 2026-11-11(수) 하루 · 자료 기준 시각 2026-11-12 11:30" in text
+    assert "- 전국 NOx 수신 현황: 기간 최근 24시간 안의 가장 최근 값" in text and "값은 정상 관측만으로 계산했고" in text
+
+
+def test_record_keeps_each_result_basis():
+    from app.conversation_store import summarize_answer
+
+    meta = {"period_label": "어제", "as_of": "2026-11-12T11:30", "basis": "정상 관측만"}
+    ev = summarize_answer({"results": [{"tool": "a", "status": "ok", "title": "A", "rows": [], "meta": meta}, {"tool": "b", "status": "ok", "title": "B", "rows": [], "meta": {**meta, "period_label": "오늘"}}]})
+    assert [(b["title"], b["period"]) for b in ev["bases"]] == [("A", "어제"), ("B", "오늘")] and ev["result"]["basis"] == "정상 관측만"
+
+
+def test_compare_period_label_names_both_periods(pgdb):
+    r = _tool(pgdb, "compare", {"scope": "stack_named", "name": "가나에너지(주) 1번", "period_a": "yesterday", "period_b": "today"})
+    assert r.meta.period_label == "2026-11-11(수) 하루 대 2026-11-12(목) 현재까지"  # 12-07: 'A와 B'로만 남았다
+
+
+def test_decision_basis_says_judgment_time():
+    from app.orch.fixups import basis_text
+
+    text = basis_text([{"q": "판정 어때", "tool": "decision_status", "args": {"name": "가나에너지(주) 1번"}, "result": "-", "as_of": "2026-11-12T11:00"}])
+    assert "판정 기준 시각 2026-11-12 11:00" in text

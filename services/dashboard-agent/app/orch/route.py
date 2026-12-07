@@ -40,9 +40,21 @@ _BASIS_ASK = re.compile(r"(?:몇\s*(?:시간|일|분|시)|언제|어느\s*(?:시
                         r"|기준\s*(?:시각|시간|기간|시점)\s*(?:이|은|가)?\s*(?:뭐|언제|어떻게|몇)|기간\s*(?:이|은)\s*(?:뭐|어떻게|언제|몇)")
 
 
+# 넓힌 말투(12-07): '뭔·무슨·어떤 기준', '기준이 뭐야', '언제·몇 시 자료', '최신이야?'. 직전 답이 데이터 답일 때만 쓰인다(chat이 정한다).
+# '배출허용기준이 뭐야'·'초과 기준이 뭐야'는 법령·정의 질문이라 법령 말이나 데이터 말이 있으면 빼고, 계산 방식('몇 개로 낸 거야')만 데이터 말이 있어도 된다
+_BASIS_ASK2 = re.compile(r"(?:기준|자료|데이터)\s*(?:이|은|가|는)?\s*(?:뭐|뭔|무슨|어떤|어느|언제|몇\s*시)|(?:뭔|무슨|어떤|어느)\s*(?:기준|자료|데이터)"
+                         r"|(?:언제|몇\s*시)\s*(?:자료|데이터)|최신(?:이야|인가|맞아|이에요|이지|인지)")
+_CALC_ASK = re.compile(r"(?:몇\s*(?:개|건|칸)\s*으?로|어떻게)\s*(?:계산|낸|구한|셌|뽑)")
+_LAW_NOUN = re.compile(r"허용|배출\s*기준|법|규정|과태료|위반|의무|시행|처분")
+
+
 def basis_ask(question: str) -> bool:
     q = question.strip()
-    return len(q) <= 40 and bool(_BASIS_ASK.search(q)) and not _DATA_STRONG.search(q)
+    if len(q) > 40 or _LAW_NOUN.search(q):
+        return False
+    if _CALC_ASK.search(q):
+        return True
+    return bool(_BASIS_ASK.search(q) or _BASIS_ASK2.search(q)) and not _DATA_STRONG.search(q)
 
 
 _PRED_VALUE = re.compile(r"(예측|예상|예보)\s*(값|치|수치)")

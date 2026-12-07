@@ -184,13 +184,21 @@ def basis_text(history: list[dict] | None) -> str:
         if per:
             parts.append(f"기간 {_PERIOD_LABEL.get(str(per), str(per))}")
     m = _ASOF.search(str(last.get("result") or ""))
-    if last.get("as_of"):
-        parts.append(f"자료 기준 시각 {str(last['as_of']).replace('T', ' ')[:16]}")
+    if last.get("as_of"):  # AI 판정은 측정 시각이 아니라 판정 시각(spec 324)
+        parts.append(f"{'판정' if tool in ('decision_status', 'forecast') else '자료'} 기준 시각 {str(last['as_of']).replace('T', ' ')[:16]}")
     elif m:
         parts.append(f"자료 기준 시각 {m.group(1)}")
     if not parts:
         return ""
-    return "직전 답의 기준은 " + " · ".join(parts) + "입니다. 다르게 보시려면 '지난 7일로'·'SOx로'처럼 이어서 물어봐 주십시오."
+    tip = "다르게 보시려면 '지난 7일로'·'SOx로'처럼 이어서 물어봐 주십시오."
+    calc = f" 값은 {last['calc']}" if last.get("calc") else ""  # 계산 방식(정상 관측만·상태 행 제외 등, 도구의 meta.basis)
+    bases = [b for b in (last.get("bases") or []) if isinstance(b, dict) and (b.get("period") or b.get("as_of"))]
+    if len(bases) > 1:  # 도구를 둘 이상 부른 답: 결과마다(12-07)
+        lines = [f"- {b.get('title') or '결과'}: " + " · ".join(x for x in (f"기간 {b['period']}" if b.get("period") else "",
+                 f"자료 기준 시각 {str(b['as_of']).replace('T', ' ')[:16]}" if b.get("as_of") else "") if x) for b in bases]
+        head = f"직전 답의 기준은 결과마다 다음과 같습니다({parts[0]})." if parts[0].startswith("물질") else "직전 답의 기준은 결과마다 다음과 같습니다."
+        return chr(10).join([head, *lines]) + calc + " " + tip
+    return "직전 답의 기준은 " + " · ".join(parts) + "입니다." + calc + " " + tip
 
 
 _PERIOD_LABEL = {"latest": "지금(가장 최근 값)", "today": "오늘 현재까지", "yesterday": "어제 하루", "h24": "최근 24시간", "h72": "최근 3일",

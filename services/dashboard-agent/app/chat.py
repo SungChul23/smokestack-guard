@@ -244,6 +244,10 @@ def _to_plan(tool: str, args: dict[str, Any]) -> dict[str, Any]:
     return {"card": tool, "args": effective_args(tool, {k: v for k, v in args.items() if k != "then"})}  # 이어 보기(then)는 실행 계획(카드)의 칸이 아니다
 
 
+def _last_tool(inp: Any) -> str | None:
+    return next((str(h["tool"]) for h in reversed(inp.history or []) if isinstance(h, dict) and h.get("tool")), None)
+
+
 def _pick_plan(plan: dict[str, Any] | None) -> dict[str, Any] | None:
     """후보를 고르면 화면이 target만 넣어 /agent/card로 다시 보내는 계획. 질문(모델 도구)에서 나온 계획이라는 표시(via=ask)를 단다:
     카드 실행부는 이 계획을 카드 목록 검사 대신 모델 도구 그대로 실행한다(card_runner._run_asked).
@@ -516,7 +520,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
 
         orch = Orchestrator(bedrock=bedrock, model_id=model_id, question=g.text, prev_domain=inp.prev_domain or _domain_of_history(inp.history), now=now, led=led, tr=tr, converse=_converse,
                             recent=_recent_line(inp), name_plan=name_only_plan(g.text, db),
-                            has_history=any(isinstance(h, dict) and h.get("tool") for h in (inp.history or [])))
+                            has_history=_last_tool(inp) not in (None, "search_law"))  # 직전 답이 데이터·판정 답일 때만 '무슨 기준이야'를 기준 문장으로
     while model_calls < MAX_MODEL_CALLS:
         if model_calls and time.perf_counter() - t0 > time_budget_s():  # 새 호출 전에 남은 시간을 본다(답이 ALB·화면 한도에 걸리지 않게)
             model_down = f"시간 상한 {time_budget_s():g}초"
