@@ -246,10 +246,26 @@ def rank_stacks(
     db: Db, scope: Scope, item: str, period: Period, measure: str, metric: str, direction: str, top_n: int, as_of: datetime | None
 ) -> ToolResult:
     _check_item(item)
-    if measure not in MEASURES or direction not in DIRECTIONS or metric not in METRICS:
+    if (measure not in MEASURES and measure != "last") or direction not in DIRECTIONS or metric not in METRICS:
         raise ValueError("지원하지 않는 집계·방향·지표입니다.")
     top_n = max(1, min(int(top_n), MAX_ROWS))
     where, sp = scope.sql()
+    if measure == "last":  # 굴뚝마다 기간 안 마지막 정상 값(12-07: '지금 가장 높은 곳')
+        rows = db.query(
+            f"""
+            WITH lastv AS (
+              SELECT DISTINCT ON (s.stack_key) s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu,
+                     {METRICS[metric]} AS score, v.limit_value, v.is_extreme, v.measured_at
+              {FROM_VALID}
+              WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where} AND {METRICS[metric]} IS NOT NULL
+              ORDER BY s.stack_key, v.measured_at DESC
+            )
+            SELECT *, 1 AS n_used, CASE WHEN is_extreme THEN 1 ELSE 0 END AS n_extreme FROM lastv
+            ORDER BY score {DIRECTIONS[direction]}, stack_key LIMIT %s
+            """,
+            [item, period.start, period.end, *sp, top_n],
+        )
+        return _rank_result(rows, scope, item, period, measure, metric, direction, top_n, as_of)
     agg = f"{MEASURES[measure]}({METRICS[metric]})"
     rows = db.query(
         f"""
@@ -263,6 +279,10 @@ def rank_stacks(
         """,
         [item, period.start, period.end, *sp, top_n],
     )
+    return _rank_result(rows, scope, item, period, measure, metric, direction, top_n, as_of)
+
+
+def _rank_result(rows: list[dict], scope: Scope, item: str, period: Period, measure: str, metric: str, direction: str, top_n: int, as_of: datetime | None) -> ToolResult:
     unit = "%" if metric == "ratio" else "ppm"
     meta = _meta(item, period, as_of)
     out = [
@@ -276,15 +296,17 @@ def rank_stacks(
             "n_used": int(r["n_used"]),
             "limit_value": _round(r["limit_value"]),
             "extreme": int(r["n_extreme"]) > 0,
+            **({"at": r["measured_at"]} if measure == "last" else {}),
         }
         for i, r in enumerate(rows, start=1)
     ]
-    word = {"max": "최댓값", "mean": "평균", "min": "최솟값"}[measure]
+    word = {"max": "최댓값", "mean": "평균", "min": "최솟값", "last": "지금 값"}[measure]
     what = "기준 대비 " if metric == "ratio" else ""
     res = ToolResult(
         "rank_stacks", "ok" if out else "empty",
         f"{scope.label} {ITEM_LABEL[item]} {what}{word} {'높은' if direction == 'high' else '낮은'} 순서",
-        [col("rank", "순위"), col("subject", "굴뚝"), col("score", f"{what}{word}", unit), col("n_used", "사용 건수"), col("limit_value", "허용기준", "ppm"), col("extreme", "극단값")],
+        [col("rank", "순위"), col("subject", "굴뚝"), col("score", f"{what}{word}", unit),
+         *([col("at", "측정 시각")] if measure == "last" else [col("n_used", "사용 건수")]), col("limit_value", "허용기준", "ppm"), col("extreme", "극단값")],
         out, {"measure": measure, "metric": metric, "direction": direction, "top_n": top_n, "unit": unit}, meta,
     )
     if not out:

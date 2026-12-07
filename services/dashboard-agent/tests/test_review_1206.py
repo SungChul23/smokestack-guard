@@ -603,3 +603,64 @@ def test_site_view_with_region_becomes_site_groups(pgdb, orch_on):
 def test_yesterday_with_a_time_uses_yesterdays_date(pgdb):
     r = _tool(pgdb, "value", {"scope": "stack_named", "name": "가나에너지(주) 1번", "pollutant": "nox", "period": "yesterday", "time_from": "12:00", "time_to": "12:59"})
     assert r.status == "ok" and r.meta.period_label.startswith("2026-11-11 12:00")  # 12-07 측정: '어제 12시'를 오늘 12시로 찾아 '아직 자료가 없는 시각'
+
+
+# ── 감중 재시험(12-07 11~14시) 남은 것 ──────────────────────────
+def test_decision_status_for_many_places_becomes_forecast():
+    from app.orch.fixups import fix_calls
+
+    (got,), _ = fix_calls("지금 경고 단계(80%) 이상인 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "decision_status", "args": {"scope": "national", "view": "status"}}], set())
+    assert got["tool"] == "forecast" and got["args"] == {"scope": "national"}
+
+
+def test_limit_now_ignores_a_day_period(pgdb):
+    r = _tool(pgdb, "limit_status", {"scope": "national", "condition": "exceed", "look": "now", "period": "today"})
+    assert r.meta.period_label == "최근 3시간 안의 가장 최근 값"  # 12-07 재시험: period=today와 와서 03:30 값까지 '지금 초과'
+
+
+def test_rank_now_uses_each_stacks_current_value(pgdb):
+    r = _tool(pgdb, "rank", {"scope": "national", "period": "latest", "measure": "max", "top_n": 3})
+    assert r.summary["measure"] == "last" and r.rows[0]["at"] is not None  # 12-07 재시험: '지금 가장 높은 곳'을 최댓값으로
+    assert render(r).splitlines()[1].startswith("1위는 가나에너지(주) 굴뚝 2로 지금 값 46.00 ppm")  # 굴뚝 1은 지금 20(어제 60이 최댓값)
+
+
+@pytest.mark.parametrize(("text", "kind"), [("어제 운영 요약 보고", "daily"), ("주간 보고서 보여줘", "weekly"), ("지난달 리포트", "last_month")])
+def test_report_question_is_a_fixed_plan(text, kind):
+    from app.orch.route import fixed_plan
+
+    assert fixed_plan(text) == [{"tool": "report", "args": {"scope": "national", "kind": kind}}]  # 12-07 재시험: 화면 예시 문구가 사과
+
+
+def test_report_fixed_plan_runs_without_the_model(pgdb, orch_on):
+    bd = OrchBedrock()
+    out = run(pgdb, bd, "어제 운영 요약 보고")
+    assert bd.calls == [] and out["status"] in ("ok", "empty") and out["plan"]["card"] == "report", out["text"]
+
+
+def test_favorites_question_goes_to_data():
+    from app.orch.route import code_route
+
+    assert code_route("내 즐겨찾기 사업장 상태 알려줘", None) == (["data"], "code")  # 12-07 재시험: 범위 밖
+
+
+@pytest.mark.parametrize("text", ["초과랑 위험은 뭐가 달라?", "경고 단계가 뭐야", "판단 보류가 뭐야", "주의는 몇 %야"])
+def test_stage_words_get_the_fixed_definition(text):
+    from app.guard import SMALLTALK_REPLIES, check_input
+
+    g = check_input(text)  # 12-07 재시험: 상태 코드 폼
+    assert (g.action, g.reason) == ("SMALLTALK", "stages") and "90% 이상이면 위험" in SMALLTALK_REPLIES["stages"]
+
+
+@pytest.mark.parametrize("text", ["지금 경고 단계(80%) 이상인 굴뚝은 전국에 몇 곳이야?", "위험한 곳 알려줘", "가나에너지 굴뚝 1 지금 단계가 뭐야"])
+def test_stage_questions_about_data_are_not_definitions(text):
+    from app.guard import check_input
+
+    assert check_input(text).reason != "stages"
+
+
+def test_tomorrow_forecast_says_60_minutes(pgdb, orch_on):
+    from app.chat import FUTURE_NOTE
+
+    _seed(pgdb)
+    out = run(pgdb, OrchBedrock(decision=[[q("forecast", scope="national", pollutant="nox")]]), "내일 NOx 예측해줘")
+    assert out["status"] == "ok" and FUTURE_NOTE in out["text"]  # 12-07 재시험: 60분 앞까지만이라는 말이 없음

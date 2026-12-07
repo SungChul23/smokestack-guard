@@ -383,6 +383,14 @@ def _row_preview(rows: list[dict[str, Any]], n: int = 5) -> list[str]:
     return [_cut(" | ".join(f"{k}={v}" for k, v in row.items() if v not in (None, "")), 160) for row in rows[:n]]
 
 
+def is_abuse(out: dict[str, Any]) -> bool:
+    """욕설로 막혔거나(가드레일 비속어·단어 목록) 모델이 욕설로 거절한 답인가(12-07: 반복되면 잠깐 멈춤)."""
+    if (out.get("text") or "") == CANNOT_TEXT["abuse"]:
+        return True
+    steps = (out.get("trace") or {}).get("steps", [])
+    return out.get("status") == "blocked" and any(s.get("detail", "").startswith("차단") and re.search(r"CUSTOM_WORDS|PROFANITY|INSULTS", s.get("detail", "")) for s in steps)
+
+
 def _blocked_by(steps: list[dict[str, str]]) -> str | None:
     for s in steps:
         if s["detail"].startswith("차단"):
@@ -750,6 +758,8 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         out["status"], texts = "apology", [CHAIN_FAIL]
     elif chain_failed:
         part_notes.append(CHAIN_FAIL)
+    if done and _future_words(g.text, now) and any(r.tool in ("forecast", "decision_status") for r in done.values()):
+        part_notes.append(FUTURE_NOTE)  # '내일 NOx 예측해줘'(12-07 재시험): 판정은 60분 앞까지만이라는 것을 밝힌다
     if done and _EMISSION.search(g.text) and any(r.tool not in ("search_law", "decision_status", "forecast") for r in done.values()):
         part_notes.append(EMISSION_NOTE)  # 배출량을 물었는데 농도로 답했다: 바꿔 답한 것을 말한다(12-07 감중)
     texts = _one_footer(_no_repeated_title(texts))  # 같은 제목(NOx·SOx 두 결과)은 한 번, 기준 시각이 같으면 끝에 한 번만

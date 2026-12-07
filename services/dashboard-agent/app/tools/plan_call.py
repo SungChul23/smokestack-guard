@@ -296,7 +296,9 @@ def _card_value(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 def _card_rank(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     metric = "ratio" if a.get("metric") == "ratio" else "value"  # '비율 높은 곳'은 기준 대비 % 순(12-04 운영: ppm 순으로 답함)
-    return q.rank_stacks(ctx.db, scope, _item(a), _period(ctx, a, "yesterday"), str(a.get("measure") or "max"), metric, str(a.get("direction") or "high"), int(a.get("top_n") or 5), _asof(ctx))
+    period = _period(ctx, a, "yesterday")
+    measure = "last" if period.id == "latest" else str(a.get("measure") or "max")  # '지금 가장 높은 곳'은 굴뚝마다 지금 값으로(12-07 재시험: 최댓값 174 ppm인데 지금 값은 103 ppm)
+    return q.rank_stacks(ctx.db, scope, _item(a), period, measure, metric, str(a.get("direction") or "high"), int(a.get("top_n") or 5), _asof(ctx))
 
 
 def _card_site_view(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -333,6 +335,8 @@ def _card_limit_status(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
             raise PlanError("기준 시점을 다시 선택해 주십시오.")
         start, end = qm.overnight_window(since, ctx.now, as_of)
         period = Period("range", f"{start:%m-%d %H:%M} ~ {end:%m-%d %H:%M}", start, end, max(int((end - start) / SLOT), 0))
+    elif look == "now":  # '지금 넘은 곳'은 기간 말과 상관없이 최근 3시간 안 마지막 값(12-07 재시험: period=today와 함께 와서 03:30 값까지 '지금 초과' 17곳)
+        period = resolve_period("latest", ctx.now, as_of)
     else:
         period = _period(ctx, a, "today")
     cond = str(a.get("condition") or "exceed")
