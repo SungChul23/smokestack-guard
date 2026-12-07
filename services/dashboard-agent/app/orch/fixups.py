@@ -97,7 +97,8 @@ def _scope_ok(tool: str, scope: str) -> bool:
 
 def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | None = None, prev: dict | None = None) -> tuple[list[dict[str, Any]], list[str]]:
     """(정합성을 맞춘 호출, 안내). 질문 문구로 도구와 모델이 고른 값을 바꾸지 않는다(12-05: 도구 바꾸기·목록 다시 감싸기·폼→도구는 없앴다).
-    예외는 그 도구가 받을 수 없는 범위뿐이다(12-07): forecast에 굴뚝 하나 → 판정 상태(decision_status), 굴뚝·사업장 하나를 받는 도구에 지역·전국·범위 없음 → 이름이 있으면 이름 범위, 없으면 폼.
+    예외는 그 도구가 받을 수 없는 범위뿐이다(12-07): forecast에 굴뚝 하나 → 판정 상태(decision_status), 굴뚝·사업장 하나를 받는 도구에 지역·범위 없음 → 이름이 있으면 이름 범위, 없으면 폼,
+    전국 → 미지원(cannot: 대상을 묻는 게 아니라 그 도구로 여러 굴뚝을 볼 수 없다).
     맞추는 것: 칸끼리의 정합성(지역이 있으면 범위=지역, 굴뚝 번호가 있으면 굴뚝 범위, 받지 않는 기간 칸 빼기)과
     질문·맥락에 없는 이름(모델이 여러 곳 중 하나를 지어 고른 것)을 사용자 말로 줄이기. 허용 값이 아닌 값은 형식 검사가 다시 고르게 한다."""
     context = context or set()
@@ -120,6 +121,9 @@ def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | No
 
             if a.get("name"):  # 이름이 있으면 이름 범위(후보는 plan_call이 묻는다)
                 a["scope"] = "stack_named" if "stack_named" in enum else enum[0]
+            elif a.get("scope") == "national":  # 전국을 굴뚝 하나용 도구로: 여러 굴뚝을 그 도구로 보는 기능이 없다(12-07 운영: '최근 3시간 급등한 굴뚝들' → 전국 추이)
+                out.append({**c, "tool": "cannot", "args": {"why": "unsupported"}})
+                continue
             elif tool in FORM_CARDS:  # 이름도 없으면 사과 대신 대상을 폼으로 묻는다
                 known = {k: v for k, v in a.items() if k not in ("scope", "region", "region_not", "name", "then")}
                 out.append({**c, "tool": "request_form", "args": {"card": tool, "missing": ["name"], "reason": "대상 굴뚝을 모름", "known": _known_ok(known)}})

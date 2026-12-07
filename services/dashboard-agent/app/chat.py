@@ -553,6 +553,12 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
                 parts = [{"toolUse": {**p["toolUse"], "name": by_id[p["toolUse"]["toolUseId"]]["tool"], "input": by_id[p["toolUse"]["toolUseId"]]["args"]}}
                          if "toolUse" in p and p["toolUse"]["toolUseId"] in by_id else p for p in parts]
             calls = fixed
+            made = next((c for c in calls if c["tool"] == "cannot"), None)  # 보정이 만든 미지원(받을 수 없는 범위, fixups)
+            if made:
+                calls = [c for c in calls if c["tool"] != "cannot"]
+                cannot = cannot or made
+                if not calls:
+                    out["cannot"] = {k: v for k, v in (cannot.get("args") or {}).items() if k in ("why", "card")}
         elif cannot:
             out["cannot"] = {k: v for k, v in (cannot.get("args") or {}).items() if k in ("why", "card")}
         if cannot and calls:  # 다른 부분은 조회하고 이 부분은 답할 수 없다(12-06): 된 부분 + 그 부분 사과

@@ -254,3 +254,12 @@ def test_site_group_rows_keep_names_in_the_record():
 
     rows = [{"group": "가나에너지(주)", "site_id": "S1", "n_stacks": 2}, {"group": "경기도 화성시", "n_stacks": 2}]
     assert [s["label"] for s in _shown({"rows": rows})] == ["가나에너지(주)"]  # 12-07 운영: 사업장별 묶음의 보여 준 대상 이름이 비어 있었다(시군구 묶음은 대상이 아니다)
+
+
+def test_one_stack_tool_called_for_the_whole_country_is_unsupported(pgdb, orch_on):
+    from app.chat import CANNOT_TEXT
+
+    c = q("trend", scope="national", pollutant="nox", date_from="2026-11-12", date_to="2026-11-12")
+    out = run(pgdb, OrchBedrock(data=[[c], [c]]), "최근 3시간 이내에 Nox 수치가 급등한 굴뚝들을 찾아줘")  # 12-07 운영 로그 a621630f6aa6: 사과
+    assert out["status"] == "refused" and out["text"] == CANNOT_TEXT["unsupported"]
+    assert out["form"] is None  # 전국을 물었다: '어느 굴뚝인지' 폼이 아니다
