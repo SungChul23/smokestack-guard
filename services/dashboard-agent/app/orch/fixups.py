@@ -26,7 +26,7 @@ _STACK_CODE = re.compile(r"\d{1,3}(?:-\d{1,2})?\s*(?:번|호기?)\s*(?:굴뚝)?|
 
 
 # 이름 끝에 하이픈으로 붙인 굴뚝 번호('가나에너지-1'·'포스코-15-2'). 실제 사업장 이름 910곳에 '-숫자'로 끝나는 이름은 없다(12-07 확인)
-_NOW_STAGE = re.compile(r"(?:지금|현재|최신)[^?]*?(주의|경고|위험)\s*(?:단계)?\s*(?:이상|인|에\s*해당)")
+_NOW_STAGE = re.compile(r"(?:지금|현재|최신)[^?]*?(주의|경고|위험)\s*(?:단계)?\s*(이상|인|에\s*해당)")  # '주의 이상' = 70~, '주의인' = 70~80(12-07)
 _STAGE_PCT = {"주의": 70, "경고": 80, "위험": 90}
 _AHEAD = re.compile(r"곧|예측|예상|앞으로|넘을|될\s*(?:것|까)|위험해질")  # '1시간 뒤'는 넣지 않는다(12-07 결정: 자료가 늦어 실시간으로 맞출 수 없는 애매한 말)
 _AT_LEAST_PCT = re.compile(r"(\d{2,3})\s*%\s*\)?\s*(?:이상|넘|초과|보다\s*높)")
@@ -153,7 +153,9 @@ def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | No
             # '곧·예측·넘을' 같은 앞일 말이 있으면 AI 판정 목록 그대로
             n = min(max(int(pct.group(1)), 50), 100) if pct else _STAGE_PCT[stage.group(1)]
             keep = {k: v for k, v in a.items() if k in ("scope", "region", "pollutant")}
-            tool, a = "limit_status", {**keep, "look": "now", "period": "latest", **({"condition": "exceed"} if n >= 100 else {"condition": "near", "threshold": n, "at_least": True})}
+            band = stage is not None and not pct and stage.group(2) != "이상"  # '주의인 굴뚝'은 그 단계 구간만(주의 70~80), '주의 이상'은 70 이상 전부
+            cond = {"condition": "exceed"} if n >= 100 else {"condition": "near", "threshold": n, **({"below": n + 10} if band else {"at_least": True})}
+            tool, a = "limit_status", {**keep, "look": "now", "period": "latest", **cond}
         if tool == "decision_status" and not (a.get("name") or a.get("target")) and a.get("scope") in (None, "", "stack_named", "site_named", "stack_selected", "site_selected"):
             # 대상 없는 판정 = 여러 곳 목록(12-07 측정: '곧 넘을 것 같은 굴뚝 top 5' → decision_status 굴뚝 이름 폼). 같은 뜻의 다른 질문은 forecast 전국으로 갔다
             tool, a = "forecast", {k: v for k, v in a.items() if k in ("pollutant", "top_n")} | {"scope": "national"}

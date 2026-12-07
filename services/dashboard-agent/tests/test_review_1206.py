@@ -817,3 +817,24 @@ def test_one_hour_later_is_not_a_forecast_word():
 
     (got,), _ = fix_calls("지금 경고 단계 이상인 굴뚝 1시간 뒤에도 그럴까", [{"id": "x", "tool": "forecast", "args": {"scope": "national"}}], set())
     assert got["tool"] == "limit_status" and got["args"]["threshold"] == 80
+
+
+@pytest.mark.parametrize(("text", "args"), [
+    ("지금 주의 이상인 굴뚝 몇 곳", {"threshold": 70, "at_least": True}),  # 주의 이상 = 70 이상 전부(초과 포함)
+    ("지금 주의인 굴뚝 몇 곳", {"threshold": 70, "below": 80}),  # 주의 = 70~80 구간만
+    ("지금 경고 단계인 굴뚝", {"threshold": 80, "below": 90}),
+    ("현재 위험 단계 이상 굴뚝", {"threshold": 90, "at_least": True}),
+])
+def test_stage_is_a_band_and_stage_or_above_is_open(text, args):
+    """12-07 결정: '주의' = 70~80, '주의 이상' = 70~ (rules.json v1: 주의 70·경고 80·위험 90·초과 100)."""
+    from app.orch.fixups import fix_calls
+
+    (got,), _ = fix_calls(text, [{"id": "x", "tool": "forecast", "args": {"scope": "national"}}], set())
+    assert got["tool"] == "limit_status" and {k: got["args"].get(k) for k in args} == args and got["args"]["condition"] == "near"
+
+
+def test_stage_band_counts_only_that_band(pgdb):
+    r = _tool(pgdb, "limit_status", {"scope": "national", "look": "now", "period": "latest", "condition": "near", "threshold": 80, "below": 90})
+    assert r.summary["n_matched"] == 0 and "기준의 80% 이상 90% 미만인 굴뚝은 없습니다." in render(r)  # 가나에너지 2는 92%(위험 구간)
+    r = _tool(pgdb, "limit_status", {"scope": "national", "look": "now", "period": "latest", "condition": "near", "threshold": 90, "below": 100})
+    assert r.summary["n_matched"] == 1

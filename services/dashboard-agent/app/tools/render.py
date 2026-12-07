@@ -340,7 +340,8 @@ def _limit_lines(r: ToolResult) -> list[str]:
     if r.status != "ok":
         return []
     c = s["counts"]
-    word = "기준을 넘은" if s["condition"] == "exceed" else (f"기준의 {int(s['threshold'])}% 이상인(초과 포함)" if s.get("at_least") else f"기준의 {int(s['threshold'])}% 이상 100% 미만인")
+    word = "기준을 넘은" if s["condition"] == "exceed" else (f"기준의 {int(s['threshold'])}% 이상인(초과 포함)" if s.get("at_least")
+                                                          else f"기준의 {int(s['threshold'])}% 이상 {int(s.get('below') or 100)}% 미만인")
     if s.get("one_stack"):
         if not r.rows:
             return []
