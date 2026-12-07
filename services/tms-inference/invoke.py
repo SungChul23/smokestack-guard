@@ -61,7 +61,7 @@ def request_rows(rows: list[dict], item: str, kind: str) -> list[dict]:
     return out
 
 
-PARTIAL_SLOTS = {"sox_clf"}  # E: 부분 이력은 SOx 분류만(S3-C partial-history-tw-v2, S5.1-C sox-partial-v2 같은 정책)
+PARTIAL_SLOTS = common.PARTIAL_SLOTS
 
 
 def partial_rows(rows: list[dict], slot: str) -> list[dict]:

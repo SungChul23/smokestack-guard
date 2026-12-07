@@ -131,6 +131,19 @@ def test_predictions_and_explanations_are_saved(fake_s3):
                      "feature": "ratio_pct", "contribution": 0.94, "value": 86.2, "value_unit": "%"}]
 
 
+def test_sox_partial_only_success_is_saved_like_decide(fake_s3):
+    # 완전 이력 실패·부분 이력 성공: 판정(④)이 쓴 예측을 저장(⑤)도 넣어야 채점에서 빠지지 않는다 (#124)
+    pred = {"stack_key": "서울|공장|1", "item": "sox", "measured_at": T, "entry_prob_60m": 0.4, "entry_pred_60m": 1,
+            "threshold": 0.3, "history_cohort": "partial"}
+    p_uri = common.put_json(fake_s3, common.RESULTS_BUCKET, common.gold_key("predictions", RUN, "sox_clf.json"),
+                            {"model_id": "S5.1-C", "predictions": [pred]})
+    slots = {"sox_clf": {"status": "failed", "partial_status": "ok", "uri": p_uri},
+             "nox_clf": {"status": "failed", "uri": p_uri}}
+    out = save.handler(_event(_decisions(fake_s3, ROWS), invoke={"slots": slots, "result": "partial"}),
+                       s3=fake_s3, conn=FakeConn())
+    assert out["n_predictions"] == 1
+
+
 def test_prediction_rows_nan_becomes_null_and_unsupported_shap():
     preds, expl = save.prediction_rows({"nox_reg": {"model_id": "m", "predictions": [
         {"stack_key": "a", "item": "nox", "measured_at": T, "model_id": "RN1", "pred_ratio_60m": 80.0,

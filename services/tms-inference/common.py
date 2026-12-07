@@ -30,6 +30,15 @@ ITEMS = ("nox", "sox")
 # {item}_reg는 직접 회귀(판정 행의 pred_ratio_60m), {item}_delta_reg는 변화량 회귀(2026-12-04 추가, 예측 기록·채점만).
 SLOTS = {"nox_clf": "nox", "sox_clf": "sox", "nox_reg": "nox", "sox_reg": "sox",
          "nox_delta_reg": "nox", "sox_delta_reg": "sox"}
+# 부분 이력(6칸 부족) 행을 따로 보내는 슬롯. E: SOx 분류만(S3-C partial-history-tw-v2, S5.1-C sox-partial-v2 같은 정책)
+PARTIAL_SLOTS = {"sox_clf"}
+
+
+def prediction_uri(slot: str, info: dict) -> str | None:
+    """호출 결과 → 읽을 예측 파일 경로. 완전 이력이 성공했거나, 부분 이력 슬롯에서 부분 이력이 성공했으면 쓴다.
+    판정(④)과 저장(⑤)이 같은 규칙을 써야 판정에 쓴 예측이 ml.prediction·채점에서 빠지지 않는다."""
+    ok = info.get("status") == "ok" or (slot in PARTIAL_SLOTS and info.get("partial_status") == "ok")
+    return info.get("uri") if ok else None
 
 
 def slot_kind(slot: str) -> str:

@@ -26,6 +26,11 @@ def test_observed_bands_with_no_model_or_history():
     assert all(r["rules_version"] == "v2" and r["entry_prob_60m"] is None for r in rows)
 
 
+def test_row_count_equals_targets():
+    targets = [target(str(i), ratio=float(i), eligible=i % 2 == 0) for i in range(50)]
+    assert len(decide.decide_rows(decide.load_rules(), targets, {})) == 50
+
+
 @pytest.mark.parametrize("ratio,status", [(104, "inspection"), (None, "missing"), (None, "ok"),
                                           (float("nan"), "ok"), (float("inf"), "ok")])
 def test_invalid_observation_is_held_even_with_positive_model(ratio, status):
