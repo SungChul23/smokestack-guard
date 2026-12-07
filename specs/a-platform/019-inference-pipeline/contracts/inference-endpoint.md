@@ -97,7 +97,7 @@
 | `history_cohort` | `ml.prediction.history_cohort` (complete · partial) |
 | `shap.status`·`contribution_unit`·`base_value`·`raw_margin` | `ml.prediction` 같은 이름 칸 |
 | `shap.top3[]` | `ml.explanation` 순위 1~3 (`feature`, `value`, `value_unit`, `contribution`) |
-| `entry_pred_60m` | 모델별 임계값을 적용한 0·1. 1이면 판정 v2에서 AI 경고 조건에 해당. 결과가 없으면 null |
+| `entry_pred_60m` | 모델별 임계값을 적용한 **정수** 0·1(JSON `0`·`1`). 1이면 판정 v2에서 AI 경고 조건에 해당. 결과가 없으면 null. `true`·`1.0` 같은 다른 형은 판정이 null로 보아 AI 경고가 켜지지 않는다 |
 | `threshold`, `model_version` | `ml.prediction.values`에 보관 |
 
 - 요청과 응답의 행이 다르거나 `model_id`가 없거나 여러 개면 그 묶음을 실패로 적는다. 판정은 그 슬롯 결과 없이 한다.

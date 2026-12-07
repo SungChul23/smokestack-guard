@@ -60,7 +60,7 @@ code/<버전>/sourcedir.tar.gz                          추론 코드 (E, 덮어
 | `rules_version` | 규칙 파일 버전 |
 | `ratio_pct` | 현재 비율 |
 | `entry_prob_60m` | 분류 슬롯 확률 (없으면 null) |
-| `entry_pred_60m` | 모델별 임계값으로 판정한 분류 결과 (0·1, 없으면 null) |
+| `entry_pred_60m` | 모델별 임계값으로 판정한 분류 결과 (정수 0·1, 없으면 null). 다른 형(`true`·`1.0`)은 null로 보아 AI 경고가 켜지지 않는다. Gold 판정 행에만 있고 RDS `ml.decision`에는 열이 없다(아래 §ml.decision) |
 | `pred_ratio_60m` | 대표 회귀 슬롯의 60분 후 기준대비율 (없으면 null) |
 | `model_ids` | 쓴 슬롯 → 모델 ID (없으면 `{}`) |
 
@@ -105,7 +105,7 @@ code/<버전>/sourcedir.tar.gz                          추론 코드 (E, 덮어
 | `n_targets` | integer | 판정 대상 행 |
 | `n_eligible` | integer | 추론 조건 만족 |
 | `stage_counts` | jsonb | `{단계: 수}` |
-| `slots` | jsonb | `{slot: {model_id, status, rows, ms}}` (status: ok · skipped · failed) |
+| `slots` | jsonb | `{slot: {model_id, status, rows, ms}}` (status: ok · skipped · failed). SOx 분류는 부분 이력 결과 `partial_status`·`partial_rows`도 둔다. 판정·저장은 `status = ok`이거나 부분 이력 슬롯의 `partial_status = ok`인 슬롯의 예측 파일을 같은 규칙(`common.prediction_uri`)으로 읽는다 |
 | `code_uri` | text | 추론 코드 위치(없으면 null) |
 | `rules_version` | text | |
 | `result` | text | `ok` · `skipped_no_model` · `partial` |
@@ -113,7 +113,7 @@ code/<버전>/sourcedir.tar.gz                          추론 코드 (E, 덮어
 
 ### `ml.decision` — (기준 시각, 굴뚝, 항목)마다 1행. 다시 실행하면 덮어씀
 
-PK `(measured_at, stack_key, item)`. 칸은 §2 판정 행 + `run_id`, `written_at`. `stage`는 6개 값 중 하나(CHECK).
+PK `(measured_at, stack_key, item)`. 칸은 §2 판정 행 + `run_id`, `written_at`. `stage`는 6개 값 중 하나(CHECK). 단, `entry_pred_60m`은 열로 두지 않는다(#124 결정): 같은 값이 `ml.prediction."values"`(분류 슬롯)에 있고 현황판 채점 뷰도 거기서 읽는다. AI 사전 경고 여부는 `rule = 'model_entry'`로 구분한다.
 
 ### `ml.prediction` — (기준 시각, 굴뚝, 항목, 슬롯)마다 1행
 
