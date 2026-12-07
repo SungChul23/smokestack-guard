@@ -333,7 +333,7 @@ def _limit_lines(r: ToolResult) -> list[str]:
         none = {"now": f"지금 {word} 굴뚝은 없습니다.", "any": f"{when}에 {word} 굴뚝은 없습니다.", "count": f"{when}에 기준을 넘은 적이 있는 굴뚝은 없습니다.",
                 "duration": f"{when}에 기준을 넘은 적이 있는 굴뚝은 없습니다.", "new": f"{when}에 새로 기준을 넘은 굴뚝은 없습니다."}[look]
         return [f"{none} {rep}"]
-    x = r.rows[0]
+    x = s.get("top") or r.rows[0]  # 사업장별로 묶은 표면 맨 앞 굴뚝은 summary.top(12-07)
     if look == "now":
         since = f", {_t(x['exceeding_since'])}부터 넘은 상태가 이어집니다" if x.get("exceeding_since") else ""
         head = f"지금 {word} 굴뚝은 {s['n_matched']}곳입니다. 가장 높은 곳은 {x['subject']} {_n(x['latest_ratio_pct'], 1)}%({_t(x['latest_at'])}){since}."
@@ -346,6 +346,8 @@ def _limit_lines(r: ToolResult) -> list[str]:
     else:
         before = f"직전 {_n(x['before_ratio_pct'], 1)}%" if x["before_ratio_pct"] is not None else "직전 값 없음"
         head = f"{when}에 새로 기준을 넘은 굴뚝은 {s['n_matched']}곳입니다. 먼저 넘은 곳은 {x['subject']}({before} → {_t(x['first_exceed_at'])}에 넘음)입니다."
+    if s.get("group_by") == "site":  # 표는 사업장별(12-07)
+        head += f" 사업장으로는 {s['n_sites_matched']}곳이고, 표는 사업장마다 해당한 굴뚝 번호만 적었습니다."
     return [head, rep]
 
 

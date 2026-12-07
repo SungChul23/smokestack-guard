@@ -263,3 +263,23 @@ def test_one_stack_tool_called_for_the_whole_country_is_unsupported(pgdb, orch_o
     out = run(pgdb, OrchBedrock(data=[[c], [c]]), "최근 3시간 이내에 Nox 수치가 급등한 굴뚝들을 찾아줘")  # 12-07 운영 로그 a621630f6aa6: 사과
     assert out["status"] == "refused" and out["text"] == CANNOT_TEXT["unsupported"]
     assert out["form"] is None  # 전국을 물었다: '어느 굴뚝인지' 폼이 아니다
+
+
+def test_region_exceed_is_grouped_by_site_with_only_the_stacks_that_exceeded(pgdb):
+    r = _tool(pgdb, "limit_status", {"scope": "region", "region": "경기", "condition": "exceed", "period": "yesterday"})
+    assert r.status == "ok" and r.title.endswith("(사업장별)")  # 12-07 결정: '지난주 경기도 초과 굴뚝' → 사업장 + 초과 이력이 있는 굴뚝 번호만
+    assert [(x["group"], x["stacks"]) for x in r.rows] == [("가나에너지(주)", "1(120.0%)")]  # 굴뚝 2(92%)는 초과가 아니라 빠진다
+    text = render(r)
+    assert "가나에너지(주) 굴뚝 1 120.0%" in text and "사업장으로는 1곳" in text
+
+
+def test_national_exceed_stays_a_stack_list(pgdb):
+    r = _tool(pgdb, "limit_status", {"scope": "national", "condition": "exceed", "period": "yesterday"})
+    assert "stack_key" in r.rows[0] and not r.title.endswith("(사업장별)")
+
+
+@pytest.mark.parametrize(("text", "code"), [("가나에너지 굴뚝 5", "5"), ("가나에너지 굴뚝 5개", None), ("가나에너지 굴뚝 50개 이상", None), ("굴뚝 3곳", None), ("가나에너지 3번", "3")])
+def test_count_words_after_a_number_are_not_stack_codes(text, code):
+    from app.tools.plan_call import split_name_code
+
+    assert split_name_code(text)[1] == code  # 12-07: '굴뚝 5개'의 5는 개수

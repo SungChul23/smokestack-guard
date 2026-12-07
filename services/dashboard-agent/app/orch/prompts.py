@@ -108,7 +108,8 @@ R_DATA = """- 범위 말 없는 목록은 전국. 막연하면 stack_summary. �
 - 'N위·첫 번째 굴뚝의 X'는 목록 도구 + then{tool: X, pick: N, period·measure: 그 말대로}. 직전 목록이 둘 이상이면 첫 목록의 N위.
 - 이름을 말했으면 find 없이 그 도구 name에. 사업장 굴뚝들(비교·전부)은 site_view.
 - 값이 비는 것(끊김·공백·미수신·가동중지·점검·보수·값 없음·왜 비었나·언제부터)은 모두 empty_cells. 이유를 말했으면 focus만. 값 순위로 대신하지 않는다.
-- 목록·'모든 굴뚝'·몇 개·현황은 나열하지 말고 signal로 묶는다(전국이면 group_by=sido, 지역이면 sigungu, '사업장별'이면 site). '모든 ○○'처럼 이름이 여러 곳이면 scope=sites_named.
+- 초과·근접한(기준을 넘은) 굴뚝은 목록이라도 limit_status(지역이면 사업장별로 묶어 나온다). 굴뚝 목록·나열(상태 조건 없음)은 signal group_by=stack.
+- 몇 개·현황은 signal로 센다(전국이면 group_by=sido, 지역이면 sigungu, '사업장별'이면 site). '모든 ○○'처럼 이름이 여러 곳이면 scope=sites_named.
 - 직전 답을 조건만 바꿔 다시 보는 말('그중 80% 넘는 것만'·'경기도만'·'SOx로'·'어제로'·'중앙값은?')은 again{set: 바뀐 칸}(거르기는 filter).
 - 농도 합계만 cannot(sum). 초과 횟수 합계는 limit_status(look=count). 내일·다음 주처럼 먼 앞날의 값·예측은 cannot(unsupported)(AI 판정은 60분 안만). 'N일~M일'·'오전만·N시부터'처럼 세세한 범위만 date_from·date_to·time_from·time_to, 아니면 period."""
 R_DEC = """- 주의·경고·위험·판단 보류는 AI 단계. 여러 곳 목록('곧 넘을 곳')은 forecast, 굴뚝·사업장 하나는 예측(60분 뒤 비율·진입 확률)도 decision_status.

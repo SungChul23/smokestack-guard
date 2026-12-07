@@ -22,7 +22,7 @@ from app.tools.llm_schema import ARG_SPECS
 
 WEEK_IDS = (*PERIOD_IDS, *WEEK_PERIODS)
 _CORP = re.compile(r"㈜|\(주\)|주식회사|\(사업장\)")
-_STACK_CODE = re.compile(r"\d{1,3}(?:-\d{1,2})?\s*(?:번|호기?)\s*(?:굴뚝)?|굴뚝\s*\d{1,3}")
+_STACK_CODE = re.compile(r"\d{1,3}(?:-\d{1,2})?\s*(?:번|호기?)\s*(?:굴뚝)?|굴뚝\s*\d{1,3}(?!\d|\s*(?:개|곳|기|대|군데))")  # '굴뚝 5개'는 개수(12-07)
 
 
 def _strip_region(r: str) -> str:
