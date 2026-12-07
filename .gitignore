@@ -76,3 +76,14 @@ k_tms_synthetic_train/build/
 services/dashboard-load/build/
 services/log-search/build/
 runs/
+
+# 비밀값: .env.local·.env.production 같은 변형도 막는다(예시 파일만 커밋)
+.env.*
+!.env.example
+
+# Node·웹 로컬 산출물 (화면은 smokestack-guard-web-v2 저장소, #95)
+node_modules/
+dist/
+dev-data/
+# #95에서 archive/dashboard-web으로 옮긴 뒤 로컬에 남은 옛 화면 폴더
+services/dashboard-web/

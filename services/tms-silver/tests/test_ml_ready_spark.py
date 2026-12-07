@@ -14,7 +14,8 @@ import ml_ready_spark as mrs
 
 KEYS = ["stack_code", "item_code", "measured_at"]
 DOUBLE_COLS = [c for c in ml_ready.COLUMNS[3:29]]  # ratio_pct ~ label_ratio_60m
-BOOL_COLS = ["feature_valid", "classification_eligible", "regression_eligible"]
+BOOL_COLS = ["feature_valid", "classification_eligible", "regression_eligible",
+             "partial_history_usable"]
 
 
 @pytest.fixture(scope="module")
@@ -77,7 +78,7 @@ def test_column_names_order_and_types(ours):
     assert types["measured_at"] == "timestamp"
     assert all(types[c] == "double" for c in DOUBLE_COLS), types
     assert all(types[c] == "boolean" for c in BOOL_COLS), types
-    assert all(types[c] == "string" for c in ml_ready.COLUMNS[-3:])
+    assert all(types[c] == "string" for c in ml_ready.COLUMNS[-4:-1])
 
 
 # ---------------------------------------------------------------------------
@@ -228,6 +229,21 @@ def test_normalize_ktms_shape(spark):
     assert rows[0].stack_code == "가짜도|가짜사업장|1"
     assert rows[0].measured_at == ts
     assert rows[0].ratio_pct == pytest.approx(40.0)
+
+
+def test_normalize_extra_items_only_for_real_ktms(spark):
+    ts = datetime(2026, 11, 8, 10, 0)
+    schema = (
+        "area_nm string, fact_manage_nm string, stack_code string, item string, value double, "
+        "limit double, status string, ts_kst timestamp, ratio double"
+    )
+    rows = [("도", "사업장", "1", item, 5.0, 10.0, "ok", ts, 0.5) for item in
+            ("nox", "sox", "co", "hcl", "tsp", "nh3")]
+    df = spark.createDataFrame(rows, schema)
+    got = {r.item_code for r in mrs.normalize(df).collect()}
+    assert got == {"nox", "sox", "co", "hcl", "tsp"}
+    synth = {r.item_code for r in mrs.normalize(df, "ktms_synth").collect()}
+    assert synth == {"nox", "sox"}
 
 
 # ---------------------------------------------------------------------------

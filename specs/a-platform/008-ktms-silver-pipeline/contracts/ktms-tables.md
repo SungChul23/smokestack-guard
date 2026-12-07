@@ -80,13 +80,17 @@ aws s3 cp s3://smokestack-tms-raw-952900391026/silver2/_runs/ktms_ml_ready_check
 
 - `tms_silver2.tw_cems_ml_ready`와 컬럼 이름·순서·타입이 같다. 합치기만 하면 된다(합본 테이블은 만들지 않음).
 - `stack_code` 형식이 다르다. K-TMS는 `시도|사업장|굴뚝`이고, 대만은 대만 ID다. 출처를 구분하려면 합칠 때 출처 컬럼을 붙인다.
+- **Silver와 ML-ready를 `stack_code`만으로 조인하지 않는다.** Silver `tms_silver2.ktms`의 `stack_code`는 굴뚝 번호만이고, ML-ready는 `지역|사업장|굴뚝번호`다. Silver 쪽을 ML-ready와 맞추려면 `area_nm|fact_manage_nm|stack_code`로 만들어 쓴다.
+- **굴뚝 키 한계(알려진 제약)**: K-TMS에는 안정 식별자가 없다. 같은 지역·사업장명·번호의 다른 굴뚝은 값이 다르면 `ambiguous`로 표시되어 학습에서 빠지고, 사업장명이 바뀌면 이력이 끊긴다. 굴뚝 단위 분석·이력 비교 결과를 읽을 때 감안한다.
 - `measured_at`은 각 출처의 현지 벽시계 시각이다(K-TMS는 KST, 대만은 대만 시각).
 - 단위: K-TMS의 NOx·SOx는 ppm으로 본다. 산소 보정은 하지 않는다.
+- **물질 범위:** 실측 `tms_silver2.ktms_ml_ready`(`data_source = ktms`)에는 `nox`, `sox`에 더해 `co`, `hcl`, `tsp`가 있다. 학습 대상이 아니라 분석·평가용으로 표에 둔 것이다. **소비하는 쪽은 `item_code`를 골라 읽는다**(예: NOx 모델은 `item_code = 'nox'`). 합성(`ktms_synth_ml_ready`)과 대만 표는 `nox`, `sox`만 있다. 다시 계산하기 전 날짜에는 이 물질 행이 없다. 단위(CO·HCl ppm, TSP mg 단위 추정)는 확인하지 못했고 기준대비율은 단위와 무관하다.
 
 ## 6. 바뀔 수 있는 것
 
 - 합성 테이블(`ktms_synthetic*`)은 B의 생성기에 따라 이름·구조가 정해진다. 생기면 이 문서에 추가한다.
 - 컬럼 의미가 바뀌면 C의 PR과 `feature_version`, `label_version`, `quality_policy_version` 값으로 알린다.
+- **`partial_history_usable` 컬럼 (C #49):** 맨 끝에 붙는 boolean(37번째). 직전 3시간 중 일부가 비어 `classification_eligible`은 false지만 라벨과 직전 30분 값이 있는 행이다(기준값 변경이 없을 때). 빈 칸은 NaN 그대로이고 `classification_eligible`과 겹치지 않는다. **SOx 학습·채점에만 쓴다**: NOx 학습에는 쓰지 않고 `classification_eligible`만 쓴다(모델 담당과 정함). 다시 계산하기 전 행은 null이다. 근거: 11/22~24 재검증에서 SOx는 방향이 같고 양성이 적어 누적 중이다(`부분이력_재검증_누적`).
 - **`data_source` 컬럼 (C #48):** 머지와 재배포 뒤 ML-ready 맨 끝에 붙는다(`ktms`, 합성은 `ktms_synth`). 테이블을 합칠 때 출처 구분에 쓴다. 다시 계산하기 전 행은 null이다. 컬럼 추가 전 버전(`snapshot_id`)도 같은 행으로 읽히고, 이 컬럼은 null로 나온다(Spark 확인. 도구에 따라 컬럼 자체가 없게 보일 수 있다).
 
 ## 6. 학습용 합성 테이블 (spec 011)

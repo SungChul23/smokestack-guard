@@ -1,0 +1,644 @@
+{
+  "$comment": "카드 카탈로그(유일한 원본). 화면(web-v2 agent/cards/cards.json은 이 파일의 복사본)·서버 검증(app/tools/catalog.py)·문서(scripts/gen_card_doc.py)가 모두 이 파일만 읽는다. 고친 뒤에는 version을 올리고 scripts/sync_catalog.sh로 화면에 복사한다.",
+  "version": "2026-12-04.3",
+
+  "slots": {
+    "scope": {
+      "type": "enum", "label": "범위",
+      "choices": [
+        { "id": "stack_selected", "label": "선택한 굴뚝" },
+        { "id": "stack_named", "label": "굴뚝 이름으로" },
+        { "id": "site_selected", "label": "선택한 사업장" },
+        { "id": "site_named", "label": "사업장 이름으로" },
+        { "id": "favorites", "label": "내 즐겨찾기" },
+        { "id": "region", "label": "지역" },
+        { "id": "national", "label": "전국" }
+      ]
+    },
+    "name": { "type": "text", "label": "이름", "placeholder": "예: S-OIL 온산공장 59번 굴뚝" },
+    "name_b": { "type": "text", "label": "비교할 굴뚝", "placeholder": "예: 대왕페이퍼 1번 굴뚝" },
+    "region": { "type": "text", "label": "지역", "placeholder": "예: 경기, 화성, 충북" },
+    "pollutant": {
+      "type": "enum", "label": "물질",
+      "choices": [
+        { "id": "nox", "label": "질소산화물(NOx)", "unit": "ppm" },
+        { "id": "sox", "label": "황산화물(SOx)", "unit": "ppm" },
+        { "id": "dust", "label": "먼지(TSP)", "unit": "mg/Sm³", "ready": false, "whyNot": "자료 준비 중" },
+        { "id": "hcl", "label": "염화수소(HCl)", "unit": "ppm", "ready": false, "whyNot": "자료 준비 중" },
+        { "id": "hf", "label": "불화수소(HF)", "unit": "ppm", "ready": false, "whyNot": "자료 준비 중" },
+        { "id": "nh3", "label": "암모니아(NH₃)", "unit": "ppm", "ready": false, "whyNot": "자료 준비 중" },
+        { "id": "co", "label": "일산화탄소(CO)", "unit": "ppm", "ready": false, "whyNot": "자료 준비 중" }
+      ]
+    },
+    "period": {
+      "type": "enum", "label": "기간",
+      "choices": [
+        { "id": "latest", "label": "지금(최신 30분)" },
+        { "id": "today", "label": "오늘 0시부터" },
+        { "id": "yesterday", "label": "어제 하루" },
+        { "id": "h24", "label": "최근 24시간" },
+        { "id": "h72", "label": "최근 3일" },
+        { "id": "month", "label": "이번 달" },
+        { "id": "last_month", "label": "지난달" },
+        { "id": "date", "label": "날짜 지정" }
+      ]
+    },
+    "date": { "type": "date", "label": "날짜" },
+    "date_from": { "type": "date", "label": "시작 날짜" },
+    "date_to": { "type": "date", "label": "끝 날짜" },
+    "time_from": { "type": "time30", "edge": "from", "label": "시작 시각", "hint": "30분 칸 단위" },
+    "time_to": { "type": "time30", "edge": "to", "label": "끝 시각", "hint": "30분 칸 단위" },
+    "period_a": {
+      "type": "enum", "label": "기간 A",
+      "choices": [
+        { "id": "yesterday", "label": "어제 하루" },
+        { "id": "today", "label": "오늘 0시부터" },
+        { "id": "h24", "label": "최근 24시간" },
+        { "id": "date", "label": "날짜 지정" }
+      ]
+    },
+    "date_a": { "type": "date", "label": "기간 A 날짜" },
+    "period_b": {
+      "type": "enum", "label": "기간 B",
+      "choices": [
+        { "id": "yesterday", "label": "어제 하루" },
+        { "id": "today", "label": "오늘 0시부터" },
+        { "id": "h24", "label": "최근 24시간" },
+        { "id": "date", "label": "날짜 지정" }
+      ]
+    },
+    "date_b": { "type": "date", "label": "기간 B 날짜" },
+    "moment": { "type": "datetime", "label": "시각" },
+    "measure": {
+      "type": "enum", "label": "집계",
+      "choices": [
+        { "id": "max", "label": "최댓값" },
+        { "id": "mean", "label": "평균" },
+        { "id": "min", "label": "최솟값" }
+      ]
+    },
+    "direction": { "type": "enum", "label": "순서", "choices": [{ "id": "high", "label": "높은 순" }, { "id": "low", "label": "낮은 순" }] },
+    "top_n": { "type": "number", "label": "몇 곳", "min": 1, "max": 40, "hint": "1~40" },
+    "condition": {
+      "type": "enum", "label": "조건",
+      "choices": [
+        { "id": "exceed", "label": "허용기준 초과" },
+        { "id": "near", "label": "기준에 가까움" }
+      ]
+    },
+    "threshold": { "type": "number", "label": "기준 대비 몇 % 이상", "min": 50, "max": 100, "hint": "50~100" },
+    "hours": { "type": "number", "label": "몇 시간 안에", "min": 1, "max": 6, "hint": "1~6" },
+    "grain": { "type": "enum", "label": "단위", "choices": [{ "id": "slot", "label": "30분" }, { "id": "hour", "label": "1시간" }, { "id": "day", "label": "하루" }] },
+    "topic": { "type": "text", "label": "주제", "placeholder": "예: 소각시설" },
+    "query": { "type": "text", "label": "찾을 말", "placeholder": "예: 측정기기 고장 방치" },
+    "show": { "type": "enum", "label": "보기" },
+    "view": { "type": "enum", "label": "보기" },
+    "since": { "type": "enum", "label": "기준 시점" },
+    "compare_by": { "type": "enum", "label": "무엇을 비교" },
+    "kind": { "type": "enum", "label": "무엇을" },
+    "subject": { "type": "enum", "label": "주제" },
+    "times": { "type": "enum", "label": "몇 번째 위반" },
+    "law": { "type": "enum", "label": "법령" },
+    "ref": { "type": "text", "label": "별표·조", "placeholder": "예: 별표 8, 제32조" },
+    "situation": { "type": "enum", "label": "상황" }
+  },
+
+  "categories": [
+    { "id": "check", "title": "점검", "lead": "출근 직후·교대 때 전체를 훑습니다", "when": "아침 점검 · 교대 인수" },
+    { "id": "stack", "title": "굴뚝·사업장", "lead": "한 곳을 골라 깊게 봅니다", "when": "이상이 보인 곳을 파고들 때" },
+    { "id": "data", "title": "자료 상태", "lead": "이 값을 믿어도 되는지 봅니다", "when": "값이 비거나 이상할 때" },
+    { "id": "record", "title": "이력·보고", "lead": "기록을 모으고 보고서를 만듭니다", "when": "민원·월말·상부 보고" },
+    { "id": "rules", "title": "규정·용어", "lead": "근거와 의무를 찾습니다", "when": "판단 근거가 필요할 때" }
+  ],
+
+  "cards": [
+    {
+      "id": "attention", "category": "check", "title": "기준 넘은·가까운 곳", "job": "30분 평균이 허용기준을 넘었거나 가까운 굴뚝 목록",
+      "note": "허용기준은 자료에 실린 굴뚝별 값입니다. 법적 위반 판정이 아닙니다.",
+      "output": "table", "readiness": "ready", "engine": "db", "tool": "attention",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["national", "region", "favorites", "site_selected", "site_named"], "default": "national" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["site_named"] } },
+        { "slot": "region", "required": true, "visibleWhen": { "scope": ["region"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "condition", "required": true, "default": "exceed" },
+        { "slot": "threshold", "required": true, "default": 90, "visibleWhen": { "condition": ["near"] } },
+        { "slot": "period", "required": true, "only": ["latest", "today", "yesterday", "h24"], "default": "today" }
+      ]
+    },
+    {
+      "id": "signal", "category": "check", "title": "신호등", "job": "측정값 기준 정상·근접(기준 90% 이상)·초과·자료 없음이 몇 곳인지, 정상이 아닌 곳 목록(AI 판정 단계는 '곧 넘을 곳')",
+      "output": "table", "readiness": "ready", "engine": "db", "tool": "signal",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["favorites", "national", "region", "site_selected", "site_named"], "default": "favorites" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["site_named"] } },
+        { "slot": "region", "required": true, "visibleWhen": { "scope": ["region"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "period", "required": true, "only": ["latest", "today", "yesterday"], "default": "latest" }
+      ]
+    },
+    {
+      "id": "overnight", "category": "check", "title": "밤사이 바뀐 곳", "job": "새로 초과·초과 해제·미수신이 된 굴뚝",
+      "output": "table", "readiness": "ready", "engine": "db", "tool": "overnight",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["favorites", "national", "region", "site_selected", "site_named"], "default": "favorites" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["site_named"] } },
+        { "slot": "region", "required": true, "visibleWhen": { "scope": ["region"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "since", "required": true, "default": "evening", "choices": [
+          { "id": "evening", "label": "어제 저녁 6시 이후" }, { "id": "midnight", "label": "오늘 0시 이후" }, { "id": "h6", "label": "최근 6시간" }
+        ] }
+      ]
+    },
+    {
+      "id": "reception", "category": "check", "title": "수신 현황", "job": "값이 들어오지 않은 굴뚝, 굴뚝별 수신률",
+      "output": "table", "readiness": "ready", "engine": "db", "tool": "reception",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["national", "region", "favorites", "site_selected", "site_named"], "default": "national" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["site_named"] } },
+        { "slot": "region", "required": true, "visibleWhen": { "scope": ["region"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "period", "required": true, "only": ["latest", "today", "yesterday"], "default": "today" },
+        { "slot": "view", "required": true, "default": "missing", "choices": [
+          { "id": "missing", "label": "미수신 굴뚝 목록" }, { "id": "rate", "label": "수신률·유효율" }
+        ] }
+      ]
+    },
+    {
+      "id": "rank", "category": "check", "title": "순위", "job": "값이 가장 높은·낮은 굴뚝",
+      "output": "table", "readiness": "ready", "engine": "db", "tool": "rank",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["national", "region", "favorites", "site_selected", "site_named"], "default": "national" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["site_named"] } },
+        { "slot": "region", "required": true, "visibleWhen": { "scope": ["region"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "period", "required": true, "only": ["yesterday", "today", "h24", "h72", "date"], "default": "yesterday" },
+        { "slot": "date", "required": true, "visibleWhen": { "period": ["date"] } },
+        { "slot": "measure", "required": true, "default": "max" },
+        { "slot": "direction", "required": true, "default": "high" },
+        { "slot": "top_n", "required": true, "default": 5 }
+      ]
+    },
+    {
+      "id": "forecast", "category": "check", "title": "곧 넘을 곳(예측)", "job": "AI 판정의 단계·60분 안 진입 확률이 높은 굴뚝(spec 324)",
+      "note": "단계는 규칙 파일이 정하고, 진입 확률은 모델 추정(참고)입니다.",
+      "output": "table", "readiness": "ready", "engine": "db", "tool": "forecast",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["national", "region", "favorites", "site_selected", "site_named"], "default": "national" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["site_named"] } },
+        { "slot": "region", "required": true, "visibleWhen": { "scope": ["region"] } },
+        { "slot": "pollutant", "required": true, "default": "nox", "only": ["nox", "sox"] },
+        { "slot": "top_n", "required": true, "default": 10 }
+      ]
+    },
+    {
+      "id": "collection", "category": "check", "title": "수집 상태", "job": "수집이 제때 돌았는지(지연·실패)",
+      "output": "verdict", "readiness": "waiting", "waitFor": "B 수집 실행 기록", "engine": "db", "tool": null,
+      "slots": [{ "slot": "period", "required": true, "only": ["latest", "today", "h24"], "default": "today" }]
+    },
+
+    {
+      "id": "stack_summary", "category": "stack", "title": "굴뚝 한 장 요약", "job": "지금 값·기준 대비·오늘 최고·어제 평균·자료 상태",
+      "output": "value", "readiness": "ready", "engine": "db", "tool": "stack_summary",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["stack_selected", "stack_named"], "default": "stack_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" }
+      ]
+    },
+    {
+      "id": "value", "category": "stack", "title": "값·시점", "job": "최신 값, 기준까지 여유, 기간의 평균·최고, 가장 높았던 시각",
+      "output": "value", "readiness": "ready", "engine": "db", "tool": "value",
+      "route": { "by": "measure", "to": { "margin": { "tool": "margin" } } },
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["stack_selected", "stack_named"], "default": "stack_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "measure", "required": true, "default": "last", "label": "보기", "choices": [
+          { "id": "last", "label": "최신 값" }, { "id": "margin", "label": "기준까지 여유" }, { "id": "ratio", "label": "기준 대비 %" },
+          { "id": "mean", "label": "평균" }, { "id": "max", "label": "최댓값" }, { "id": "min", "label": "최솟값" }, { "id": "peak_time", "label": "가장 높았던 시각" }
+        ] },
+        { "slot": "period", "required": true, "only": ["latest", "today", "yesterday", "h24", "h72", "date"], "default": "latest" },
+        { "slot": "date", "required": true, "visibleWhen": { "period": ["date"] } }
+      ],
+      "rules": [
+        { "if": { "measure": ["last"] }, "require": { "period": ["latest"] }, "message": "'최신 값'은 기간이 '지금(최신 30분)'일 때만 볼 수 있습니다." },
+        { "if": { "period": ["latest"] }, "require": { "measure": ["last", "margin"] }, "message": "평균·최댓값 같은 집계는 기간을 정해야 합니다." },
+        { "if": { "measure": ["margin"] }, "require": { "period": ["latest", "today", "yesterday"] }, "message": "'기준까지 여유'는 지금·오늘·어제만 볼 수 있습니다." }
+      ]
+    },
+    {
+      "id": "trend", "category": "stack", "title": "추이", "job": "언제부터 올랐나, 어떻게 변했나",
+      "output": "trend", "readiness": "ready", "engine": "db", "tool": "trend",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["stack_selected", "stack_named"], "default": "stack_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "period", "required": true, "only": ["h24", "h72", "today", "yesterday", "date"], "default": "h24" },
+        { "slot": "date", "required": true, "visibleWhen": { "period": ["date"] } },
+        { "slot": "grain", "required": true, "default": "hour" }
+      ]
+    },
+    {
+      "id": "compare", "category": "stack", "title": "비교", "job": "어제 vs 오늘, 굴뚝 A vs 굴뚝 B",
+      "output": "compare", "readiness": "ready", "engine": "db", "tool": "compare",
+      "slots": [
+        { "slot": "compare_by", "required": true, "default": "period", "choices": [{ "id": "period", "label": "기간끼리" }, { "id": "target", "label": "굴뚝끼리" }] },
+        { "slot": "scope", "required": true, "only": ["stack_selected", "stack_named"], "default": "stack_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named"] } },
+        { "slot": "name_b", "required": true, "visibleWhen": { "compare_by": ["target"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "period_a", "required": true, "default": "yesterday", "visibleWhen": { "compare_by": ["period"] } },
+        { "slot": "date_a", "required": true, "visibleWhen": { "compare_by": ["period"], "period_a": ["date"] } },
+        { "slot": "period_b", "required": true, "default": "today", "visibleWhen": { "compare_by": ["period"] } },
+        { "slot": "date_b", "required": true, "visibleWhen": { "compare_by": ["period"], "period_b": ["date"] } },
+        { "slot": "period", "required": true, "only": ["yesterday", "today", "h24", "h72", "date"], "default": "yesterday", "visibleWhen": { "compare_by": ["target"] } },
+        { "slot": "date", "required": true, "visibleWhen": { "compare_by": ["target"], "period": ["date"] } },
+        { "slot": "measure", "required": true, "default": "mean" }
+      ]
+    },
+    {
+      "id": "site", "category": "stack", "title": "사업장", "job": "사업장 굴뚝 전부의 값, 또는 주소·굴뚝 수·허용기준",
+      "output": "table", "readiness": "ready", "engine": "db", "tool": "site_view",
+      "route": { "by": "show", "to": { "stacks": { "tool": "site_view" }, "info": { "tool": "site_info" } } },
+      "slots": [
+        { "slot": "show", "required": true, "default": "stacks", "choices": [{ "id": "stacks", "label": "굴뚝별 값" }, { "id": "info", "label": "기본 정보" }] },
+        { "slot": "scope", "required": true, "only": ["site_selected", "site_named"], "default": "site_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["site_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox", "visibleWhen": { "show": ["stacks"] } },
+        { "slot": "period", "required": true, "only": ["latest", "today", "yesterday", "h24"], "default": "yesterday", "visibleWhen": { "show": ["stacks"] } },
+        { "slot": "measure", "required": true, "default": "mean", "visibleWhen": { "show": ["stacks"] } }
+      ]
+    },
+    {
+      "id": "region_compare", "category": "stack", "title": "같은 지역 안 위치", "job": "지역 안에서 이 사업장이 어디쯤인지(우열 단정 없음)",
+      "output": "compare", "readiness": "ready", "engine": "db", "tool": "region_compare",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["site_selected", "site_named"], "default": "site_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["site_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "period", "required": true, "only": ["yesterday", "today", "h24"], "default": "yesterday" }
+      ]
+    },
+    {
+      "id": "find", "category": "stack", "title": "찾기", "job": "이름·지역으로 사업장과 굴뚝 찾기",
+      "output": "table", "readiness": "ready", "engine": "db", "tool": "find",
+      "slots": [{ "slot": "query", "required": true, "label": "이름 또는 지역", "placeholder": "예: 온산, 현대석회" }]
+    },
+    {
+      "id": "decision", "category": "stack", "title": "AI 판정 상태", "job": "지금 AI 판정 단계·판정 이유·60분 안 진입 확률(spec 324)",
+      "note": "단계는 규칙 파일이 정하고, 진입 확률은 모델 추정(참고)입니다.",
+      "output": "table", "readiness": "ready", "engine": "db", "tool": "decision_status",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["stack_selected", "stack_named", "site_selected", "site_named"], "default": "stack_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named", "site_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox", "only": ["nox", "sox"] }
+      ]
+    },
+    {
+      "id": "alert_cause", "category": "stack", "title": "경고 원인", "job": "판정 이유(규칙)와 모델이 본 근거 후보 상위 3개(spec 324)",
+      "note": "근거는 원인 확정이 아니라 모델이 본 근거 후보입니다.",
+      "output": "verdict", "readiness": "ready", "engine": "db", "tool": "decision_status",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["stack_selected", "stack_named"], "default": "stack_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox", "only": ["nox", "sox"] },
+        { "slot": "view", "required": true, "default": "cause", "label": "알고 싶은 것", "choices": [
+          { "id": "cause", "label": "왜 이 단계인가(근거 후보)" }
+        ] }
+      ]
+    },
+
+    {
+      "id": "gaps", "category": "data", "title": "빈 구간", "job": "값이 없거나 상태 코드(점검·교정·미수신 등)가 붙은 30분 칸을 이어 묶어 보여 줌",
+      "note": "이유 칸은 측정기가 보낸 상태 코드 그대로입니다. 통신 장애와 수집 지연은 구분하지 못합니다(B 수집 기록이 오면 '수집 상태' 카드로 봅니다).",
+      "output": "table", "readiness": "ready", "engine": "db", "tool": "gaps",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["stack_selected", "stack_named"], "default": "stack_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "period", "required": true, "only": ["yesterday", "today", "h24", "h72", "date"], "default": "yesterday" },
+        { "slot": "date", "required": true, "visibleWhen": { "period": ["date"] } }
+      ]
+    },
+    {
+      "id": "excluded", "category": "data", "title": "제외된 값", "job": "점검·교정·보수로 계산에서 빠진 값",
+      "output": "table", "readiness": "ready", "engine": "db", "tool": "excluded",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["stack_selected", "stack_named", "site_selected", "site_named"], "default": "stack_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named", "site_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "period", "required": true, "only": ["yesterday", "today", "h24", "h72"], "default": "yesterday" }
+      ]
+    },
+    {
+      "id": "device_suspect", "category": "data", "title": "측정기 이상 의심", "job": "값이 한 값에 고정되거나, 0이 이어지거나, 상태 코드가 늘었는지",
+      "note": "의심 신호일 뿐 고장 판정이 아닙니다.",
+      "output": "verdict", "readiness": "ready", "engine": "db", "tool": "device_suspect",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["stack_selected", "stack_named"], "default": "stack_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "period", "required": true, "only": ["h24", "h72", "today", "yesterday"], "default": "h24" }
+      ]
+    },
+    {
+      "id": "last_ok", "category": "data", "title": "마지막 정상 수신", "job": "이 굴뚝이 마지막으로 정상 값을 보낸 시각",
+      "output": "value", "readiness": "ready", "engine": "db", "tool": "last_ok",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["stack_selected", "stack_named"], "default": "stack_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" }
+      ]
+    },
+    {
+      "id": "trust", "category": "data", "title": "이 값을 믿어도 되나", "job": "0이 진짜 0인가, 정정된 값인가, 튀는 값인가",
+      "output": "verdict", "readiness": "waiting", "waitFor": "C 상태·정정 이력 계약", "engine": "db", "tool": null,
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["stack_selected", "stack_named"], "default": "stack_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "moment", "required": true },
+        { "slot": "view", "required": true, "default": "zero", "label": "알고 싶은 것", "choices": [
+          { "id": "zero", "label": "0인지 자료 없음인지" }, { "id": "fixed", "label": "정정된 값인지·원본" }, { "id": "spike", "label": "튀는 값인지" }
+        ] }
+      ]
+    },
+
+    {
+      "id": "report", "category": "record", "title": "운영 요약 보고", "job": "일일·주간·월간 운영 요약(표·CSV·PDF)",
+      "note": "전국·지역·즐겨찾기는 하루 단위로 합칩니다. 시간대(예: 야간 22:00~06:00)는 굴뚝·사업장 하나의 '기간 지정'에서만 고릅니다.",
+      "output": "doc", "readiness": "ready", "engine": "db", "tool": "report",
+      "slots": [
+        { "slot": "kind", "required": true, "default": "daily", "choices": [
+          { "id": "daily", "label": "일일 요약(어제)" }, { "id": "today", "label": "오늘 현재까지(진행 중)" }, { "id": "weekly", "label": "주간 정리(지난 7일)" },
+          { "id": "monthly", "label": "월간 정리(이번 달)" }, { "id": "last_month", "label": "지난달 정리" }, { "id": "date", "label": "특정 날짜" },
+          { "id": "range", "label": "기간 지정" }, { "id": "handover", "label": "인수인계 정리", "ready": false, "whyNot": "아직 준비 중입니다" }
+        ] },
+        { "slot": "scope", "required": true, "only": ["national", "favorites", "region", "site_selected", "site_named", "stack_selected", "stack_named"], "default": "national" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named", "site_named"] } },
+        { "slot": "region", "required": true, "visibleWhen": { "scope": ["region"] } },
+        { "slot": "date", "required": true, "visibleWhen": { "kind": ["date"] } },
+        { "slot": "date_from", "required": true, "visibleWhen": { "kind": ["range"] } },
+        { "slot": "date_to", "required": true, "visibleWhen": { "kind": ["range"] } },
+        { "slot": "time_from", "required": true, "default": "00:00", "visibleWhen": { "kind": ["range"], "scope": ["site_selected", "site_named", "stack_selected", "stack_named"] } },
+        { "slot": "time_to", "required": true, "default": "24:00", "visibleWhen": { "kind": ["range"], "scope": ["site_selected", "site_named", "stack_selected", "stack_named"] } }
+      ]
+    },
+    {
+      "id": "exceed", "category": "record", "title": "초과 이력", "job": "기간 안에 몇 번 넘었나, 한 번 넘으면 얼마나 이어졌나",
+      "output": "table", "readiness": "ready", "engine": "db", "tool": "exceed_history",
+      "route": { "by": "show", "to": { "count": { "tool": "exceed_history" }, "duration": { "tool": "exceed_duration" } } },
+      "slots": [
+        { "slot": "show", "required": true, "default": "count", "choices": [{ "id": "count", "label": "초과 횟수" }, { "id": "duration", "label": "지속 시간(굴뚝 하나)" }] },
+        { "slot": "scope", "required": true, "only": ["national", "region", "favorites", "site_selected", "site_named", "stack_selected", "stack_named"], "default": "national" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named", "site_named"] } },
+        { "slot": "region", "required": true, "visibleWhen": { "scope": ["region"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "period", "required": true, "only": ["yesterday", "today", "h72", "month", "last_month"], "default": "month" }
+      ],
+      "rules": [
+        { "if": { "show": ["duration"] }, "require": { "scope": ["stack_selected", "stack_named"] }, "message": "지속 시간은 굴뚝 하나를 정해야 합니다." },
+        { "if": { "show": ["duration"] }, "require": { "period": ["yesterday", "today", "h72", "month"] }, "message": "지속 시간은 어제·오늘·최근 3일·이번 달만 볼 수 있습니다." }
+      ]
+    },
+    {
+      "id": "month_card", "category": "record", "title": "월 성적표", "job": "초과 횟수·최고값·수신률, 지난달과 비교",
+      "output": "table", "readiness": "ready", "engine": "db", "tool": "month_card",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["favorites", "national", "site_selected", "site_named", "stack_selected", "stack_named"], "default": "favorites" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["stack_named", "site_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "period", "required": true, "only": ["month", "last_month"], "default": "month" }
+      ]
+    },
+    {
+      "id": "complaint", "category": "record", "title": "민원 대응 한 장", "job": "그날의 값·기준·자료 상태·자료 기준 시각을 한 장으로",
+      "output": "doc", "readiness": "ready", "engine": "db", "tool": "complaint",
+      "slots": [
+        { "slot": "scope", "required": true, "only": ["site_selected", "site_named"], "default": "site_selected" },
+        { "slot": "name", "required": true, "visibleWhen": { "scope": ["site_named"] } },
+        { "slot": "pollutant", "required": true, "default": "nox" },
+        { "slot": "period", "required": true, "only": ["yesterday", "today", "h24", "date"], "default": "yesterday" },
+        { "slot": "date", "required": true, "visibleWhen": { "period": ["date"] } }
+      ]
+    },
+
+    {
+      "id": "rules_quick", "category": "rules", "title": "규정 바로 보기", "job": "정도검사·형식승인·관제센터 규정·보고 의무 같은 공통 답",
+      "note": "원문을 읽고 정리해 둔 답입니다(검색·AI 호출 없음). 조문 인용이 붙습니다.",
+      "output": "doc", "readiness": "ready", "engine": "law_fixed", "tool": "devices",
+      "route": { "by": "subject", "to": {
+        "precision": { "tool": "devices", "args": { "subject": "precision" } },
+        "type_approval": { "tool": "devices", "args": { "subject": "type_approval" } },
+        "attach": { "tool": "devices", "args": { "subject": "attach" } },
+        "calibration": { "tool": "devices", "args": { "subject": "calibration" } },
+        "exceed_time": { "tool": "center_rule", "args": { "subject": "exceed_time" } },
+        "avg30": { "tool": "center_rule", "args": { "subject": "avg30" } },
+        "invalid": { "tool": "center_rule", "args": { "subject": "invalid" } },
+        "publish": { "tool": "center_rule", "args": { "subject": "publish" } },
+        "report": { "tool": "law_faq", "args": { "faq": "report" } },
+        "penalty": { "tool": "law_faq", "args": { "faq": "penalty" } }
+      } },
+      "slots": [
+        { "slot": "subject", "required": true, "default": "exceed_time", "label": "무엇을", "choices": [
+          { "id": "exceed_time", "label": "초과로 인정하는 시간", "group": "관제센터 규정" },
+          { "id": "avg30", "label": "30분 평균치의 정의", "group": "관제센터 규정" },
+          { "id": "invalid", "label": "무효 자료·대체 자료", "group": "관제센터 규정" },
+          { "id": "publish", "label": "자료 전송·공개", "group": "관제센터 규정" },
+          { "id": "report", "label": "초과하면 바로 보고해야 하나", "group": "초과가 났을 때" },
+          { "id": "penalty", "label": "초과하면 처분은 어떻게 되나", "group": "초과가 났을 때" },
+          { "id": "precision", "label": "정도검사 주기와 절차", "group": "측정기기" },
+          { "id": "type_approval", "label": "형식승인", "group": "측정기기" },
+          { "id": "attach", "label": "자동측정기기 부착 대상", "group": "측정기기" },
+          { "id": "calibration", "label": "교정·점검 기준", "group": "측정기기" }
+        ] }
+      ]
+    },
+    {
+      "id": "limits", "category": "rules", "title": "배출허용기준", "job": "이 물질·시설의 기준과 표준산소농도",
+      "output": "doc", "readiness": "ready", "engine": "law_search", "tool": "limits",
+      "slots": [
+        { "slot": "pollutant", "required": true, "default": "nox", "allowNotReady": true },
+        { "slot": "topic", "label": "시설 유형(선택)" }
+      ]
+    },
+    {
+      "id": "penalty", "category": "rules", "title": "위반·처분", "job": "이런 위반이면 어떤 처분·과태료인가",
+      "output": "doc", "readiness": "ready", "engine": "law_search", "tool": "penalty",
+      "slots": [
+        { "slot": "query", "required": true, "label": "어떤 위반인가" },
+        { "slot": "times", "default": "any", "label": "몇 번째 위반(선택)", "choices": [
+          { "id": "any", "label": "구분 없음" }, { "id": "1", "label": "1차" }, { "id": "2", "label": "2차" }, { "id": "3", "label": "3차 이상" }
+        ] }
+      ]
+    },
+    {
+      "id": "law_text", "category": "rules", "title": "조문·원문", "job": "별표·조 원문, 시행일·개정",
+      "output": "doc", "readiness": "ready", "engine": "law_search", "tool": "law_text",
+      "slots": [
+        { "slot": "law", "required": true, "default": "rule", "choices": [
+          { "id": "act", "label": "대기환경보전법" }, { "id": "decree", "label": "시행령" }, { "id": "rule", "label": "시행규칙" },
+          { "id": "center", "label": "관제센터 규정" }, { "id": "notice", "label": "형식승인·정도검사 고시" }, { "id": "fee", "label": "부과금 산정지수 고시" }
+        ] },
+        { "slot": "ref", "required": true },
+        { "slot": "view", "required": true, "default": "text", "choices": [{ "id": "text", "label": "원문" }, { "id": "effective", "label": "시행일·개정" }] }
+      ]
+    },
+    {
+      "id": "term", "category": "rules", "title": "용어·단위", "job": "표준산소농도·ppm·mg/Sm³ 같은 말의 뜻",
+      "output": "doc", "readiness": "ready", "engine": "law_search", "tool": "term",
+      "slots": [{ "slot": "query", "required": true, "label": "용어", "placeholder": "예: 표준산소농도" }]
+    },
+    {
+      "id": "status_help", "category": "rules", "title": "상태 코드 뜻", "job": "점검·교정·동작불량·미수신 같은 상태 코드의 뜻",
+      "output": "doc", "readiness": "ready", "engine": "db", "tool": "status_help",
+      "slots": []
+    },
+    {
+      "id": "report_deadline", "category": "rules", "title": "보고 기한", "job": "발생 시각 기준 의무 보고 기한",
+      "output": "doc", "readiness": "waiting", "waitFor": "승인된 보고 절차 문서", "engine": "law_fixed", "tool": null,
+      "slots": [
+        { "slot": "situation", "required": true, "default": "exceed", "choices": [{ "id": "exceed", "label": "초과가 발생했다" }, { "id": "device", "label": "측정기기에 이상이 있다" }] },
+        { "slot": "moment", "required": true, "label": "발생 시각" }
+      ]
+    },
+    {
+      "id": "procedure", "category": "rules", "title": "대응·보고 절차", "job": "먼저 확인할 것, 보고 순서·기한",
+      "output": "doc", "readiness": "waiting", "waitFor": "승인된 절차 문서", "engine": "law_fixed", "tool": null,
+      "slots": [
+        { "slot": "situation", "required": true, "default": "exceed", "choices": [
+          { "id": "exceed", "label": "초과가 발생했다" }, { "id": "device", "label": "측정기기에 이상이 있다" },
+          { "id": "missing", "label": "자료가 들어오지 않는다" }, { "id": "report", "label": "정기 보고를 해야 한다" }
+        ] }
+      ]
+    }
+  ],
+
+  "starters": {
+    "$comment": "채팅 첫 화면 카드 후보(카드노출_추천방향 2장). 화면이 위에서부터 조건이 맞는 3장을 고른다. when.picked: 지도에서 굴뚝을 골랐나, when.state: 고른 굴뚝의 상태(high 기준 90% 이상·missing 최근 3시간 값 없음·normal 그 밖), when.hours: [시작, 끝) 브라우저 시각. needs: favorites면 즐겨찾기가 있어야 한다. count: 지도 자료로 센 숫자(카드 실행과 같은 정의: 굴뚝별 최근 24시간 안 마지막 NOx 값의 기준 대비, exceed ≥100·near 90~100). 숫자가 0이면 그 카드를 빼고 다음 후보를 올린다. group이 같은 카드는 한 장만.",
+    "list": [
+      { "id": "s_overnight", "title": "밤사이 바뀐 곳", "hint": "즐겨찾기 · 어제 18시 이후", "card": "overnight", "args": { "scope": "favorites", "pollutant": "nox", "since": "evening" }, "when": { "picked": false, "hours": [6, 10] }, "needs": "favorites" },
+      { "id": "s_exceed_now", "title": "지금 초과", "hint": "전국 · NOx · 최근 값", "card": "attention", "args": { "scope": "national", "pollutant": "nox", "condition": "exceed", "period": "latest" }, "when": { "picked": false }, "count": "exceed", "group": "now" },
+      { "id": "s_near_now", "title": "기준 90% 이상", "hint": "전국 · NOx · 최근 값", "card": "attention", "args": { "scope": "national", "pollutant": "nox", "condition": "near", "threshold": 90, "period": "latest" }, "when": { "picked": false }, "count": "near", "group": "now" },
+      { "id": "s_missing", "title": "미수신 굴뚝", "hint": "전국 · 오늘", "card": "reception", "args": { "scope": "national", "pollutant": "nox", "period": "today", "view": "missing" }, "when": { "picked": false } },
+      { "id": "s_fav_signal", "title": "내 즐겨찾기 신호등", "hint": "즐겨찾기 · 지금", "card": "signal", "args": { "scope": "favorites", "pollutant": "nox", "period": "latest" }, "when": { "picked": false }, "needs": "favorites" },
+      { "id": "s_rank_yday", "title": "어제 NOx 상위 5곳", "hint": "전국 · 최댓값", "card": "rank", "args": { "scope": "national", "pollutant": "nox", "period": "yesterday", "measure": "max", "direction": "high", "top_n": 5 }, "when": { "picked": false } },
+      { "id": "s_exceed_month", "title": "이번 달 초과 이력", "hint": "전국 · 횟수", "card": "exceed", "args": { "show": "count", "scope": "national", "pollutant": "nox", "period": "month" }, "when": { "picked": false } },
+
+      { "id": "p_trend_high", "title": "언제부터 올랐나", "hint": "이 굴뚝 · 최근 24시간", "card": "trend", "args": { "scope": "stack_selected", "pollutant": "nox", "period": "h24", "grain": "hour" }, "when": { "picked": true, "state": "high" } },
+      { "id": "p_margin", "title": "기준까지 여유", "hint": "이 굴뚝 · 지금", "card": "value", "args": { "scope": "stack_selected", "pollutant": "nox", "measure": "margin", "period": "latest" }, "when": { "picked": true, "state": "high" } },
+      { "id": "p_exceed_month", "title": "이번 달 초과 이력", "hint": "이 굴뚝 · 횟수", "card": "exceed", "args": { "show": "count", "scope": "stack_selected", "pollutant": "nox", "period": "month" }, "when": { "picked": true, "state": "high" } },
+
+      { "id": "p_last_ok", "title": "언제부터 끊겼나", "hint": "이 굴뚝 · 마지막 정상 수신", "card": "last_ok", "args": { "scope": "stack_selected", "pollutant": "nox" }, "when": { "picked": true, "state": "missing" } },
+      { "id": "p_gaps", "title": "빈 구간", "hint": "이 굴뚝 · 최근 24시간", "card": "gaps", "args": { "scope": "stack_selected", "pollutant": "nox", "period": "h24" }, "when": { "picked": true, "state": "missing" } },
+      { "id": "p_device", "title": "측정기 이상 의심", "hint": "이 굴뚝 · 최근 24시간", "card": "device_suspect", "args": { "scope": "stack_selected", "pollutant": "nox", "period": "h24" }, "when": { "picked": true, "state": "missing" } },
+
+      { "id": "p_trend", "title": "최근 24시간 추이", "hint": "이 굴뚝", "card": "trend", "args": { "scope": "stack_selected", "pollutant": "nox", "period": "h24", "grain": "hour" }, "when": { "picked": true, "state": "normal" } },
+      { "id": "p_compare", "title": "어제와 비교", "hint": "이 굴뚝 · 평균", "card": "compare", "args": { "compare_by": "period", "scope": "stack_selected", "pollutant": "nox", "period_a": "yesterday", "period_b": "today", "measure": "mean" }, "when": { "picked": true, "state": "normal" } },
+      { "id": "p_region", "title": "같은 지역 안 위치", "hint": "이 사업장 · 어제", "card": "region_compare", "args": { "scope": "site_selected", "pollutant": "nox", "period": "yesterday" }, "when": { "picked": true, "state": "normal" } },
+
+      { "id": "p_summary", "title": "굴뚝 한 장 요약", "hint": "이 굴뚝 · 지금", "card": "stack_summary", "args": { "scope": "stack_selected", "pollutant": "nox" }, "when": { "picked": true } }
+    ]
+  },
+
+  "drawer": {
+    "$comment": "상세 서랍의 카드 1장(카드노출_추천방향 3장): 고른 굴뚝의 상태별. normal은 없음. 서랍 카드는 채팅 첫 화면 후보에서 뺀다.",
+    "high": { "id": "d_trend", "title": "언제부터 올랐나", "hint": "최근 24시간 추이", "card": "trend", "args": { "scope": "stack_selected", "pollutant": "nox", "period": "h24", "grain": "hour" } },
+    "missing": { "id": "d_last_ok", "title": "언제부터 끊겼나", "hint": "마지막 정상 수신", "card": "last_ok", "args": { "scope": "stack_selected", "pollutant": "nox" } }
+  },
+
+  "next": {
+    "$comment": "꼬리물기(카드노출_추천방향 4장): 카드 결과 → 다음 카드 1장. 서버(catalog.pick_next)가 위에서부터 처음 맞는 규칙 하나를 쓴다. if: rows(결과 행 수)·arg.칸(이번 카드의 칸 값)·summary.경로·rows.0.칸 에 대한 조건(gte:N, gt:N, eq:값, in:a|b, null, notnull). target: row0(첫 행의 굴뚝) | rowWhere(조건에 맞는 첫 행) | rowMax(rowMax 칸 값이 가장 큰 행) | rowFields(첫 행의 칸 값을 rowArgs로 다음 카드의 칸에, 굴뚝은 고르지 않음) | same(이번 계획의 대상 그대로). 조건 lt:N·lte:N도 쓴다. 제목의 {period}는 다음 카드의 기간을 말로(어제·오늘·24시간…), {region}은 다음 카드의 지역. 보는 사람 기준: 전국(범위 national)에서 여러 곳이면 가장 심한 곳의 지역으로 좁히고, 지역·사업장·즐겨찾기·굴뚝 범위는 굴뚝 단위로 바로 내려간다. 기간을 물려주는 규칙 뒤에는 기간이 맞지 않을 때(예: 지금)를 받는 24시간·오늘 규칙을 둔다. keep: 이번 카드에서 물려줄 칸. 이미 실행한 계획(seen)과 같으면 다음 규칙으로 넘어간다. 만든 계획은 prepare로 다시 검사한 것만 보낸다.",
+    "decision": [
+      { "if": { "rows.0.stage": "eq:판단 보류" }, "card": "gaps", "args": { "period": "today" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 오늘 빈 구간과 원인", "reason": "판단 보류는 측정 상태 이상·이력 부족 때문입니다. 왜 비었는지" },
+      { "if": { "rows.0.stage": "in:주의|경고|위험|초과" }, "card": "alert_cause", "keep": ["pollutant"], "target": "row0", "title": "{subject} 경고 원인", "reason": "판정 이유와 모델이 본 근거 후보" },
+      { "if": { "rows": "gte:1" }, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 24시간 추이", "reason": "판정 전 실측 흐름" }
+    ],
+    "alert_cause": [
+      { "if": { "rows": "gte:1" }, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 24시간 추이", "reason": "근거 후보를 실측 흐름으로 확인" }
+    ],
+    "forecast": [
+      { "if": { "rows": "gte:5", "arg.scope": "eq:national" }, "card": "forecast", "args": { "scope": "region" }, "keep": ["pollutant", "top_n"], "target": "rowFields", "rowArgs": { "region": "region" }, "title": "{region}만 보기", "reason": "전국에 여러 곳입니다. 1위가 있는 지역부터" },
+      { "if": { "rows": "gte:1" }, "card": "alert_cause", "keep": ["pollutant"], "target": "row0", "title": "{subject} 경고 원인", "reason": "1위 굴뚝을 모델이 왜 높게 봤는지" }
+    ],
+    "attention": [
+      { "if": { "rows": "gte:5", "arg.scope": "eq:national" }, "card": "attention", "args": { "scope": "region" }, "keep": ["condition", "threshold", "pollutant", "period"], "target": "rowFields", "rowArgs": { "region": "sido" }, "title": "{region}만 보기", "reason": "전국에 여러 곳입니다. 가장 심한 곳이 있는 지역부터" },
+      { "if": { "rows": "gte:1", "arg.period": "in:today|yesterday|h24" }, "card": "trend", "args": { "grain": "hour" }, "keep": ["pollutant", "period"], "target": "row0", "title": "{subject} {period} 추이", "reason": "같은 기간에 언제부터 올랐는지" },
+      { "if": { "rows": "gte:1", "arg.period": "eq:latest" }, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 24시간 추이", "reason": "언제부터 올랐는지" },
+      { "if": { "rows": "eq:0", "arg.condition": "eq:exceed" }, "card": "attention", "args": { "condition": "near", "threshold": 90 }, "keep": ["scope", "name", "region", "pollutant", "period", "target"], "title": "기준 90% 이상인 곳", "reason": "넘은 곳은 없습니다. 가까운 곳은?" }
+    ],
+    "reception": [
+      { "if": { "rows": "gte:5", "arg.scope": "eq:national", "arg.view": "eq:missing" }, "card": "reception", "args": { "scope": "region" }, "keep": ["view", "pollutant", "period"], "target": "rowFields", "rowArgs": { "region": "sido" }, "title": "{region}만 보기", "reason": "전국에 여러 곳입니다. 가장 심한 곳이 있는 지역부터" },
+      { "if": { "rows": "gte:1", "arg.view": "eq:missing", "arg.period": "in:today|yesterday" }, "card": "gaps", "args": {}, "keep": ["pollutant", "period"], "target": "row0", "title": "{subject} {period} 빈 구간과 원인", "reason": "왜 비었는지(점검·통신·미수신)" },
+      { "if": { "rows": "gte:1", "arg.view": "eq:missing", "arg.period": "eq:latest" }, "card": "gaps", "args": { "period": "today" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 오늘 빈 구간과 원인", "reason": "왜 비었는지(점검·통신·미수신)" },
+      { "if": { "rows": "gte:1", "arg.view": "eq:rate", "rows.0.rate_pct": "lt:100", "arg.period": "in:today|yesterday" }, "card": "gaps", "args": {}, "keep": ["pollutant", "period"], "target": "row0", "title": "{subject} {period} 빈 구간과 원인", "reason": "수신률이 가장 낮은 곳이 왜 비었는지" },
+      { "if": { "rows": "gte:1", "arg.view": "eq:rate", "rows.0.rate_pct": "lt:100", "arg.period": "eq:latest" }, "card": "gaps", "args": { "period": "today" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 오늘 빈 구간과 원인", "reason": "수신률이 가장 낮은 곳이 왜 비었는지" }
+    ],
+    "overnight": [
+      { "if": { "summary.counts.새로 초과": "gt:0" }, "card": "stack_summary", "args": {}, "keep": ["pollutant"], "target": "rowWhere", "rowWhere": { "event": "새로 초과" }, "title": "{subject} 한 장 요약", "reason": "새로 넘은 곳의 지금 상태" }
+    ],
+    "rank": [
+      { "if": { "rows": "gte:1", "arg.direction": "eq:high" }, "card": "stack_summary", "args": {}, "keep": ["pollutant"], "target": "row0", "title": "{subject} 한 장 요약", "reason": "1위 굴뚝 자세히" },
+      { "if": { "rows": "gte:1", "arg.direction": "eq:low" }, "card": "stack_summary", "args": {}, "keep": ["pollutant"], "target": "row0", "title": "{subject} 한 장 요약", "reason": "가장 낮은 굴뚝 자세히" }
+    ],
+    "signal": [
+      { "if": { "rows": "gte:1", "arg.period": "in:today|yesterday" }, "card": "trend", "args": { "grain": "hour" }, "keep": ["pollutant", "period"], "target": "row0", "title": "{subject} {period} 추이", "reason": "가장 나쁜 곳이 언제부터 그랬는지" },
+      { "if": { "rows": "gte:1", "arg.period": "eq:latest" }, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["pollutant"], "target": "row0", "title": "{subject} 24시간 추이", "reason": "가장 나쁜 곳이 언제부터 그랬는지" }
+    ],
+    "stack_summary": [
+      { "if": { "rows.0.ratio_pct": "gte:90" }, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 24시간 추이", "reason": "언제부터 올랐는지" },
+      { "if": { "rows.0.value": "null" }, "card": "gaps", "args": { "period": "h24" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 빈 구간", "reason": "값이 빈 칸이 있습니다" },
+      { "if": {}, "card": "compare", "args": { "compare_by": "period", "period_a": "yesterday", "period_b": "today", "measure": "mean" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 어제와 비교", "reason": "어제와 비교" }
+    ],
+    "trend": [
+      { "if": { "summary._status": "eq:empty", "arg.period": "in:today|yesterday|h24|h72|date" }, "card": "gaps", "args": {}, "keep": ["scope", "name", "target", "pollutant", "period", "date"], "target": "same", "title": "{subject} {period} 빈 구간과 원인", "reason": "그릴 관측이 없습니다. 왜 비었는지(점검·통신·미수신)" },
+      { "if": { "summary._status": "eq:empty" }, "card": "gaps", "args": { "period": "h72" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 최근 3일 빈 구간과 원인", "reason": "그릴 관측이 없습니다. 왜 비었는지(점검·통신·미수신)" },
+      { "if": { "summary.max_ratio_pct": "gte:100" }, "card": "exceed", "args": { "show": "count", "period": "month" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 이번 달 초과 이력", "reason": "기준을 넘은 적이 있습니다. 처음인지, 반복인지" },
+      { "if": { "summary.max_ratio_pct": "gte:90" }, "card": "value", "args": { "measure": "margin", "period": "latest" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 지금 기준까지 여유", "reason": "기준에 가까웠습니다. 지금은 얼마나 남았는지" }
+    ],
+    "value": [
+      { "if": { "arg.period": "in:today|yesterday|h24|h72|date", "arg.measure": "in:mean|max|min|ratio|peak_time|margin" }, "card": "trend", "args": { "grain": "hour" }, "keep": ["scope", "name", "target", "pollutant", "period", "date"], "target": "same", "title": "{subject} {period} 추이", "reason": "같은 기간을 흐름으로 보기" },
+      { "if": { "arg.period": "eq:latest" }, "card": "trend", "args": { "period": "h24", "grain": "hour" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 24시간 추이", "reason": "흐름으로 보기" }
+    ],
+    "gaps": [
+      { "if": { "summary.n_runs": "gt:0" }, "card": "device_suspect", "args": { "period": "h24" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 측정기 이상 의심", "reason": "측정기 문제일 수 있는지" }
+    ],
+    "last_ok": [
+      { "if": { "summary.minutes_ago": "gte:60" }, "card": "gaps", "args": { "period": "today" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 오늘 빈 구간과 원인", "reason": "마지막 정상 수신 뒤로 비어 있습니다. 왜 비었는지" },
+      { "if": { "summary.at": "null" }, "card": "gaps", "args": { "period": "h72" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 3일 빈 구간과 원인", "reason": "정상 값이 없습니다. 왜 비었는지" }
+    ],
+    "site": [
+      { "if": { "rows": "gte:1", "arg.show": "eq:stacks" }, "card": "stack_summary", "args": {}, "keep": ["pollutant"], "target": "rowMax", "rowMax": "max_ratio_pct", "title": "{subject} 한 장 요약", "reason": "이 사업장에서 기준 대비가 가장 높은 굴뚝" }
+    ],
+    "device_suspect": [
+      { "if": { "summary._status": "eq:empty", "arg.period": "in:today|yesterday|h24|h72|date" }, "card": "gaps", "args": {}, "keep": ["scope", "name", "target", "pollutant", "period", "date"], "target": "same", "title": "{subject} {period} 빈 구간과 원인", "reason": "점검할 정상 값이 없습니다. 왜 비었는지" },
+      { "if": { "summary._status": "eq:empty" }, "card": "gaps", "args": { "period": "h72" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 최근 3일 빈 구간과 원인", "reason": "점검할 정상 값이 없습니다. 왜 비었는지" },
+      { "if": { "summary.n_flags": "gt:0" }, "card": "rules_quick", "args": { "subject": "calibration" }, "keep": [], "title": "규정 바로 보기: 교정·점검 기준", "reason": "점검 기준 확인" }
+    ],
+    "exceed": [
+      { "if": { "rows.0.n_events": "gte:1", "arg.scope": "in:stack_selected|stack_named|site_selected|site_named|favorites" }, "card": "rules_quick", "args": { "subject": "report" }, "keep": [], "title": "규정 바로 보기: 초과하면 보고해야 하나", "reason": "초과가 있었습니다. 보고해야 하는지" },
+      { "if": { "rows.0.n_events": "gte:2" }, "card": "rules_quick", "args": { "subject": "report" }, "keep": [], "title": "규정 바로 보기: 초과하면 보고해야 하나", "reason": "반복된 초과가 있습니다. 보고 의무 확인" }
+    ],
+    "month_card": [
+      { "if": { "arg.scope": "in:site_selected|site_named" }, "card": "complaint", "args": { "period": "yesterday" }, "keep": ["scope", "name", "target", "pollutant"], "target": "same", "title": "{subject} 민원 대응 한 장", "reason": "기록으로 남기기" }
+    ]
+  },
+
+  "aliases": {
+    "$comment": "예전 카드 id → 새 카드. 저장된 계획, 모델의 request_form(도구 이름으로 카드를 고른다)이 그대로 열리게 한다.",
+    "favorites": { "card": "signal", "args": { "scope": "favorites" } },
+    "decision_status": { "card": "decision" },
+    "region_view": { "card": "signal", "args": { "scope": "region" } },
+    "margin": { "card": "value", "args": { "measure": "margin" } },
+    "when": { "card": "value", "args": { "measure": "peak_time" }, "drop": ["find", "level"] },
+    "why_empty": { "card": "gaps" },
+    "site_view": { "card": "site", "args": { "show": "stacks" } },
+    "site_info": { "card": "site", "args": { "show": "info" } },
+    "exceed_history": { "card": "exceed", "args": { "show": "count" } },
+    "exceed_duration": { "card": "exceed", "args": { "show": "duration" } },
+    "devices": { "card": "rules_quick" },
+    "center_rule": { "card": "rules_quick" },
+    "law_faq": { "card": "rules_quick", "rename": { "faq": "subject" } }
+  }
+}

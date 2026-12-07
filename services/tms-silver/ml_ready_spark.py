@@ -27,10 +27,10 @@ from smokestack_guard.silver.ml_ready import (
     FEATURE_VERSION,
     LABEL_VERSION,
     LAGS,
-    ML_ITEMS,
     QUALITY_POLICY_VERSION,
     WINDOW,
     default_data_source,
+    items_for,
 )
 
 KEYS = ["stack_code", "item_code", "measured_at"]
@@ -41,7 +41,12 @@ KEYS = ["stack_code", "item_code", "measured_at"]
 # 단위가 %p라 1e-5는 학습에 영향이 없다. 실제 최대 차이는 compare 기록의 max_abs_diff로 남긴다.
 COLUMN_ABS_TOL = {"ratio_rolling_std_3h": 1e-5}
 SLOT_SECONDS = 30 * 60
-BOOL_COLUMNS = ["feature_valid", "classification_eligible", "regression_eligible"]
+BOOL_COLUMNS = [
+    "feature_valid",
+    "classification_eligible",
+    "regression_eligible",
+    "partial_history_usable",
+]
 STRING_COLUMNS = ["stack_code", "item_code", "feature_version", "label_version",
                   "quality_policy_version", "data_source"]  # fmt: skip
 # data_source는 입력 출처 표시일 뿐 피처에서 계산한 값이 아니다. 정답지(pandas) 비교에서 뺀다.
@@ -53,11 +58,12 @@ META_COLUMNS = ["data_source"]
 # ---------------------------------------------------------------------------
 
 
-def normalize(silver: DataFrame) -> DataFrame:
+def normalize(silver: DataFrame, data_source: str | None = None) -> DataFrame:
     """Silver → (stack_code, item_code, measured_at, ratio_pct, measure_value, standard_value)."""
     cols = set(silver.columns)
-    df = silver.where((F.col("status") == "ok") & F.col("item").isin(*ML_ITEMS))
-    if "unit" in cols:  # ktms has no unit column; its nox/sox are taken as ppm
+    data_source = data_source or default_data_source(silver.columns)
+    df = silver.where((F.col("status") == "ok") & F.col("item").isin(*items_for(data_source)))
+    if "unit" in cols:  # ktms has no unit column; its items are taken as ppm
         df = df.where(F.col("unit") == "ppm")
     if "ts_local" in cols:  # tw_cems: Taiwan wall clock
         clock, stack = F.col("ts_local"), F.col("stack_code")
@@ -193,6 +199,13 @@ def add_features(df: DataFrame, data_source: str | None = None) -> DataFrame:
             & F.col("label_ratio_60m").isNotNull()
             & ~F.col("_limit_changed"),
         )
+        .withColumn(  # #49: 이력이 비었지만 라벨·직전 30분 값이 있는 행
+            "partial_history_usable",
+            ~F.col("feature_valid")
+            & F.col("label_entry_60m").isNotNull()
+            & F.col("ratio_lag_30m").isNotNull()
+            & ~F.col("_limit_changed"),
+        )
         .withColumn("feature_version", F.lit(FEATURE_VERSION))
         .withColumn("label_version", F.lit(LABEL_VERSION))
         .withColumn("quality_policy_version", F.lit(QUALITY_POLICY_VERSION))
@@ -217,8 +230,9 @@ def cast_contract(df: DataFrame) -> DataFrame:
 
 
 def to_ml_ready(silver: DataFrame, data_source: str | None = None) -> DataFrame:
-    deduped, _ = dedupe(normalize(silver))
-    return add_features(deduped, data_source or default_data_source(silver.columns))
+    data_source = data_source or default_data_source(silver.columns)
+    deduped, _ = dedupe(normalize(silver, data_source))
+    return add_features(deduped, data_source)
 
 
 def ml_ready_stats(df: DataFrame) -> dict:

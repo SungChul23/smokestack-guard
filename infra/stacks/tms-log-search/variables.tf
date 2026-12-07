@@ -40,6 +40,11 @@ variable "pipeline_log_groups" {
     "/aws/lambda/tms-synthetic-train",
     "/aws/lambda/tms-ktms-ml-ready-check",
     "/aws/lambda/tms-training-snapshot-notice",
+    "/aws/lambda/tms-inference-precheck", # 019 추론 (tms-inference 스택을 먼저 apply)
+    "/aws/lambda/tms-inference-features",
+    "/aws/lambda/tms-inference-invoke",
+    "/aws/lambda/tms-inference-decide",
+    "/aws/lambda/tms-inference-save",
   ]
 }
 
@@ -52,7 +57,7 @@ variable "glue_log_group" {
 variable "state_machines" {
   description = "실행 결과를 모을 상태 머신 이름"
   type        = list(string)
-  default     = ["tms-silver2-ktms", "tms-dashboard-load"]
+  default     = ["tms-silver2-ktms", "tms-dashboard-load", "tms-inference"]
 }
 
 variable "alert_topic_name" {
@@ -65,4 +70,10 @@ variable "logs_bucket_name" {
   description = "Firehose 전달 실패분 버킷. 원본 버킷과 따로 두고 28일 뒤 지운다(버려도 되는 운영 데이터)"
   type        = string
   default     = "smokestack-tms-logs-952900391026"
+}
+
+variable "nori_package_id" {
+  description = "한국어 형태소 분석기 analysis-nori 선택 플러그인 패키지 ID(엔진 버전마다 다름, 2.19 = G5688189). RAG 인덱스 rag-docs(016)의 본문 분석기. 빈 문자열이면 연결하지 않는다. 엔진 버전을 올리면 그 버전의 ID로 바꾼다"
+  type        = string
+  default     = "G5688189"
 }

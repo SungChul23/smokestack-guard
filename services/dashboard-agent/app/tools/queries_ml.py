@@ -1,0 +1,163 @@
+"""AI 판정 결과 조회(spec 324). 추론 흐름(spec 019)이 쓰는 ml.decision·ml.explanation·ml.run을 읽기만 한다.
+
+- 최종 단계는 규칙 파일(rules.json)이 정하고, 모델은 진입 확률·예측 비율·설명만 낸다. 그래서 모델이 바뀌어도 이 조회는 그대로다.
+- ml.prediction(모델 응답 원문)은 읽지 않는다: values 칸의 모양은 모델(E 코드)마다 다르다. 필요한 값은 ml.decision에 옮겨져 있다.
+- 빈 칸(확률·예측·설명 없음)은 0으로 바꾸지 않는다. 사용자 말은 바인딩 인자로만 들어간다.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from app.tools.core import ITEM_LABEL, ITEMS, Db, Meta, Scope, ToolResult, col
+from app.tools.ml_labels import (
+    ALERT_STAGES,
+    BASIS_NOTE,
+    PROB_NOTE,
+    STAGE_ORDER,
+    feature_text,
+    rule_ko,
+)
+
+STALE = timedelta(minutes=60)  # 판정 기준 시각이 최신 측정보다 이보다 늦으면 알린다(예약 :20·:50, 적재 :15·:45 → 보통 0~30분)
+PROB_THRESHOLD = 0.5  # '곧 넘을 곳'의 개수 집계 기준(목록은 순위로 보인다). E의 임계값이 정해지면 바꾼다
+MAX_TOP = 30
+_STAGE_SQL = "CASE d.stage " + " ".join(f"WHEN '{k}' THEN {v}" for k, v in STAGE_ORDER.items()) + " ELSE -1 END"
+_BASIS = "AI 판정 결과(30분마다 규칙 파일이 단계를 정하고, 모델은 진입 확률만 냅니다)."
+_STD = "단계는 팀 규칙(기준 대비 70·80·90·100%)이며 법적 위반 여부를 판정하지 않습니다."
+
+
+def _items(item: str | None) -> list[str]:
+    return [item] if item in ITEMS else list(ITEMS)
+
+
+def _last_run(db: Db) -> str:
+    rows = db.query("SELECT as_of, result FROM ml.run ORDER BY started_at DESC LIMIT 1")
+    if not rows:
+        return "AI 판정 결과가 아직 없습니다(추론 실행 기록 없음)."
+    r = rows[0]
+    why = {"skipped_no_model": "모델이 연결되지 않아 판정을 건너뜀", "partial": "일부만 판정함", "ok": "정상"}.get(r["result"], r["result"])
+    return f"이 대상의 AI 판정 결과가 없습니다. 마지막 추론 실행: {r['as_of']:%Y-%m-%d %H:%M} 기준 · {why}." if r["as_of"] else "이 대상의 AI 판정 결과가 없습니다."
+
+
+def _stale_notice(at: datetime | None, obs_as_of: datetime | None) -> list[str]:
+    if at is None or obs_as_of is None or obs_as_of - at <= STALE:
+        return []
+    mins = int((obs_as_of - at).total_seconds() // 60)
+    return [f"판정이 최신 측정({obs_as_of:%m-%d %H:%M})보다 {mins}분 늦습니다. 추론 실행이 멈췄을 수 있습니다."]
+
+
+# 범위의 굴뚝 목록을 먼저 한 번만 계산해 고정한다(2026-12-04 운영: 사업장 범위의 '곧 넘을 곳'이 116초).
+# ref.v_stack은 이름 이력으로 계산하는 뷰라, 사업장·지역 조건(s.site_id·si.region_*)이 걸리면 DB가 판정 행마다 뷰를 다시 계산하는
+# 계획을 골랐다. MATERIALIZED로 한 번만 계산하고, 판정 표는 굴뚝마다 인덱스(decision_stack: stack_key, item, measured_at)로 찾는다.
+_SCOPE_STACKS = """st AS MATERIALIZED (
+    SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido
+    FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id
+    WHERE {where})"""
+
+
+def _latest_rows(db: Db, scope: Scope, items: list[str], now: datetime | None = None) -> list[dict]:
+    """범위의 굴뚝마다·물질마다 가장 최근 판정 한 줄(now가 있으면 그 시각까지)."""
+    where, sp = scope.sql()
+    at = "AND d.measured_at <= %s" if now else ""
+    return db.query(
+        f"""
+        WITH {_SCOPE_STACKS.format(where=where)}
+        SELECT d.stack_key, d.item, d.measured_at, d.stage, d.rule, d.rules_version, d.ratio_pct,
+               d.entry_prob_60m, d.pred_ratio_60m, d.model_ids, st.stack_code, st.site_id, st.display_name,
+               {_STAGE_SQL} AS stage_rank
+        FROM st CROSS JOIN unnest(%s::text[]) AS it(item)
+        JOIN LATERAL (
+            SELECT * FROM ml.decision x
+            WHERE x.stack_key = st.stack_key AND x.item = it.item {at.replace("d.", "x.")}
+            ORDER BY x.measured_at DESC LIMIT 1
+        ) d ON TRUE
+        ORDER BY d.stack_key, d.item
+        """,
+        [*sp, items, *([now] if now else [])],
+    )
+
+
+def decision_status(db: Db, scope: Scope, item: str | None, view: str, obs_as_of: datetime | None, now: datetime | None = None) -> ToolResult:
+    """굴뚝·사업장의 물질별 최신 판정. view=status(판정 상태) | cause(모델이 본 근거 후보 상위 3개)."""
+    tool = "decision_status"
+    rows = _latest_rows(db, scope, _items(item), now)
+    title = f"{scope.label} AI 판정" + (" 근거" if view == "cause" else "")
+    if not rows:
+        return ToolResult(tool, "empty", title=title, notices=[_last_run(db)], meta=Meta(item=ITEM_LABEL.get(item or "", None), basis=_BASIS, standard_note=_STD))
+    rows.sort(key=lambda r: (-r["stage_rank"], r["display_name"], r["stack_code"], r["item"]))
+    at = max(r["measured_at"] for r in rows)
+    versions = sorted({r["rules_version"] for r in rows})
+    models = sorted({str(m) for r in rows for m in (r["model_ids"] or {}).values() if m})
+    notices = _stale_notice(at, obs_as_of)
+    meta = Meta(item=ITEM_LABEL.get(item or "", None), as_of=at, basis=_BASIS, standard_note=_STD)
+    summary = {"view": view, "rules_version": ", ".join(versions), "model_ids": models, "stale": bool(notices), "n": len(rows),
+               "stages": {r["item"] + ":" + r["stack_key"]: r["stage"] for r in rows}}
+    if view == "cause":
+        out = []
+        alert = [r for r in rows if r["stage"] in ALERT_STAGES]  # '왜 경고야': 주의 이상인 물질만(없으면 모두). 12-04 점검에서 정상 물질 근거까지 나옴
+        for r in alert or rows:
+            ex = db.query(
+                """SELECT rank, feature, contribution, value FROM ml.explanation
+                   WHERE measured_at = %s AND stack_key = %s AND item = %s
+                   ORDER BY (slot = %s) DESC, slot, rank LIMIT 3""",
+                [r["measured_at"], r["stack_key"], r["item"], f"{r['item']}_clf"],
+            )
+            base = {"stack_key": r["stack_key"], "stack": f"{r['display_name']} 굴뚝 {r['stack_code']}", "item": ITEM_LABEL[r["item"]], "stage": r["stage"], "rule": rule_ko(r["rule"])}
+            if not ex:
+                out.append({**base, "n": None, "basis": "모델 설명 없음"})
+            for e in ex:
+                out.append({**base, "n": e["rank"], "basis": feature_text(e["feature"], e["value"], e["contribution"])})
+        summary["has_explanation"] = any(x["n"] is not None for x in out)
+        cols = [col("stack", "굴뚝"), col("item", "물질"), col("stage", "단계"), col("rule", "판정 이유(규칙)"), col("n", "순위"), col("basis", "모델이 본 근거 후보")]
+        return ToolResult(tool, "ok", title=title, columns=cols, rows=out, summary=summary, meta=meta, notices=[BASIS_NOTE, *notices])
+    has_pred = any(r["pred_ratio_60m"] is not None for r in rows)
+    out = [{
+        "stack_key": r["stack_key"], "stack": f"{r['display_name']} 굴뚝 {r['stack_code']}", "item": ITEM_LABEL[r["item"]], "stage": r["stage"], "rule": rule_ko(r["rule"]),
+        "ratio_pct": r["ratio_pct"], "prob_pct": None if r["entry_prob_60m"] is None else round(r["entry_prob_60m"] * 100),
+        **({"pred_pct": r["pred_ratio_60m"]} if has_pred else {}), "at": r["measured_at"],
+    } for r in rows]
+    cols = [col("stack", "굴뚝"), col("item", "물질"), col("stage", "단계"), col("rule", "판정 이유(규칙)"), col("ratio_pct", "지금 비율(실측)", "%"),
+            col("prob_pct", "60분 안 진입 확률(모델 추정)", "%"), *([col("pred_pct", "60분 뒤 예측 비율(모델)", "%")] if has_pred else []), col("at", "기준 시각")]
+    return ToolResult(tool, "ok", title=title, columns=cols, rows=out, summary=summary, meta=meta, notices=[*notices, PROB_NOTE])
+
+
+def forecast(db: Db, scope: Scope, item: str, top_n: int, obs_as_of: datetime | None, threshold: float = PROB_THRESHOLD, now: datetime | None = None) -> ToolResult:
+    """최신 기준 시각에서 단계 높은 순 → 진입 확률 높은 순 상위 N곳(판단 보류·정상이면서 확률 없는 곳은 뺀다)."""
+    tool = "forecast"
+    item = item if item in ITEMS else "nox"
+    top_n = max(1, min(int(top_n or 10), MAX_TOP))
+    title = f"{scope.label} 곧 넘을 곳({ITEM_LABEL[item]}, AI 판정)"
+    meta = Meta(item=ITEM_LABEL[item], basis=_BASIS, standard_note=_STD)
+    t = (db.query("SELECT max(measured_at) AS t FROM ml.decision WHERE item = %s AND measured_at <= %s", [item, now]) if now
+         else db.query("SELECT max(measured_at) AS t FROM ml.decision WHERE item = %s", [item]))[0]["t"]  # OR 조건은 인덱스를 못 쓴다
+    if t is None:
+        return ToolResult(tool, "empty", title=title, notices=[_last_run(db)], meta=meta)
+    meta.as_of = t
+    where, sp = scope.sql()
+    base = """FROM st JOIN ml.decision d ON d.measured_at = %s AND d.stack_key = st.stack_key AND d.item = %s"""
+    cnt = db.query(
+        f"""WITH {_SCOPE_STACKS.format(where=where)}
+            SELECT count(*) AS n, count(*) FILTER (WHERE d.stage = ANY(%s)) AS n_alert,
+                   count(*) FILTER (WHERE d.entry_prob_60m >= %s) AS n_prob {base}""",
+        [*sp, list(ALERT_STAGES), threshold, t, item],
+    )[0]
+    rows = db.query(
+        f"""WITH {_SCOPE_STACKS.format(where=where)}
+            SELECT d.stack_key, st.stack_code, st.display_name, st.region_sido, d.stage, d.rule, d.ratio_pct, d.entry_prob_60m, {_STAGE_SQL} AS stage_rank
+            {base} WHERE d.stage <> '판단 보류' AND (d.stage <> '정상' OR d.entry_prob_60m IS NOT NULL)
+            ORDER BY stage_rank DESC, d.entry_prob_60m DESC NULLS LAST, d.ratio_pct DESC NULLS LAST, d.stack_key
+            LIMIT %s""",
+        [*sp, t, item, top_n],
+    )
+    summary = {"n": cnt["n"], "n_alert": cnt["n_alert"], "n_prob": cnt["n_prob"], "threshold_pct": round(threshold * 100), "top_n": top_n}
+    notices = [*_stale_notice(t, obs_as_of), PROB_NOTE]
+    if not rows:
+        return ToolResult(tool, "empty", title=title, summary=summary, meta=meta,
+                          notices=[f"{t:%Y-%m-%d %H:%M} 기준 {scope.label}에 주의 이상이거나 진입 확률이 있는 굴뚝이 없습니다.", *notices])
+    out = [{"rank": i, "stack_key": r["stack_key"], "subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack": f"{r['display_name']} 굴뚝 {r['stack_code']}", "region": r["region_sido"], "stage": r["stage"],
+            "prob_pct": None if r["entry_prob_60m"] is None else round(r["entry_prob_60m"] * 100), "ratio_pct": r["ratio_pct"], "rule": rule_ko(r["rule"])}
+           for i, r in enumerate(rows, start=1)]
+    cols = [col("rank", "순위"), col("stack", "굴뚝"), col("region", "지역"), col("stage", "단계"), col("prob_pct", "60분 안 진입 확률(모델 추정)", "%"),
+            col("ratio_pct", "지금 비율(실측)", "%"), col("rule", "판정 이유(규칙)")]
+    return ToolResult(tool, "ok", title=title, columns=cols, rows=out, summary=summary, meta=meta, notices=notices)
