@@ -199,7 +199,7 @@ def test_form_for_a_scope_tool_without_target_asks_the_target(pgdb, orch_on):
 def test_form_for_a_scope_tool_with_region_stays(pgdb, orch_on):
     c = tu("request_form", card="rank", missing=[], known={"region": "경기"})
     out = run(pgdb, OrchBedrock(route=DATA, data=[[c], [c]]), "경기 순위")
-    assert out["status"] == "form" and out["form"]["card"] == "rank"  # 지역을 안다: 대상을 몰라 연 폼이 아니다
+    assert out["status"] == "ok" and out["plan"]["card"] == "rank" and out["plan"]["args"]["scope"] == "region"  # 12-07 결정: 범위 도구는 폼 대신 바로 실행
 
 
 @pytest.mark.parametrize(("text", "tool"), [("가나에너지(주) 굴뚝 1", "stack_summary"), ("가나에너지 2번", "stack_summary"), ("가나에너지(주)", "site_view")])
@@ -209,7 +209,7 @@ def test_name_only_is_answered_without_the_model(pgdb, orch_on, text, tool):
     assert bd.calls == [] and out["status"] == "ok" and out["plan"]["card"] == tool, out["text"]  # 12-07 운영: 굴뚝 이름만 보냈는데 '대상 모름' 폼
 
 
-@pytest.mark.parametrize("text", ["가나", "가나에너지 굴뚝 1 어제", "가나에너지 상태"])
+@pytest.mark.parametrize("text", ["가나 굴뚝 보여줘", "가나에너지 굴뚝 1 어제", "가나에너지 상태", "경기", "화성"])
 def test_name_with_other_words_or_ambiguous_goes_to_the_model(pgdb, orch_on, text):
     from app.orch.route import name_only_plan
 
@@ -478,3 +478,36 @@ def test_who_words_inside_other_questions_are_not_intro(text):
     from app.guard import check_input
 
     assert check_input(text).reason not in ("who", "intro")
+
+
+# ── 12-07 결정 2~4 ─────────────────────────────────────────
+def test_trouble_question_is_the_whole_status_plan(pgdb, orch_on):
+    bd = OrchBedrock()
+    out = run(pgdb, bd, "문제있는 굴뚝은?")  # 12-07 운영: 화면 카드 없는 limit_status 폼 → '아래 폼이 없는데?'
+    assert bd.calls == [] and out["status"] == "ok" and [p["tool"] for p in out["plans"]] == ["attention", "attention", "reception"]
+
+
+def test_form_for_a_list_tool_runs_it_nationally(pgdb, orch_on):
+    c = tu("request_form", card="limit_status", missing=[], known={})
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[c], [c]]), "전국 기준")
+    assert out["status"] == "ok" and out["form"] is None and out["plan"]["card"] == "limit_status" and out["plan"]["args"]["scope"] == "national"
+
+
+def test_model_basis_without_basis_words_asks_the_target(pgdb, orch_on):
+    hist = [{"q": "하동 굴뚝 99번 어제 NOx", "tool": "value", "args": {"period": "yesterday"}, "result": "-"}]
+    c = tu("last_basis")
+    out = run(pgdb, OrchBedrock(data=[[c], [c]]), "NOx 최대값은?", history=hist)  # 12-07 운영: 3번 모두 '직전 답의 기준은 …'
+    assert out["status"] == "form" and out["form"]["card"] == "value" and out["form"]["args"] == {"pollutant": "nox"}
+    assert "직전 답의 기준" not in out["text"]
+
+
+def test_model_basis_with_basis_words_is_kept(pgdb, orch_on):
+    hist = [{"q": "어제 NOx", "tool": "value", "args": {"period": "yesterday"}, "result": "-", "period_label": "2026-11-11(수) 하루"}]
+    out = run(pgdb, OrchBedrock(data=[[tu("last_basis")]]), "이거 NOx야 SOx야?", history=hist)
+    assert "직전 답의 기준은" in out["text"]
+
+
+def test_ambiguous_name_only_shows_site_candidates(pgdb, orch_on):
+    bd = OrchBedrock()
+    out = run(pgdb, bd, "가나")  # 12-07 운영: '포스코' → '범위 밖'
+    assert bd.calls == [] and out["status"] == "needs_input" and {o["id"] for o in out["pick"]["options"]} == {"S1", "S5"}

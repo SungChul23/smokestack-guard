@@ -66,8 +66,13 @@ WHOLE_PLAN = [
 ]
 
 
+# 막연한 '문제 있는 굴뚝'(12-07 운영: '문제있는 굴뚝은?'에 폼) — 전체 상태와 같은 고정 계획
+TROUBLE = re.compile(r"^\s*(?:지금|오늘|전국|혹시)?\s*(?:문제\s*(?:있는|된|인|생긴)|이상\s*(?:한|있는)|위험한)\s*(?:굴뚝|곳|사업장)(?:들)?\s*(?:은|이|는)?\s*"
+                     r"(?:있어|있나|있니|있어요|어디|어디야|뭐야|알려\s*줘|보여\s*줘)?\s*[?？!.]*\s*$")
+
+
 def fixed_plan(question: str) -> list[dict] | None:
-    return [dict(c, args=dict(c["args"])) for c in WHOLE_PLAN] if WHOLE.search(question) else None
+    return [dict(c, args=dict(c["args"])) for c in WHOLE_PLAN] if WHOLE.search(question) or TROUBLE.search(question) else None
 
 
 _NAME_STACK = re.compile(r"^(.+?)\s*(?:굴뚝\s*\d{1,3}(?:-\d{1,2})?|\d{1,3}(?:-\d{1,2})?\s*(?:번|호기?)\s*(?:굴뚝)?)$")
@@ -76,8 +81,10 @@ _NAME_STACK = re.compile(r"^(.+?)\s*(?:굴뚝\s*\d{1,3}(?:-\d{1,2})?|\d{1,3}(?:-
 def name_only_plan(question: str, db: object) -> list[dict] | None:
     """입력 전체가 사업장 이름 하나(또는 '사업장 + 굴뚝 번호')면 모델 없이: 굴뚝은 한 장 요약, 사업장은 사업장 요약(12-07 결정).
     화면이 고른 대상의 이름을 입력칸에 미리 써 주므로(12-04) 그대로 보내면 이름만 온다. 12-07 운영: '대한유화㈜ 온산공장 굴뚝 65'에 모델이 대상 모름 폼.
-    이름이 사업장 목록의 한 곳과 정확히 같을 때만(포스코처럼 여러 곳이면 모델이 후보를 묻게 둔다). 다른 말이 붙으면 모델이 정한다."""
-    from app.tools.core import NORM_SQL, norm_name
+    이름이 사업장 목록의 한 곳과 정확히 같으면 그곳. 이름 앞부분이 여러 곳에 맞으면('포스코', 12-07 운영: '범위 밖' 안내) 같은 도구로 불러
+    사업장 후보(needs_input)를 고르게 한다. 다른 말(분야 말)이 붙으면 모델이 정한다."""
+    from app.site_names import variants
+    from app.tools.core import NORM_SQL, norm_name, region_cond
 
     q = question.strip()
     if not q or len(q) > 60 or db is None:
@@ -88,7 +95,23 @@ def name_only_plan(question: str, db: object) -> list[dict] | None:
         return None
     hits = db.query(f"SELECT site_id FROM ref.site WHERE {NORM_SQL.format(col='display_name')} = %s LIMIT 2", [norm_name(site)])
     if len(hits) != 1:
-        return None
+        if len(site) > 20 or any(rx.search(q) for rx in (W_DATA, W_LAW, W_DEC, W_VID)):
+            return None
+        where, args = region_cond(site)
+        if db.query(f"SELECT 1 FROM ref.site si WHERE {where} LIMIT 1", args):  # '울산'·'천안'은 지역 이름: 모델이 정한다
+            return None
+        # 입력 전체가 사업장 이름의 앞부분('포스코')이거나, 가운데여도 10곳 이하('하이닉스')일 때만 이름으로 본다.
+        # 조각 찾기(오타·말 떼기)는 쓰지 않는다: '가나 굴뚝 보여줘'까지 이름으로 봤다. '화학'(35곳)처럼 흔한 낱말은 모델에게
+        expr = NORM_SQL.format(col="si.display_name")
+        pre = sub = 0
+        for v in variants(site):
+            n = norm_name(v)
+            if not n:
+                continue
+            c = db.query(f"SELECT count(*) FILTER (WHERE {expr} LIKE %s) AS pre, count(*) FILTER (WHERE {expr} LIKE %s) AS sub FROM ref.site si", [n + "%", "%" + n + "%"])[0]
+            pre, sub = max(pre, c["pre"]), max(sub, c["sub"])
+        if not (pre or 1 <= sub <= 10):
+            return None
     if m:
         return [{"tool": "stack_summary", "args": {"scope": "stack_named", "name": q}}]
     return [{"tool": "site_view", "args": {"scope": "site_named", "name": q}}]

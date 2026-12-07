@@ -79,6 +79,8 @@ CANNOT_TEXT = {
     "sum": "합계는 지원하지 않습니다(농도를 더한 값은 의미가 없습니다).",
 }
 # 배출량(농도 × 유량)은 유량 자료가 없어 볼 수 없다. 모델이 농도 도구로 답하면 바꿔 답했다고 한 줄 붙인다(12-07 감중: 배출량 질문에 농도 순위로 말없이 답함)
+# 직전 답의 기준을 묻는 말에 있는 낱말(모델이 last_basis를 골랐을 때 받는 조건, 12-07)
+_BASIS_WORDS = re.compile(r"기준|기간|자료|데이터|시각|시점|최신|계산|몇\s*(?:시간|일)|언제|몇\s*시|물질|(?:nox|sox|질소|황)\S{0,4}\s*(?:야|냐|인가|맞아)\s*(?:\S+\s*)?(?:야|냐)?\s*[?？]", re.I)
 EMISSION_NOTE = "배출량은 유량 자료가 없어 볼 수 없어 농도(ppm)로 답했습니다."
 _EMISSION = re.compile(r"배출\s*량|배출\s*총량|총\s*배출")
 _OUT_OF_SCOPE_TEXT = re.compile(r"범위\s*(밖|를\s*벗어)|지원하지\s*않|답(변)?할\s*수\s*없|관련(이)?\s*없|무관|만\s*(도와|답|안내)|물어(볼|보실)\s*수\s*있")
@@ -540,7 +542,19 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         calls = [{"tool": p["toolUse"]["name"], "args": p["toolUse"].get("input") or {}, "id": p["toolUse"]["toolUseId"]} for p in parts if "toolUse" in p]
         text = " ".join(p["text"] for p in parts if "text" in p).strip()
         cannot = next((c for c in calls if c["tool"] == "cannot"), None)
-        if any(c["tool"] == "last_basis" for c in calls) or (orch is not None and orch.wants_basis):
+        basis_called = any(c["tool"] == "last_basis" for c in calls) or (orch is not None and orch.wants_basis)
+        if basis_called and not ((orch is not None and orch.by == "fixed") or _BASIS_WORDS.search(g.text)):
+            # 모델이 '직전 답의 기준'을 골랐는데 질문에 기준·기간 말이 없다(12-07 운영: 'NOx 최대값은?' 3번 → '직전 답의 기준은 …'):
+            # 받지 않고, 대상을 몰라 답하지 못한 것으로 보아 값 조회 폼으로 대상을 묻는다
+            tr.add("code", "기준 문장 뺌", "질문에 기준·기간 말이 없음 → 대상을 묻는 폼")
+            basis_called = False
+            if orch is not None:
+                orch.wants_basis = False
+            calls = [c for c in calls if c["tool"] != "last_basis"]
+            if not calls and not cannot:
+                poll = "sox" if re.search(r"sox|황산화|so2", g.text, re.I) else ("nox" if re.search(r"nox|질소|no2", g.text, re.I) else None)
+                calls = [{"tool": "request_form", "args": {"card": "value", "missing": ["name"], "known": {"pollutant": poll} if poll else {}}, "id": "basis_form"}]
+        if basis_called:
             out["basis"] = basis_text(inp.history) or "직전 답이 없어 기준을 말씀드릴 수 없습니다."
         calls = [c for c in calls if c["tool"] not in ("cannot", "last_basis")]
         if any(c["tool"] == "again" for c in calls):  # 이어지는 질문: 직전 호출 + 바뀐 칸(12-05)
@@ -845,11 +859,22 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
         is_tool = str(args.get("card") or "") in TOOL_DOMAIN  # 부를 수 있는 도구인데 폼을 열었다 = 대상을 몰랐다
         known = args.get("known") if isinstance(args.get("known"), dict) else {}
         h = TOOLS.get(card)
-        if is_tool and h is not None and h.want == "any" and not (known.get("name") or known.get("region")):
-            # 대상 없이도 되는 범위 도구(순위·목록)의 폼 = 굴뚝을 몰라 물은 것: 대상 칸이 있는 값 조회 폼으로(12-07 운영: 'nox 비율알려줄래'에 대상 칸 없는 순위 폼)
-            tr.add("code", "폼 바꿈", f"{card} → value(대상을 묻는 폼)")
-            card, missing = "value", ["name"]
-            args = {**args, "known": {k: v for k, v in known.items() if k in ("pollutant", "period", "date")}}
+        if is_tool and h is not None and h.want == "any":
+            if card == "rank" and not (known.get("name") or known.get("region")):
+                # 순위 폼인데 범위도 대상도 없다 = 굴뚝 하나의 숫자를 물은 것('nox 비율알려줄래', 12-07): 대상 칸이 있는 값 조회 폼으로
+                tr.add("code", "폼 바꿈", f"{card} → value(대상을 묻는 폼)")
+                card, missing = "value", ["name"]
+                args = {**args, "known": {k: v for k, v in known.items() if k in ("pollutant", "period", "date")}}
+            else:
+                # 범위 도구(초과·빈 칸·상태 묶음·급등 등)는 대상 없이도 된다: 폼 대신 바로 실행(전국, 말한 지역·이름이 있으면 그 범위).
+                # 12-07 운영: '문제있는 굴뚝은?'에 화면 카드가 없는 limit_status 폼 → '아래 폼이 없는데?'
+                scope = "site_named" if known.get("name") else ("region" if known.get("region") else "national")
+                run = {"scope": scope, **{k: v for k, v in known.items() if k in h.args and k != "scope"}}
+                tr.add("code", "폼 대신 실행", f"{card}({', '.join(f'{k}={v}' for k, v in run.items())})")
+                res = _run_tool(card, run, inp, ctx, tr, out, docs=docs, guardrail=guardrail, question=question)
+                if res is not None:  # 기록에는 폼 요청이 아니라 실제로 실행한 도구(다음 턴 이어 받기가 본다)
+                    out["plan"] = _to_plan(card, (getattr(res, "_plan", None) or {}).get("args") or run)
+                return res
         out["form"] = {"card": card, "args": _known_args(args.get("known"), missing, card), "missing": missing, "message": FORM_SORRY if is_tool else FORM_FILL}
         return None
     if tool == "search_law":
