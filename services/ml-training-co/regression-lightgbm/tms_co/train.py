@@ -1,0 +1,82 @@
+"""LightGBM 변화량 CO 회귀 학습과 복원 평가."""
+import argparse
+from importlib.metadata import version
+import os
+from pathlib import Path
+from uuid import uuid4
+
+import numpy as np
+
+from .artifacts import save_artifacts
+from .config import LIGHTGBM_VERSION as ALGORITHM_VERSION, STOPPING_ROUNDS, FEATURE_COLUMNS, MODELS, MODEL_SETTINGS
+from .dataset import REGRESSION, prepare, signature
+from .evaluation import evaluate
+
+ALGORITHM = "lightgbm"
+
+
+def _target(data, mode):
+    return data["y"] - data["X"]["ratio_pct"] if mode == "delta" else data["y"]
+
+
+def _fit(train, validation, mode):
+    from lightgbm import LGBMRegressor, early_stopping
+
+    model = LGBMRegressor(**MODEL_SETTINGS)
+    model.fit(train["X"], _target(train, mode),
+              eval_set=[(validation["X"], _target(validation, mode))], eval_metric="rmse",
+              callbacks=[early_stopping(stopping_rounds=STOPPING_ROUNDS, first_metric_only=True)])
+    best = int(model.best_iteration_)
+    if best <= 0 or tuple(model.feature_name_) != FEATURE_COLUMNS:
+        raise ValueError("LightGBM Validation 최적 iteration 또는 Feature 순서 오류")
+    return model, {"best_iteration": best, "best_iteration_index_base": 1,
+                   "early_stopping_rounds": STOPPING_ROUNDS}
+
+
+def _prediction(model, x, selection):
+    return model.predict(x, num_iteration=selection["best_iteration"])
+
+
+def run(model_id, output_dir):
+    if version(ALGORITHM) != ALGORITHM_VERSION:
+        raise RuntimeError(f"{ALGORITHM} {ALGORITHM_VERSION} 환경이 필요합니다")
+    mode = MODELS[model_id]
+    datasets, metadata = prepare(model_id)
+    train = datasets.pop("train")
+    model, selection = _fit(train, datasets["validation"], mode)
+    metrics = {"train": {"rows": len(train["y"])}}
+    del train
+    signatures = {}
+    for split, data in datasets.items():
+        current = data["X"]["ratio_pct"].to_numpy(dtype=float)
+        prediction = np.asarray(_prediction(model, data["X"], selection), dtype=float)
+        if mode == "delta":
+            prediction = prediction + current
+        metrics[split] = evaluate(data["y"], prediction, current)
+        signatures[split] = signature(data["rows"], data["y"])
+
+    metadata.update(
+        issue=115, model_id=model_id, algorithm=ALGORITHM, model_class=type(model).__name__,
+        task="regression", pollutant="co", training_source="ktms", feature_columns=list(FEATURE_COLUMNS),
+        label_column=REGRESSION, training_mode=mode,
+        training_target=REGRESSION if mode == "direct" else f"{REGRESSION} - ratio_pct",
+        prediction_transform={"type": "identity"} if mode == "direct" else
+                             {"type": "add_feature", "feature": "ratio_pct"},
+        output_contract={"field": "pred_ratio_60m", "horizon_minutes": 60,
+                         "unit": "percent_of_standard", "clipping": False},
+        model_settings=model.get_params(), evaluation_cohort_sha256=signatures,
+        **{f"{ALGORITHM}_version": ALGORITHM_VERSION},
+        **selection,
+    )
+    return save_artifacts(model, model_id, metrics, metadata, Path(output_dir) / uuid4().hex[:12])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model-id", required=True, choices=tuple(MODELS))
+    parser.add_argument("--output-dir", default=os.environ.get("SM_MODEL_DIR"))
+    args = parser.parse_args()
+    if not args.output_dir:
+        parser.error("--output-dir 또는 SM_MODEL_DIR가 필요합니다")
+    return run(args.model_id, args.output_dir)
+
