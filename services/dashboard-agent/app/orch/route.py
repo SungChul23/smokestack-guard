@@ -35,6 +35,16 @@ FOLLOW = re.compile(
     r"|^\s*(어제|오늘|지금|지난|이번|최근|그제|그저께|모레|내일|밤사이|주말|오전|오후|\d+\s*(시간|일|주))",
     re.I,
 )
+# 직전 답의 기준(기간·시각)을 묻는 말(12-07 운영: '몇시간 기준이야?'가 '이해하지 못했습니다'). 데이터 말(초과·순위 등)이 함께면 데이터 질문이다
+_BASIS_ASK = re.compile(r"(?:몇\s*(?:시간|일|분|시)|언제|어느\s*(?:시점|시각|기간|시간)|무슨\s*기간|어떤\s*기간)\s*(?:기준|치|짜리)"
+                        r"|기준\s*(?:시각|시간|기간|시점)\s*(?:이|은|가)?\s*(?:뭐|언제|어떻게|몇)|기간\s*(?:이|은)\s*(?:뭐|어떻게|언제|몇)")
+
+
+def basis_ask(question: str) -> bool:
+    q = question.strip()
+    return len(q) <= 40 and bool(_BASIS_ASK.search(q)) and not _DATA_STRONG.search(q)
+
+
 _PRED_VALUE = re.compile(r"(예측|예상|예보)\s*(값|치|수치)")
 
 WHOLE_PLAN = [

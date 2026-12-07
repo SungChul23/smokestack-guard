@@ -515,7 +515,8 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         from app.orch.graph import Orchestrator
 
         orch = Orchestrator(bedrock=bedrock, model_id=model_id, question=g.text, prev_domain=inp.prev_domain or _domain_of_history(inp.history), now=now, led=led, tr=tr, converse=_converse,
-                            recent=_recent_line(inp), name_plan=name_only_plan(g.text, db))
+                            recent=_recent_line(inp), name_plan=name_only_plan(g.text, db),
+                            has_history=any(isinstance(h, dict) and h.get("tool") for h in (inp.history or [])))
     while model_calls < MAX_MODEL_CALLS:
         if model_calls and time.perf_counter() - t0 > time_budget_s():  # 새 호출 전에 남은 시간을 본다(답이 ALB·화면 한도에 걸리지 않게)
             model_down = f"시간 상한 {time_budget_s():g}초"

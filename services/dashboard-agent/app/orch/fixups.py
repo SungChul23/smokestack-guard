@@ -169,7 +169,9 @@ def basis_text(history: list[dict] | None) -> str:
     poll = args.get("pollutant") or dflt.get("pollutant") or ("nox" if h and "pollutant" in h.args and tool != "decision_status" else None)
     if poll:
         parts.append(f"물질 {ITEM_LABEL.get(str(poll), str(poll).upper())}")
-    if args.get("date_from") or args.get("time_from"):
+    if last.get("period_label"):  # 그 답에 실제로 쓴 기간(도구가 정한 기본 기간 포함, 12-07)
+        parts.append(f"기간 {last['period_label']}")
+    elif args.get("date_from") or args.get("time_from"):
         a, b = args.get("date_from") or args.get("date") or "", args.get("date_to") or args.get("date_from") or ""
         parts.append(f"기간 {a}{' ' + str(args.get('time_from')) if args.get('time_from') else ''} ~ {b}{' ' + str(args.get('time_to')) if args.get('time_to') else ''}")
     elif args.get("period_a") or args.get("period_b"):  # 비교: 두 기간
@@ -182,7 +184,9 @@ def basis_text(history: list[dict] | None) -> str:
         if per:
             parts.append(f"기간 {_PERIOD_LABEL.get(str(per), str(per))}")
     m = _ASOF.search(str(last.get("result") or ""))
-    if m:
+    if last.get("as_of"):
+        parts.append(f"자료 기준 시각 {str(last['as_of']).replace('T', ' ')[:16]}")
+    elif m:
         parts.append(f"자료 기준 시각 {m.group(1)}")
     if not parts:
         return ""

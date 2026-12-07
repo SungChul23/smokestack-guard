@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any, TypedDict
 
 from app.orch.prompts import AGENTS, INTERMEDIATE, JUDGE_ALIASES, R_SUP, ROUTE, SPECS
-from app.orch.route import code_route, fixed_plan
+from app.orch.route import basis_ask, code_route, fixed_plan
 from app.tools.llm_schema import tool_schema
 
 MAX_AGENTS = 3
@@ -89,9 +89,10 @@ def normalize(call: dict, now: datetime) -> dict:
 
 class Orchestrator:
     def __init__(self, *, bedrock: Any, model_id: str, question: str, prev_domain: str | None, now: datetime, led: Any, tr: Any, converse: Any, recent: str = "",
-                 name_plan: list[dict] | None = None) -> None:
+                 name_plan: list[dict] | None = None, has_history: bool = False) -> None:
         self.bedrock, self.model_id, self.q, self.prev, self.now = bedrock, model_id, question, prev_domain, now
         self.name_plan = name_plan  # 입력이 이름뿐일 때의 고정 계획(route.name_only_plan, DB가 필요해 chat이 만든다)
+        self.has_history = has_history  # 직전 답이 있나(기준을 묻는 말에 모델 없이 답한다)
         self.recent = recent  # Supervisor에게 주는 직전 맥락 한 줄('[직전] 데이터 · 초과 이력 · ㈜고려제지 굴뚝 4'): '이렇게·그거'를 알아보게(12-04 실측)
         self.led, self.tr, self.converse = led, tr, converse
         self.native: dict[str, list] = {}  # Agent마다 자기 도구 이름(q)으로 된 대화
@@ -276,6 +277,10 @@ class Orchestrator:
     def _first(self, user_msg: dict) -> tuple[list[dict], str, list[str]]:
         from app.orch import open_mode
 
+        if not open_mode() and self.has_history and basis_ask(self.q):  # '몇 시간 기준이야?': 직전 답의 기준 문장(모델 없이, 12-07)
+            self.by, self.domains = "fixed", ["fixed"]
+            self.tr.add("code", "고정 계획", "직전 답의 기준을 물음 → 기준 문장(모델 호출 없음)")
+            return [{"toolUse": {"toolUseId": "basis0", "name": "last_basis", "input": {}}}], "", []
         whole = None if open_mode() else fixed_plan(self.q)
         plan = whole or (None if open_mode() else self.name_plan)
         if plan:

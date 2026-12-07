@@ -365,3 +365,28 @@ def test_min_stacks_is_counted_before_the_40_row_cut(pgdb, monkeypatch):
     monkeypatch.setattr(qmod, "MAX_ROWS", 1)  # 40줄로 자른 뒤 거르면 굴뚝 2개 사업장이 빠질 수 있다
     r = _tool(pgdb, "signal", {"scope": "national", "min_stacks": 2})
     assert [x["group"] for x in r.rows] == ["가나에너지(주)"]
+
+
+# ── 직전 답의 기준(12-07 운영: '몇시간 기준이야?') ──────────────────
+def test_record_keeps_the_period_the_answer_used(pgdb):
+    from app.conversation_store import summarize_answer
+
+    r = _tool(pgdb, "signal", {"scope": "region", "region": "경기", "group_by": "site"})  # 칸에 기간이 없다(도구 기본값: 최근 값)
+    ev = summarize_answer({"result": r.to_dict(), "plan": {"card": "signal", "args": {"scope": "region", "region": "경기", "group_by": "site"}}})
+    assert ev["result"]["period"] == "최근 24시간 안의 가장 최근 값" and ev["result"]["as_of"] == "2026-11-12T11:30"
+
+
+def test_basis_question_answers_from_the_record_without_the_model(pgdb, orch_on):
+    hist = [{"q": "천안 사업장 나열해줘", "tool": "signal", "args": {"scope": "region", "region": "천안", "group_by": "site"}, "result": "-",
+             "period_label": "최근 24시간 안의 가장 최근 값", "as_of": "2026-11-12T11:30"}]
+    for text in ("몇시간 기준이야?", "너가 준 그래프 몇시간 기준이야?"):
+        bd = OrchBedrock()
+        out = run(pgdb, bd, text, history=hist)
+        assert bd.calls == [] and out["status"] == "ok", out["text"]  # 12-07 운영: 첫 번째는 '이해하지 못했습니다', 두 번째는 '물질 NOx'만
+        assert "기간 최근 24시간 안의 가장 최근 값" in out["text"] and "자료 기준 시각 2026-11-12 11:30" in out["text"]
+
+
+def test_basis_words_with_data_words_stay_data_questions():
+    from app.orch.route import basis_ask
+
+    assert not basis_ask("몇 시간 동안 초과했어?") and not basis_ask("배출허용기준이 뭐야") and not basis_ask("어제 기준 순위")
