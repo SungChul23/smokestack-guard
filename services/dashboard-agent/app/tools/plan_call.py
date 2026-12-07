@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from app.site_names import decide, near, parse
@@ -269,7 +269,8 @@ RANGE_KEYS = ("date_from", "date_to", "time_from", "time_to")
 def _period(ctx: Ctx, args: dict, default: str, key: str = "period", date_key: str = "date"):
     """기간. 세세한 날짜·시각 범위(date_from·date_to·time_from·time_to)를 말했을 때만 그 범위(최대 31일, 2026-12-05)."""
     if key == "period" and any(args.get(k) for k in RANGE_KEYS):
-        day = args.get("date_from") or args.get("date") or ctx.now.date().isoformat()
+        base = ctx.now.date() - timedelta(days=1) if args.get("period") == "yesterday" else ctx.now.date()  # '어제 12시'(12-07 측정: 오늘 12시로 찾아 '아직 자료가 없는 시각')
+        day = args.get("date_from") or args.get("date") or base.isoformat()
         return rr.range_period(day, args.get("date_to") or day, args.get("time_from"), args.get("time_to"), ctx.now, latest_as_of(ctx.db, ctx.now))
     return resolve_period(str(args.get(key) or default), ctx.now, latest_as_of(ctx.db, ctx.now), args.get(date_key))
 

@@ -598,3 +598,8 @@ def test_site_view_with_region_becomes_site_groups(pgdb, orch_on):
     c = q("site_view", region="경기")
     out = run(pgdb, OrchBedrock(route=DATA, data=[[c], [c]]), "경기 사업장 나열해줘")  # 12-07 측정: site_view는 지역을 받지 않아 사과
     assert out["status"] == "ok" and out["plan"]["card"] == "signal" and out["plan"]["args"]["group_by"] == "site"
+
+
+def test_yesterday_with_a_time_uses_yesterdays_date(pgdb):
+    r = _tool(pgdb, "value", {"scope": "stack_named", "name": "가나에너지(주) 1번", "pollutant": "nox", "period": "yesterday", "time_from": "12:00", "time_to": "12:59"})
+    assert r.status == "ok" and r.meta.period_label.startswith("2026-11-11 12:00")  # 12-07 측정: '어제 12시'를 오늘 12시로 찾아 '아직 자료가 없는 시각'
