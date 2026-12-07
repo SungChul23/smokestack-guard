@@ -105,3 +105,13 @@ def test_model_filters_split_classification_and_regression():
     e_sheet = next(s for s in d["Sheets"] if s["SheetId"] == "e")
     assert [c["Dropdown"]["SourceFilterId"] for c in e_sheet["FilterControls"]] == ["e-clf-model-filter",
                                                                                    "e-reg-model-filter"]
+    # 드롭다운 = 운영 모델(이름 뒤 괄호로 뜻) + 지난 모델 한 항목. 기본 선택은 운영 모델만 — 지난 모델은 KPI에 섞이지 않고,
+    # 고르면 비교용으로 보인다(기록은 지우지 않는다)
+    # 목록은 데이터에서 읽는다(목록 고정 SelectableValues는 Quick이 이 필터에 거부, 2026-12-07 배포 오류)
+    assert all("SelectableValues" not in c["Dropdown"] for c in e_sheet["FilterControls"])
+    operating = [["N5.2-C (NOx 분류 · 60분 안 90% 진입)", "S5.1-C (SOx 분류 · 60분 안 90% 진입)"],
+                 ["N6.2-R (NOx 회귀 · 변화량 방식 60분 뒤 비율)", "S6.3-R (SOx 회귀 · 직접 방식 60분 뒤 비율)"]]
+    defaults = {g["FilterGroupId"]: g["Filters"][0]["CategoryFilter"]["Configuration"]["FilterListConfiguration"]
+                ["CategoryValues"] for g in d["FilterGroups"] if g["FilterGroupId"].endswith("model-group")}
+    assert defaults == {"e-clf-model-group": operating[0], "e-reg-model-group": operating[1]}
+    assert build.CALC_EXPR["clf_model"].endswith(f"right({{slot}}, 4) = '_clf', '{build.PAST_CLF}', '')")

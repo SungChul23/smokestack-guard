@@ -95,6 +95,18 @@ DATASETS: dict[str, tuple[str, dict[str, str]]] = {
 # 계산 필드: (데이터셋, 이름, 식). 집계 식(sum 등)은 차트에서 다시 집계하지 않는다(AGGREGATED_CALCS).
 # 기간 지표는 합계로 계산한다(날짜별 비율을 평균내지 않는다). 분모가 0이면 빈 값(nullIf).
 ITEMS = ("nox", "sox")  # E KPI 카드는 항목마다 한 줄
+# E 탭 모델 드롭다운에 보일 운영 모델 → 표시 이름(뜻). 모델을 바꾸면 여기를 고친다.
+# 2026-12-07 E 최종 운영(#122·#123): 지난 모델(N4.1-C·N5.1-C·S3-C·N6.3-R·S6.2-R)은 "지난 모델 (비교용)" 한 항목으로 묶고
+# 처음에는 선택하지 않는다(KPI에 섞이지 않게). 기록은 지우지 않는다
+PAST_CLF = "지난 분류 모델 (비교용 · N4.1-C·N5.1-C·S3-C)"
+PAST_REG = "지난 회귀 모델 (비교용 · N6.3-R·S6.2-R)"
+OPERATING_MODELS = {
+    "N5.2-C": "N5.2-C (NOx 분류 · 60분 안 90% 진입)",
+    "S5.1-C": "S5.1-C (SOx 분류 · 60분 안 90% 진입)",
+    "N6.2-R": "N6.2-R (NOx 회귀 · 변화량 방식 60분 뒤 비율)",
+    "S6.3-R": "S6.3-R (SOx 회귀 · 직접 방식 60분 뒤 비율)",
+}
+
 CALCS: list[tuple[str, str, str]] = [
     # A
     ("sfn", "sfn_ok_rate", "sumIf(1, {status} = 'SUCCEEDED') / nullIf(sumIf(1, {status} <> 'RUNNING'), 0)"),
@@ -142,8 +154,16 @@ CALCS: list[tuple[str, str, str]] = [
     ("score", "reg_entry_recall", "sum({reg_entry_tp}) / nullIf(sum({reg_entry_tp}) + sum({reg_entry_fn}), 0)"),
     ("score", "reg_entry_precision", "sum({reg_entry_tp}) / nullIf(sum({reg_entry_tp}) + sum({reg_entry_fp}), 0)"),
     # E 탭 모델 드롭다운용: 분류·회귀 모델을 따로 고른다(분류 지표에 회귀 모델이 섞여 "데이터 없음"이 되지 않게)
-    ("score", "clf_model", "ifelse(right({slot}, 4) = '_clf', {model_id}, '')"),
-    ("score", "reg_model", "ifelse(right({slot}, 4) = '_reg', {model_id}, '')"),
+    # 운영 모델은 이름(뜻)으로, 지난 모델은 한 항목(PAST_*)으로 묶는다. 기본 선택은 운영 모델만(OPERATING_MODELS).
+    # 지난 모델을 고르면 채점 표에는 model_id별로 따로 나온다
+    ("score", "clf_model", "ifelse(" + ", ".join(
+        f"right({{slot}}, 4) = '_clf' AND {{model_id}} = '{m}', '{label}'"
+        for m, label in OPERATING_MODELS.items() if m.endswith("-C"))
+        + f", right({{slot}}, 4) = '_clf', '{PAST_CLF}', '')"),
+    ("score", "reg_model", "ifelse(" + ", ".join(
+        f"right({{slot}}, 4) = '_reg' AND {{model_id}} = '{m}', '{label}'"
+        for m, label in OPERATING_MODELS.items() if m.endswith("-R"))
+        + f", right({{slot}}, 4) = '_reg', '{PAST_REG}', '')"),
     # 014 보조: 분류 라벨(+30 또는 +60분 ≥ 90) 기준 회귀 진입 재현율. 분류와 나란히 볼 때만
     ("score", "reg_lbl_recall", "sum({reg_lbl_tp}) / nullIf(sum({reg_lbl_tp}) + sum({reg_lbl_fn}), 0)"),
     *[c for it in ITEMS for c in (
@@ -692,15 +712,19 @@ def e_model() -> dict:
         return {"FilterId": fid, "Column": _col(s, "slot"), "Configuration": {"FilterListConfiguration": {
             "MatchOperator": "CONTAINS", "CategoryValues": values}}}
 
-    def pick(fid: str, col: str) -> dict:
+    clf_labels = [v for k, v in OPERATING_MODELS.items() if k.endswith("-C")]
+    reg_labels = [v for k, v in OPERATING_MODELS.items() if k.endswith("-R")]
+
+    def pick(fid: str, col: str, labels: list[str]) -> dict:
+        # 기본값 = 운영 모델 전부. 지난 모델 행(빈 값)은 들어가지 않는다
         return {"FilterId": fid, "Column": _col(s, col), "Configuration": {"FilterListConfiguration": {
-            "MatchOperator": "CONTAINS", "SelectAllOptions": "FILTER_ALL_VALUES"}}}
+            "MatchOperator": "CONTAINS", "CategoryValues": labels}}}
 
     E_FILTER_GROUPS[:] = [
         group("e-clf-slots-group", fixed("e-clf-slots", clf_slots), clf_ids),
         group("e-reg-slots-group", fixed("e-reg-slots", reg_slots), reg_ids),
-        group("e-clf-model-group", pick("e-clf-model-filter", "clf_model"), clf_ids),
-        group("e-reg-model-group", pick("e-reg-model-filter", "reg_model"), reg_ids),
+        group("e-clf-model-group", pick("e-clf-model-filter", "clf_model", clf_labels), clf_ids),
+        group("e-reg-model-group", pick("e-reg-model-filter", "reg_model", reg_labels), reg_ids),
     ]
     out["FilterControls"] = [
         {"Dropdown": {"FilterControlId": "e-clf-model-ctrl", "Title": "분류 모델 (-C) · KPI·채점 표·추세",
