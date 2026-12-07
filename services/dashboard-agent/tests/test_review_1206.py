@@ -575,3 +575,26 @@ def test_law_answer_prompt_asks_for_formal_endings():
     from app.docs_search import ANSWER_PROMPT
 
     assert "합쇼체" in ANSWER_PROMPT and "확인되지 않는다" not in ANSWER_PROMPT  # 12-07 운영: '아니다. …아니다.'
+
+
+def test_future_period_unsupported_says_why(pgdb, orch_on):
+    from app.chat import CANNOT_TEXT, FUTURE_NOTE
+
+    out = run(pgdb, OrchBedrock(data=[[tu("cannot", why="unsupported")]]), "2027년 3월 NOx 추이 보여줘")  # 12-07 측정: 까닭 없이 '지원하지 않는 조회'
+    assert out["text"] == CANNOT_TEXT["unsupported"] + " " + FUTURE_NOTE
+    out = run(pgdb, OrchBedrock(data=[[tu("cannot", why="unsupported")]]), "굴뚝 값 표에 열 추가해줘")
+    assert out["text"] == CANNOT_TEXT["unsupported"]  # 앞날 말이 없으면 그대로
+
+
+@pytest.mark.parametrize(("name", "want"), [("가나에너지-1", "가나에너지 1번"), ("가나에너지(주)-15-2", "가나에너지(주) 15-2번"), ("S-OIL㈜ 온산공장", "S-OIL㈜ 온산공장")])
+def test_dash_stack_code_becomes_beon(name, want):
+    from app.orch.fixups import fix_calls
+
+    (got,), _ = fix_calls("굴뚝 어제 값", [{"id": "x", "tool": "value", "args": {"scope": "site_named", "name": name}}], set())
+    assert got["args"]["name"] == want  # 12-07 측정: '가나에너지-1' → '어느 굴뚝입니까?'
+
+
+def test_site_view_with_region_becomes_site_groups(pgdb, orch_on):
+    c = q("site_view", region="경기")
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[c], [c]]), "경기 사업장 나열해줘")  # 12-07 측정: site_view는 지역을 받지 않아 사과
+    assert out["status"] == "ok" and out["plan"]["card"] == "signal" and out["plan"]["args"]["group_by"] == "site"

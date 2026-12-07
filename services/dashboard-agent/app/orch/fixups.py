@@ -25,6 +25,8 @@ _CORP = re.compile(r"㈜|\(주\)|주식회사|\(사업장\)")
 _STACK_CODE = re.compile(r"\d{1,3}(?:-\d{1,2})?\s*(?:번|호기?)\s*(?:굴뚝)?|굴뚝\s*\d{1,3}(?!\d|\s*(?:개|곳|기|대|군데))")  # '굴뚝 5개'는 개수(12-07)
 
 
+# 이름 끝에 하이픈으로 붙인 굴뚝 번호('가나에너지-1'·'포스코-15-2'). 실제 사업장 이름 910곳에 '-숫자'로 끝나는 이름은 없다(12-07 확인)
+_DASH_CODE = re.compile(r"(?<=[가-힣)\]])\s*-\s*(\d{1,3}(?:-\d{1,2})?)\s*$")
 # 직전 답을 이어 받는 꼴('그럼 …'·'어제는?'·'SOx로 바꿔'). route.FOLLOW는 '지금·어제'로 시작하기만 해도 걸려 여기서는 쓰지 않는다
 _CONTINUES = re.compile(r"^\s*(?:그럼|그러면|그건|그거|그게|그중|그\s*중|이\s*중|거기서|여기서|방금|아까|다시)|[은는도]\s*요?\s*[?？]?\s*$|(?:으로|로)\s*(?:바꿔|바꾸|변경|다시)")
 # 질문이 대상을 가리키는 말('이 사업장'·'거기'·'그 공장')
@@ -139,6 +141,12 @@ def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | No
             continue
         if tool == "forecast" and a.get("scope") in ("stack_named", "stack_selected"):  # 굴뚝 하나의 '1시간 뒤 넘을까'는 판정 상태다(도구 설명과 같은 약속, 12-07 감중: forecast가 굴뚝 범위를 받지 않아 사과)
             tool, a = "decision_status", {k: v for k, v in a.items() if k in ("scope", "name", "target", "pollutant")}
+        if tool == "site_view" and a.get("region") and not a.get("name"):  # 지역의 사업장 목록('경기 사업장 나열해줘', 12-07 측정: site_view는 지역을 받지 않아 사과)
+            tool, a = "signal", {"scope": "region", "region": a["region"], "group_by": "site", **{k: v for k, v in a.items() if k in ("pollutant", "period", "date")}}
+        if a.get("name") and _DASH_CODE.search(str(a["name"])):  # '가나에너지-1' → '가나에너지 1번'(12-07 측정: 모델이 굴뚝 번호를 하이픈으로 붙임)
+            a["name"] = _DASH_CODE.sub(lambda m: f" {m.group(1)}번", str(a["name"]))
+            if a.get("scope") == "site_named":
+                a["scope"] = "stack_named"
         enum = _scope_enum(tool)
         if (enum and set(enum) <= _ONE_TARGET and a.get("scope") not in enum and not a.get("target")
                 and not (a.get("scope") == "stack_selected" and "stack_named" in enum)):  # 굴뚝·사업장 하나를 받는 도구에 지역·전국·범위 없음(12-07 감중: '[하동군 시설] 12시 NOx'가 사과)

@@ -193,6 +193,7 @@ class DocSearch:
         ans.rows, ans.context = _rows(res.hits), rq.context_block(res.hits)
         out = _answer(self.br, res, self.model)
         ans.summary, ans.model, ans.tokens_in, ans.tokens_out = out["text"].strip(), out["model"], out["tokens_in"], out["tokens_out"]
+        ans.summary = ans.summary.replace("아니습니다", "아닙니다")  # 합쇼체 지시 뒤 '아니다'를 '아니습니다'로 잘못 바꿈(12-07 측정)
         bad_n, bad_c = unsupported_numbers(ans.summary, ans.context), bad_citations(ans.summary, len(res.hits))
         if bad_n or bad_c:
             ans.status = "unverified"

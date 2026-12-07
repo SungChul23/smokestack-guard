@@ -81,6 +81,17 @@ CANNOT_TEXT = {
 # 배출량(농도 × 유량)은 유량 자료가 없어 볼 수 없다. 모델이 농도 도구로 답하면 바꿔 답했다고 한 줄 붙인다(12-07 감중: 배출량 질문에 농도 순위로 말없이 답함)
 # 직전 답의 기준을 묻는 말에 있는 낱말(모델이 last_basis를 골랐을 때 받는 조건, 12-07)
 _BASIS_WORDS = re.compile(r"기준|기간|자료|데이터|시각|시점|최신|계산|몇\s*(?:시간|일)|언제|몇\s*시|물질|(?:nox|sox|질소|황)\S{0,4}\s*(?:야|냐|인가|맞아)\s*(?:\S+\s*)?(?:야|냐)?\s*[?？]", re.I)
+# 앞날 기간을 물었을 때 미지원 안내에 붙이는 까닭(12-07 결정 b)
+FUTURE_NOTE = "아직 오지 않은 기간은 자료가 없고, AI 판정은 60분 앞까지만 봅니다."
+_FUTURE = re.compile(r"내일|모레|글피|다음\s*(?:주|달|해|분기)|내년|다음\s*년도|미래|앞으로\s*\d+\s*(?:일|주|달|개월|년)")
+
+
+def _future_words(text: str, now: datetime) -> bool:
+    if _FUTURE.search(text):
+        return True
+    return any(int(y) > now.year for y in re.findall(r"(20\d{2})\s*년", text))
+
+
 EMISSION_NOTE = "배출량은 유량 자료가 없어 볼 수 없어 농도(ppm)로 답했습니다."
 _EMISSION = re.compile(r"배출\s*량|배출\s*총량|총\s*배출")
 _OUT_OF_SCOPE_TEXT = re.compile(r"범위\s*(밖|를\s*벗어)|지원하지\s*않|답(변)?할\s*수\s*없|관련(이)?\s*없|무관|만\s*(도와|답|안내)|물어(볼|보실)\s*수\s*있")
@@ -721,6 +732,8 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     elif not done and out.get("cannot"):  # 답할 수 없음: 문장은 코드가(모델 글은 보이지 않는다, 12-04 운영 분석)
         why = str(out["cannot"].get("why") or "unclear")
         out["status"], texts = "refused", [CANNOT_TEXT.get(why, CANNOT_TEXT["unclear"])]
+        if why == "unsupported" and _future_words(g.text, now):  # 앞날 기간('2027년 3월'·'내일', 12-07 결정 b): 미지원 안내에 까닭을 붙인다
+            texts = [texts[0] + " " + FUTURE_NOTE]
         card = str(out["cannot"].get("card") or "")
         if why in ("unsupported", "unclear") and card:
             out["next"] = _cannot_card(card)
