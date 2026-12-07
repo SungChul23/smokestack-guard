@@ -51,11 +51,11 @@ class _Conn:
 
     autocommit = True
 
-    def __init__(self, n):
-        self.n = n
+    def __init__(self, n, minute=0):
+        self.n, self.minute = n, minute
 
     def cursor(self, **kw):
-        n = self.n
+        n, minute = self.n, self.minute
 
         class C:
             description = True
@@ -68,9 +68,10 @@ class _Conn:
 
             def execute(self, sql, params):
                 assert "app.query_log" in sql
+                self.minute = "60 seconds" in sql
 
             def fetchall(self):
-                return [{"n": n}]
+                return [{"n": minute if self.minute else n}]
 
         return C()
 
@@ -78,6 +79,12 @@ class _Conn:
 def test_day_counts_from_query_log(limits):
     assert ratelimit.check("user-a", _Conn(4), NOW, use_db=True) is None
     assert ratelimit.check("user-a", _Conn(5), NOW, use_db=True)  # 기록에 이미 5건이면 막는다
+
+
+def test_minute_counts_from_query_log_across_servers(limits):
+    # 12-04 운영: 서버가 여러 대라 메모리로만 세면 1분에 11번이 통과했다. 기록의 최근 60초도 센다
+    assert ratelimit.check("user-b", _Conn(0, minute=2), NOW, use_db=True) is None
+    assert "잠시 많았습니다" in ratelimit.check("user-c", _Conn(0, minute=3), NOW, use_db=True)
 
 
 @pytest.mark.skipif(not os.environ.get("TEST_PG_PASSWORD"), reason="DB 시험")

@@ -224,9 +224,9 @@ def run_card(req: CardRequest, user: CurrentUser, conn: Annotated[object, Depend
 
 
 def _want_of(card: str | None) -> str | None:
-    from app.tools.plan_call import HANDLERS
+    from app.tools.plan_call import TOOLS
 
-    h = HANDLERS.get(card or "")
+    h = TOOLS.get(card or "")  # 카드 전용 도구(비교·측정기 이상 등)도(12-05: 대상이 남지 않아 다음 턴 [직전 대상]이 옛 굴뚝)
     return h.want if h else None
 
 
@@ -247,6 +247,8 @@ def _record_card_turn(conn, user: dict, req: CardRequest, prep, out: dict, ms: i
         return
     cid, state, _ = opened
     args = (req.plan or {}).get("args") or {}
+    if not isinstance(args, dict):  # 모양이 잘못된 요청(12-04 점검: 500)
+        args = {}
     chosen = {"id": args.get("target"), "label": req.summary} if req.source == "pick" else None
     ev = summarize_answer({"result": out["result"], "plan": {"card": prep.tool or prep.card, "args": args}, "next": out.get("next"),
                            "plans": [{"tool": prep.tool, "args": dict(prep.args)}] if prep.engine == "db" else []}, route="card", chosen=chosen)
@@ -329,6 +331,44 @@ def get_bedrock():
     return _bedrock_client
 
 
+class ReportAiRequest(BaseModel):
+    """리포트 PDF의 AI 요약 재료: 화면이 이미 받은 리포트 숫자(굴뚝 행·수신률·전날 대비)."""
+
+    target: str | None = None
+    period_label: str | None = None
+    as_of: str | None = None
+    reception: dict = {}
+    change: dict = {}
+    rows: list[dict] = []
+
+
+def _model_id() -> str:
+    return "local-bridge" if os.environ.get("AGENT_LOCAL_BRIDGE_DIR") else (os.environ.get("AGENT_MODEL_ID") or "global.anthropic.claude-haiku-4-5-20251001-v1:0")
+
+
+@app.post("/agent/report/ai")
+def report_ai(req: ReportAiRequest, user: CurrentUser, conn: Annotated[object, Depends(get_conn)], bedrock: Annotated[object, Depends(get_bedrock)]) -> dict:
+    """PDF 'AI 요약' 상자(spec 322). 10초 안에 숫자 확인을 통과한 요약만 status=ok, 아니면 failed(PDF는 한 줄 상자). 예측은 판정 표에서."""
+    from app import ratelimit
+    from app.activity_log import emit
+    from app.conversation_store import store_enabled
+    from app.pricing import cost_usd_est
+    from app.report_ai import summarize
+    from app.tools.core import PsycopgDb
+
+    sub = user.get("sub")
+    limited = ratelimit.check(sub, conn, _now_kst(), use_db=store_enabled(sub))
+    if limited:
+        return {"status": "failed", "summary": "", "forecasts": {}, "error": "호출 상한"}
+    t0 = time.perf_counter()
+    out = summarize(req.model_dump(), PsycopgDb(conn), bedrock, _model_id(), _now_kst())
+    tok = out.get("_tokens") or {}
+    emit("agent_report_ai", sub=sub, status=out["status"], error=out.get("error") or None, n_stacks=len(req.rows), facts_chars=out.get("_facts_chars"),
+         tokens_in=tok.get("in"), tokens_out=tok.get("out"), cost_usd_est=cost_usd_est(tok.get("in", 0), tok.get("out", 0)), bad_numbers=out.get("_bad"),
+         ms=int((time.perf_counter() - t0) * 1000))
+    return {k: v for k, v in out.items() if not k.startswith("_")}
+
+
 @app.post("/agent/ask")
 def ask_agent(req: AskRequest, user: CurrentUser, conn: Annotated[object, Depends(get_conn)], bedrock: Annotated[object, Depends(get_bedrock)]) -> dict:
     from app import ratelimit
@@ -351,22 +391,28 @@ def ask_agent(req: AskRequest, user: CurrentUser, conn: Annotated[object, Depend
     db = PsycopgDb(conn)
     favorites = _favorites(db, user)
     selected = (req.context.selectedTarget or "").strip() or None
-    history, memory, prev, opened, note = req.history[-6:], [], None, None, ""
+    opened, note, load = None, "", None
+    history = req.history[-6:]  # 로컬(기록 저장 꺼짐): 화면이 보낸 직전 턴
     if store_enabled(sub):
-        # 운영: 직전 대화는 서버 기록으로만 만든다(화면이 보낸 글은 버린다). 읽기가 실패하면 직전 대화 없이 답한다.
+        # 운영: 직전 대화는 서버 기록으로만 만든다(화면이 보낸 글은 버린다). 대화 열기는 막힌 질문도 기록하려고 먼저 하고,
+        # 맥락 읽기는 입력 가드·가드레일을 통과한 뒤에 한다(12-06). 읽기가 실패하면 직전 대화 없이 답한다.
         history = []
         opened = open_conversation(conn, sub, req.conversation_id)
-        got = load_context(conn, opened[0], opened[1], _now_kst().date()) if opened else None
-        seen_pairs: dict = {}
-        if got is None:
-            note = "대화 기록 읽기 실패 → 직전 대화 없이 답함"
-        else:
-            history, memory, prev, seen_pairs = got
-            note = f"서버 기록 {len(history)}턴" + (" · 새 대화" if opened[2] else "")
+        note = "새 대화" if opened and opened[2] else ""
+
+        def load() -> dict:
+            nonlocal note
+            got = load_context(conn, opened[0], opened[1], _now_kst().date()) if opened else None
+            if got is None:
+                note = "대화 기록 읽기 실패 → 직전 대화 없이 답함"
+                return {}
+            hist, memory, prev, seen_pairs = got
+            note = f"서버 기록 {len(hist)}턴" + (" · 새 대화" if opened[2] else "")
+            return {"history": hist, "memory": memory, "prev_target": prev, "shown_targets": seen_pairs}
+
     inp = AskInput(message=req.message, history=history, sub=sub, username=user.get("username"), selected=selected,
-                   selection_changed=req.context.selectionChanged, memory=memory, prev_target=prev, shown_targets=seen_pairs if store_enabled(sub) else {},
-                   prev_domain=(opened[1] or {}).get("last_domain") if opened else None)
-    out = ask(inp, db=db, bedrock=bedrock, now=_now_kst(), favorites=favorites, guardrail=get_guardrail(), docs=get_docsearch(), model_id="local-bridge" if os.environ.get("AGENT_LOCAL_BRIDGE_DIR") else (os.environ.get("AGENT_MODEL_ID") or "global.anthropic.claude-haiku-4-5-20251001-v1:0"))
+                   selection_changed=req.context.selectionChanged, prev_domain=(opened[1] or {}).get("last_domain") if opened else None)
+    out = ask(inp, db=db, bedrock=bedrock, now=_now_kst(), favorites=favorites, guardrail=get_guardrail(), docs=get_docsearch(), load=load, model_id="local-bridge" if os.environ.get("AGENT_LOCAL_BRIDGE_DIR") else (os.environ.get("AGENT_MODEL_ID") or "global.anthropic.claude-haiku-4-5-20251001-v1:0"))
     ledger = out.pop("_ledger", {}) or {}
     if opened:
         cid, state, _ = opened

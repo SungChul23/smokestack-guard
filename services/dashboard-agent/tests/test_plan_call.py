@@ -185,15 +185,12 @@ class TestRender:
     def test_mean_sentence_has_numbers_counts_standard_and_as_of(self, pgdb):
         r = run(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "nox", "period": "yesterday", "measure": "mean"})
         text = render(r)
-        assert "NOx의 2026-11-11(수) 하루 평균은 21.74 ppm입니다." in text
-        assert "(사용 43건 · 상태 제외 3건 · 행 없음 2건)" in text
-        assert "지정 기준 50.00 ppm의 43.5%이며 기준을 넘지 않았습니다." in text
-        assert "2026-11-12 11:30 측정분 기준입니다." in text
+        assert "NOx의 2026-11-11(수) 하루 평균은 21.74 ppm으로 기준 50.00 ppm의 43.5%(기준 이내)입니다. (사용 43건 · 상태 제외 3건 · 행 없음 2건)" in text
+        assert text.endswith("2026-11-12 11:30 측정분 기준") and text.count("니다") == 1  # 한 문장, 시각 줄은 끝맺음 없이(12-05)
 
     def test_over_limit_sentence(self, pgdb):
         r = run(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "nox", "period": "yesterday", "measure": "peak_time"})
-        assert "가장 높은 값은 60.00 ppm이고 2026-11-11 12:30에 나왔습니다." in render(r)
-        assert "기준을 넘었습니다" in render(r)
+        assert "가장 높은 값은 2026-11-11 12:30의 60.00 ppm으로 기준 50.00 ppm의 120.0%(기준 초과)입니다." in render(r)
 
     def test_list_sentences(self, pgdb):
         base = {"scope": "national", "pollutant": "nox", "period": "yesterday"}
@@ -212,7 +209,7 @@ class TestRender:
 
     def test_margin_sentence(self, pgdb):
         r = run(pgdb, "margin", {"scope": "stack_selected", "target": "S1:2", "pollutant": "nox", "period": "latest"})
-        assert "허용기준의 92.0%" in render(r) and "8.0%(약 4.00 ppm) 여유" in render(r)
+        assert "허용기준의 92.0%" in render(r) and "기준까지 8.0%(약 4.00 ppm) 남았습니다" in render(r)
 
     def test_every_handler_result_renders_to_text(self, pgdb):
         for card, args in [
@@ -258,7 +255,7 @@ def test_when_card_answers_the_peak_time_with_the_value_tool(pgdb):
     assert prep.tool == "value" and prep.args["measure"] == "peak_time" and r.status == "ok"
     plain = run(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번", "pollutant": "nox", "period": "yesterday", "measure": "peak_time"})
     assert r.rows == plain.rows and r.summary == plain.summary  # 같은 도구의 같은 답
-    assert "2026-11-11 12:30에 나왔습니다" in render(r)
+    assert "2026-11-11 12:30의 60.00 ppm" in render(r)
 
 
 def test_when_card_rise_is_not_available_yet_and_unknown_fields_are_refused(pgdb):
@@ -319,7 +316,8 @@ def test_excluded_counts_status_rows_but_not_missing_rows(pgdb):
     assert r.status == "ok" and r.summary["n_slots"] == 3 and r.rows[0]["minutes"] == 90  # 점검 3칸. 행이 없는 2칸은 gaps의 일이다
     site = run(pgdb, "excluded", {"scope": "site_named", "name": "다라화학", "pollutant": "nox", "period": "yesterday"})
     assert site.summary["n_slots"] == 48 and "48칸" in render(site)
-    assert run(pgdb, "excluded", {"scope": "national", "pollutant": "nox"}).status == "error"  # 전국은 받지 않는다
+    nat = run(pgdb, "excluded", {"scope": "national", "pollutant": "nox", "period": "yesterday"})  # 2026-12-05: 전국도 받는다(굴뚝별 칸 수 순)
+    assert nat.status == "ok" and nat.summary["group_by"] == "stack" and nat.rows[0]["slots"] == 48 and "다라화학" in nat.rows[0]["group"]
 
 
 # ── 2단계 뒷부분: 비교 · 밤새 변화 · 같은 지역 위치 · 측정기 이상 단서 ──────────────────
@@ -503,7 +501,7 @@ def test_month_card_puts_this_period_next_to_the_prior_one(pgdb):
     assert r.status == "ok" and r.summary["events_now"] == 2 and r.summary["events_prev"] == 0 and r.summary["max_now"] == 150.0 and r.summary["max_prev"] is None
     top = r.rows[0]
     assert top["subject"] == "가나에너지(주) 굴뚝 1" and top["events_now"] == 1 and top["exceed_now"] == 2 and top["max_prev"] is None and top["rate_prev"] is None
-    assert any("2026-11-10부터" in n for n in r.notices) and "비교 기간은 2026-10 지난달 같은 일수" in render(r)
+    assert any("2026-11-10부터" in n for n in r.notices) and "(비교 기간 2026-10 지난달 같은 일수)" in render(r)
 
 
 def test_complaint_sheet_lists_values_limits_data_states_and_the_source_time(pgdb):
@@ -514,7 +512,7 @@ def test_complaint_sheet_lists_values_limits_data_states_and_the_source_time(pgd
     assert (b["peak_value"], b["peak_ratio_pct"], b["n_ok"], b["n_excluded"], b["n_missing"]) == (46.0, 92.0, 48, 0, 0)
     assert sum(r.summary["excluded_reasons"].values()) == 3 and len(r.summary["excluded_reasons"]) == 1  # 점검 3칸(행이 없는 2칸은 상태 이유에 넣지 않는다)
     text = render(r)
-    assert "상태 코드로 빠진 칸은" in text and "행이 없는 칸은 수신 기록이 없는 칸" in text and "참고용이며 법적 효력이 없습니다" in text and "2026-11-12 11:30" in text
+    assert "상태 코드로 빠진 칸은" in text and "행이 없는 칸은 수신 기록 없음" in text and "참고용이며 법적 효력이 없습니다" in text and "2026-11-12 11:30" in text
     assert run(pgdb, "complaint", {"scope": "national"}).status == "error"  # 사업장을 정해야 한다
 
 
@@ -799,3 +797,22 @@ def test_rates_are_floored_when_shown():
 
     assert [_fr(x) for x in (89.583, 99.96, 100.0, 57.9166, None)] == ["89.5", "99.9", "100.0", "57.9", "-"]
     assert [_fp(x) for x in (99.6, 117.95, 100.0, None)] == ["99", "117", "100", "-"]
+
+
+def test_a_site_with_many_stacks_offers_at_most_ten_and_says_how_to_ask(pgdb):
+    """12-04 점검: 굴뚝이 많은 사업장(포항 등)은 후보 버튼이 화면을 채웠다 → 지금 비율 높은 순 10개 + 번호로 묻는 법."""
+    from app.tools.plan_call import MAX_STACK_OPTIONS, Ctx, run_tool
+    from tests.conftest import NOW
+
+    c = pgdb.conn
+    a, n = c.execute("SELECT area_nm, fact_manage_nm FROM ref.stack WHERE stack_key LIKE 'S1%%' LIMIT 1").fetchone().values()
+    for i in range(3, 43):
+        c.execute("INSERT INTO ref.stack (stack_key, area_nm, fact_manage_nm, stack_code, source) VALUES (%s,%s,%s,%s,'site_list') ON CONFLICT DO NOTHING", (f"{a}|{n}|{i}", a, n, str(i)))
+    try:
+        r = run_tool("value", {"scope": "stack_named", "name": "가나에너지"}, Ctx(pgdb, NOW, []))
+        labels = [o["label"] for o in r.needs["options"]]
+        assert r.status == "needs_input" and len(labels) == MAX_STACK_OPTIONS
+        assert labels[:3] == ["굴뚝 1", "굴뚝 2", "굴뚝 3"]  # 값이 있는 굴뚝 먼저, 나머지는 번호 순
+        assert "42개" in r.needs["message"] and "번호로 물어" in r.needs["message"]
+    finally:
+        c.execute("DELETE FROM ref.stack WHERE stack_key LIKE %s AND stack_code ~ '^[0-9]+$' AND stack_code::int >= 3", (f"{a}|{n}|%",))

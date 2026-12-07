@@ -1,0 +1,289 @@
+[
+{
+"doc_id": "air-act",
+"law_name": "대기환경보전법",
+"title_ko": "대기환경보전법 본문",
+"authority_class": "법률",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "대기환경보전법 시행령 본문",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-rule",
+"law_name": "대기환경보전법 시행규칙",
+"title_ko": "대기환경보전법 시행규칙 본문",
+"authority_class": "시행규칙",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-01-3",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 1의3 사업장 분류기준",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-02",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 2 적산전력계의 부착대상 시설 및 부착방법",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-03",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 3 굴뚝 자동측정기기의 부착대상 배출시설, 측정 항목, 부착 면제, 부착 시기 및 부착 유예",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-03-2",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 3의2 사물인터넷 측정기기의 부착면제, 부착시기 및 부착 유예",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-03-3",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 3의3 측정기기 관리대행업의 시설·장비 및 기술인력의 기준",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-04",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 4 초과부과금 산정기준",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-05",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 5 일일기준초과배출량 및 일일유량의 산정방법",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-05-2",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 5의2 초과배출량공제분 산정방법",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-06",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 6 기본부과금 및 자동측정사업장에 대한 초과부과금의 부과기준일 및 부과기간",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-07",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 7 기본부과금의 지역별 부과계수",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-08",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 8 기본부과금의 농도별 부과계수",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-09",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 9 확정배출량 산정방법",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-12",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 12 과징금의 부과기준",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-decree_appx-15",
+"law_name": "대기환경보전법 시행령",
+"title_ko": "별표 15 과태료의 부과기준",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-rule_appx-01",
+"law_name": "대기환경보전법 시행규칙",
+"title_ko": "별표 1 대기오염물질",
+"authority_class": "시행규칙",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-rule_appx-08",
+"law_name": "대기환경보전법 시행규칙",
+"title_ko": "별표 8 대기오염물질의 배출허용기준",
+"authority_class": "시행규칙",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-rule_appx-09",
+"law_name": "대기환경보전법 시행규칙",
+"title_ko": "별표 9 측정기기의 운영·관리기준",
+"authority_class": "시행규칙",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-rule_appx-09-2",
+"law_name": "대기환경보전법 시행규칙",
+"title_ko": "별표 9의2 사물인터넷측정기기 부착대상 시설",
+"authority_class": "시행규칙",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-rule_appx-10",
+"law_name": "대기환경보전법 시행규칙",
+"title_ko": "별표 10 배출시설의 시간당 대기오염물질 발생량 산정방법",
+"authority_class": "시행규칙",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-rule_appx-11",
+"law_name": "대기환경보전법 시행규칙",
+"title_ko": "별표 11 자가측정의 대상·항목 및 방법",
+"authority_class": "시행규칙",
+"effective_status": "현행"
+},
+{
+"doc_id": "air-rule_appx-36",
+"law_name": "대기환경보전법 시행규칙",
+"title_ko": "별표 36 행정처분기준",
+"authority_class": "시행규칙",
+"effective_status": "현행"
+},
+{
+"doc_id": "tms-center",
+"law_name": "굴뚝 원격감시체계 관제센터의 기능 및 운영 등에 관한 규정",
+"title_ko": "관제센터 규정 본문",
+"authority_class": "위임 고시",
+"effective_status": "현행"
+},
+{
+"doc_id": "tms-center_appx-01",
+"law_name": "굴뚝 원격감시체계 관제센터의 기능 및 운영 등에 관한 규정",
+"title_ko": "별표 1 무효자료 선별기준 및 대체자료 생성기준",
+"authority_class": "위임 고시",
+"effective_status": "현행"
+},
+{
+"doc_id": "tms-center_appx-02",
+"law_name": "굴뚝 원격감시체계 관제센터의 기능 및 운영 등에 관한 규정",
+"title_ko": "별표 2 실시간 공개자료 처리요령",
+"authority_class": "위임 고시",
+"effective_status": "현행"
+},
+{
+"doc_id": "fee-index-2026",
+"law_name": "2025년도 가격변동지수 및 2026년도 부과금(과징금) 산정지수",
+"title_ko": "2026년도 부과금 산정지수 고시",
+"authority_class": "위임 고시",
+"effective_status": "현행"
+},
+{
+"doc_id": "fee-admin-rule",
+"law_name": "배출부과금 사무처리규정",
+"title_ko": "배출부과금 사무처리규정",
+"authority_class": "훈령",
+"effective_status": "현행"
+},
+{
+"doc_id": "e-record-notice",
+"law_name": "배출시설 및 방지시설의 운영과 자가측정에 대한 전산기록·보존에 관한 고시",
+"title_ko": "운영·자가측정 전산기록·보존 고시",
+"authority_class": "위임 고시",
+"effective_status": "현행"
+},
+{
+"doc_id": "iot-center-rule",
+"law_name": "사물인터넷 측정기기 관제센터 운영 규정",
+"title_ko": "사물인터넷 측정기기 관제센터 운영 규정",
+"authority_class": "위임 고시",
+"effective_status": "현행"
+},
+{
+"doc_id": "type-approval-notice",
+"law_name": "환경측정기기의 형식승인ㆍ정도검사 등에 관한 고시",
+"title_ko": "환경측정기기 형식승인·정도검사 고시",
+"authority_class": "위임 고시",
+"effective_status": "현행"
+},
+{
+"doc_id": "type-approval-notice_appx-07",
+"law_name": "환경측정기기의 형식승인ㆍ정도검사 등에 관한 고시",
+"title_ko": "별표 7 환경측정기기 정도검사 주기(2013년 1월 1일 이후 취득)",
+"authority_class": "위임 고시",
+"effective_status": "현행"
+},
+{
+"doc_id": "type-approval-notice_appx-07-1",
+"law_name": "환경측정기기의 형식승인ㆍ정도검사 등에 관한 고시",
+"title_ko": "별표 7의1 환경측정기기 정도검사 주기(2013년 1월 1일 이전 취득)",
+"authority_class": "위임 고시",
+"effective_status": "현행"
+},
+{
+"doc_id": "env-test-act",
+"law_name": "환경분야 시험ㆍ검사 등에 관한 법률",
+"title_ko": "환경분야 시험·검사법 본문",
+"authority_class": "법률",
+"effective_status": "현행"
+},
+{
+"doc_id": "env-test-decree",
+"law_name": "환경분야 시험ㆍ검사 등에 관한 법률 시행령",
+"title_ko": "환경분야 시험·검사법 시행령 본문",
+"authority_class": "시행령",
+"effective_status": "현행"
+},
+{
+"doc_id": "env-test-rule",
+"law_name": "환경분야 시험ㆍ검사 등에 관한 법률 시행규칙",
+"title_ko": "환경분야 시험·검사법 시행규칙 본문",
+"authority_class": "시행규칙",
+"effective_status": "현행"
+},
+{
+"doc_id": "env-test-rule_appx-01-2",
+"law_name": "환경분야 시험ㆍ검사 등에 관한 법률 시행규칙",
+"title_ko": "별표 1의2 형식승인 대상 측정기기의 종류",
+"authority_class": "시행규칙",
+"effective_status": "현행"
+},
+{
+"doc_id": "env-test-rule_appx-02",
+"law_name": "환경분야 시험ㆍ검사 등에 관한 법률 시행규칙",
+"title_ko": "별표 2 형식승인 및 변경승인의 기준",
+"authority_class": "시행규칙",
+"effective_status": "현행"
+},
+{
+"doc_id": "env-test-rule_appx-03",
+"law_name": "환경분야 시험ㆍ검사 등에 관한 법률 시행규칙",
+"title_ko": "별표 3 정도검사의 방법",
+"authority_class": "시행규칙",
+"effective_status": "현행"
+},
+{
+"doc_id": "tms-handbook-2024",
+"law_name": "굴뚝 원격감시체계 업무편람",
+"title_ko": "굴뚝 원격감시체계 업무편람 2024년 12월판",
+"authority_class": "업무편람",
+"effective_status": "구판"
+}
+]

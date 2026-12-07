@@ -221,9 +221,9 @@ def test_generic_questions_fetch_ten_and_spread_the_five_over_documents(monkeypa
     ans = d.search("정도검사 주기", question="정도검사 주기가 어떻게 돼?")
     assert all(c["retrievalConfiguration"]["vectorSearchConfiguration"]["numberOfResults"] == 10 for c in rt.calls)
     sources = [r["source"] for r in ans.rows]
-    assert len(sources) == 5
+    assert len(sources) == ds.TOP  # 12-06: 5 → 4(입력 비용)
     assert any("시행령" in s for s in sources) and any("형식승인" in s for s in sources)  # 밀려나지 않는다
-    assert [r["n"] for r in ans.rows] == [1, 2, 3, 4, 5]  # 번호는 다시 매긴다(요약의 [n] 인용과 맞아야 한다)
+    assert [r["n"] for r in ans.rows] == list(range(1, ds.TOP + 1))  # 번호는 다시 매긴다(요약의 [n] 인용과 맞아야 한다)
 
 
 def test_a_named_document_keeps_its_own_chunks_and_five_results(monkeypatch):
@@ -234,7 +234,7 @@ def test_a_named_document_keeps_its_own_chunks_and_five_results(monkeypatch):
     rt = FakeRt(_many([("대기환경보전법 시행령", 6), ("대기환경보전법 시행규칙", 2)]))
     d = DocSearch(rt, FakeBr("요약 [1]"), "KB1")
     d.search("시행령 별표 8", question="시행령 별표 8에는 뭐가 있어?")
-    assert all(c["retrievalConfiguration"]["vectorSearchConfiguration"]["numberOfResults"] == 5 for c in rt.calls)
+    assert all(c["retrievalConfiguration"]["vectorSearchConfiguration"]["numberOfResults"] == ds.TOP for c in rt.calls)
 
 
 def test_spreading_is_off_by_default():
@@ -244,4 +244,46 @@ def test_spreading_is_off_by_default():
     rt = FakeRt(_many([("대기환경보전법 시행규칙", 6), ("대기환경보전법 시행령", 2)]))
     d = DocSearch(rt, FakeBr("요약 [1]"), "KB1")
     d.search("정도검사 주기", question="정도검사 주기가 어떻게 돼?")
-    assert all(c["retrievalConfiguration"]["vectorSearchConfiguration"]["numberOfResults"] == 5 for c in rt.calls)
+    assert all(c["retrievalConfiguration"]["vectorSearchConfiguration"]["numberOfResults"] == ds.TOP for c in rt.calls)
+
+
+# ── 12-06: 법령 Agent가 고른 문서·검색어 넓히기·질문에 답하는 요약·원문 링크 ─────────
+def test_law_docs_copy_matches_the_rag_docs_catalog():
+    """app/law_docs.json은 services/rag-docs/docs_catalog.csv(A 담당)의 사본이다. 원본이 바뀌면 다시 만든다."""
+    import csv
+    from pathlib import Path
+
+    from app import law_docs
+
+    src = Path(__file__).resolve().parents[2] / "rag-docs" / "docs_catalog.csv"
+    want = [{k: r[k] for k in ("doc_id", "law_name", "title_ko", "authority_class", "effective_status")} for r in csv.DictReader(src.open(encoding="utf-8"))]
+    assert law_docs.docs() == want
+
+
+def test_search_text_adds_the_users_situation_and_law_words():
+    from app.docs_search import search_text
+
+    t = search_text("영업정지 횟수", "몇 번 넘으면 영업정지야?")
+    assert "몇 번 넘으면 영업정지야?" in t and "배출허용기준 초과" in t and "조업정지 행정처분기준" in t and "위반횟수" in t
+    assert search_text("정도검사 주기", "정도검사 주기", "nox").startswith("정도검사 주기 질소산화물")  # 같은 말은 두 번 넣지 않는다
+
+
+def test_picked_documents_filter_by_doc_id_and_unknown_ids_are_ignored():
+    rt = FakeRt([hit(BODY, doc_id="air-rule_appx-36")])
+    DocSearch(rt, FakeBr("처분은 경고입니다 [1]."), "KB1").search("측정기기 고장 방치", question="측정기 고장 놔두면?", docs=["air-rule_appx-36", "no-such-doc"])
+    import json
+
+    flt = json.dumps([c["retrievalConfiguration"]["vectorSearchConfiguration"].get("filter") for c in rt.calls], ensure_ascii=False)
+    assert '"doc_id", "value": "air-rule_appx-36"' in flt and "no-such-doc" not in flt
+
+
+def test_the_summary_is_asked_to_answer_the_question_and_sources_carry_the_law_link():
+    from app.docs_search import ANSWER_MAX_TOKENS, compose_text
+
+    br = FakeBr("고장 난 채로 두면 1차 경고를 받습니다 [1].")
+    ans = DocSearch(FakeRt([hit(BODY, doc_id="air-rule_appx-36")]), br, "KB1").search("측정기기 고장 방치", question="측정기 고장 놔두면?")
+    system = br.calls[0]["system"][0]["text"]
+    assert "첫 문장은 질문에 대한 직접 답" in system and "'없다'고 단정하지 않는다" in system
+    assert br.calls[0]["inferenceConfig"]["maxTokens"] == ANSWER_MAX_TOKENS
+    text = compose_text(ans, "측정기기 고장 방치")
+    assert "원문 https://www.law.go.kr/법령/" in text

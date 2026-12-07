@@ -182,9 +182,22 @@ class Scope:
     stack_key: str | None = None
     site_ids: list[str] = field(default_factory=list)
     region: str | None = None
+    # 목록 거르기의 지역 조건(12-06 리뷰): 결과를 40줄로 자른 뒤가 아니라 조회 조건으로 건다. 범위 조건과 AND.
+    also_region: list[str] = field(default_factory=list)
+    not_region: list[str] = field(default_factory=list)
 
     def sql(self) -> tuple[str, list]:
         """v_stack(s)·site(si)에 거는 조건. 값은 모두 바인딩 인자다."""
+        cond, args = self._base_sql()
+        for r in self.also_region:
+            k = f"{region_key(r)}%"
+            cond, args = f"{cond} AND (si.region_sido LIKE %s OR si.region_sigungu LIKE %s)", [*args, k, k]
+        for r in self.not_region:
+            k = f"{region_key(r)}%"
+            cond, args = f"{cond} AND NOT (coalesce(si.region_sido, '') LIKE %s OR coalesce(si.region_sigungu, '') LIKE %s)", [*args, k, k]
+        return cond, args
+
+    def _base_sql(self) -> tuple[str, list]:
         if self.kind == "stack":
             return "s.stack_key = %s", [self.stack_key]
         if self.kind in ("site", "sites"):
@@ -221,23 +234,57 @@ def _esc_like(text: str) -> str:
 
 
 def find_sites(db: Db, text: str, limit: int = 8) -> list[dict]:
-    """이름으로 사업장 후보를 찾는다. 정확히 같은 이름 → 이름으로 시작 → 이름을 포함 순서."""
-    n = norm_name(text)
-    if not n:
+    """이름으로 사업장 후보를 찾는다. 정확히 같은 이름 → 이름으로 시작 → 이름을 포함 순서.
+    영문 약칭은 두 표기로 함께 찾는다('SK에너지'·'에스케이에너지', 12-06). 통째로 못 찾으면 조각으로(_find_by_parts)."""
+    from app.site_names import variants
+
+    if not norm_name(text):
         return []
     expr = NORM_SQL.format(col="si.display_name")
-    return db.query(
-        f"""
-        SELECT si.site_id, si.display_name, si.region_sido, si.region_sigungu,
-               (SELECT array_agg(s.stack_code ORDER BY s.stack_code) FROM ref.v_stack s WHERE s.site_id = si.site_id) AS stack_codes,
-               CASE WHEN {expr} = %s THEN 0 WHEN {expr} LIKE %s THEN 1 ELSE 2 END AS match_rank
-        FROM ref.site si
-        WHERE {expr} LIKE %s
-        ORDER BY match_rank, length(si.display_name), si.site_id
-        LIMIT %s
-        """,
-        [n, _esc_like(n) + "%", "%" + _esc_like(n) + "%", limit],
+    best: dict[str, dict] = {}
+    for v in variants(text):
+        n = norm_name(v)
+        if not n:
+            continue
+        for r in db.query(
+            f"""
+            SELECT si.site_id, si.display_name, si.region_sido, si.region_sigungu,
+                   (SELECT array_agg(s.stack_code ORDER BY s.stack_code) FROM ref.v_stack s WHERE s.site_id = si.site_id) AS stack_codes,
+                   CASE WHEN {expr} = %s THEN 0 WHEN {expr} LIKE %s THEN 1 ELSE 2 END AS match_rank
+            FROM ref.site si
+            WHERE {expr} LIKE %s
+            ORDER BY match_rank, length(si.display_name), si.site_id
+            LIMIT %s
+            """,
+            [n, _esc_like(n) + "%", "%" + _esc_like(n) + "%", limit],
+        ):
+            if r["site_id"] not in best or r["match_rank"] < best[r["site_id"]]["match_rank"]:
+                best[r["site_id"]] = r
+    rows = sorted(best.values(), key=lambda r: (r["match_rank"], len(r["display_name"]), r["site_id"]))[:limit]
+    if rows or re.search(r"\s\d+(?:-\d+)?\s*$", str(text)):  # 끝의 맨 숫자('가나에너지 1')는 부르는 쪽이 굴뚝 번호로 떼어 다시 찾는다
+        return rows
+    return _find_by_parts(db, text, limit)
+
+
+def _find_by_parts(db: Db, text: str, limit: int) -> list[dict]:
+    """통째로 못 찾았을 때(12-06): 이름을 회사·지점·지역 조각으로 나눠 회사를 건지고, 여럿이면 나머지 조각으로 좁힌다(app.site_names).
+    오타로 회사를 못 건지면 빈 목록(심한 오타)."""
+    from app.site_names import match, parse
+
+    sites = [parse(r["site_id"], r["display_name"], r["region_sido"] or "", r["region_sigungu"] or "")
+             for r in db.query("SELECT site_id, display_name, region_sido, region_sigungu FROM ref.site")]
+    _how, found = match(text, sites)
+    ids = [s.site_id for s in found][:limit]
+    if not ids:
+        return []
+    rows = db.query(
+        """SELECT si.site_id, si.display_name, si.region_sido, si.region_sigungu,
+                  (SELECT array_agg(s.stack_code ORDER BY s.stack_code) FROM ref.v_stack s WHERE s.site_id = si.site_id) AS stack_codes, 1 AS match_rank
+           FROM ref.site si WHERE si.site_id = ANY(%s)""",
+        [ids],
     )
+    order = {i: k for k, i in enumerate(ids)}
+    return sorted(rows, key=lambda r: order.get(r["site_id"], 99))
 
 
 def site_screen_codes(db: Db, site_id: str) -> list[tuple[str, str]]:

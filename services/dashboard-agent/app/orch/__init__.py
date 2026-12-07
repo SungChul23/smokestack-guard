@@ -8,5 +8,17 @@ Agent는 도구만 고르고, 고른 호출은 기존 도구 이름·칸으로 �
 import os
 
 
+def open_mode() -> bool:
+    """진단 시험 전용(12-05, AGENT_OPEN=1): 분야 나누기·코드 보정·맥락 자르기를 끄고 일반 Agent(도구 전체)에게 그대로 맡긴다. 운영에서는 켜지 않는다."""
+    return os.environ.get("AGENT_OPEN") == "1"
+
+
+def split_mode() -> bool:
+    """분야를 나누는가. 기본은 나눈다(Supervisor + 데이터·판정·법령 Agent).
+    AGENT_SPLIT=0이면 하나짜리 Agent(Supervisor 없이 Agent 하나가 데이터·판정·법령 도구를 본다).
+    12-06 고정 31문항에서 둘의 차이는 1~2문항(측정 흔들림 안쪽)이라 구조는 아직 정하지 않았다."""
+    return os.environ.get("AGENT_SPLIT", "1") != "0"
+
+
 def enabled() -> bool:
     return os.environ.get("AGENT_ORCH", "1") != "0"

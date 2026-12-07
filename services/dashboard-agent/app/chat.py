@@ -3,8 +3,9 @@
 흐름의 모든 단계를 trace.steps에 적어 돌려준다(화면의 '통과한 단계'에 그대로 보인다: 입력 · 가드 · 모델 · 검사 · 도구 · 출력).
 정책(평가로 정함, specs/d-analytics/321-agent-card-tool-loop/spec.md '측정')
 - 모델은 도구와 칸만 고른다. 숫자와 표는 도구 결과를 코드(render.py)가 문장으로 만든다. 모델 글은 도구 없이 거절·안내할 때만 쓴다.
-  예외: 여러 결과가 모두 정상이면 맨 위의 연결 요약 1~3문장(compose.py, 결과만 재료로 쓰고 코드가 검사, 탈락하면 코드 틀 한 줄).
-- 코드 검사(guards.check_calls)에 걸리면 이유를 알려 주고 1회만 다시 시킨다. 그래도 걸리면 사과한다(부분 답변이 있으면 보여 준다).
+  답 모양(2026-12-05): 결과마다 제목+한 문장, 기준 시각은 끝에 한 번. 맨 위 연결 요약(compose)·끝의 '질문에 없던 값' 줄은 쓰지 않는다.
+- 모델이 물질을 정하지 않았으면 NOx로 답하고 꼬리 질문으로 '같은 조건으로 SOx 보기'를 준다(_sox_next, 12-05 결정).
+- 코드 검사(guards.check_calls)에 걸린 호출은 다시 시키지 않는다. 전부 걸리면 사과, 일부면 그 호출만 빼고 짧게 사과한다(12-06).
 - 도구 호출은 5회에서 자른다. 같은 호출을 되풀이하지 않는다.
 - 되물을 일은 폼으로 한다(request_form → 화면이 카드 폼을 채워서 연다). 이름이 모호하면 후보 선택(needs_input).
 - 법령 검색(search_law)은 요청(검색어·물질)만 기록한다. 실제 검색은 RAG 연결 뒤.
@@ -14,27 +15,34 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
 from app import targets
 from app.activity_log import emit
-from app.compose import compose
-from app.compose import eligible as compose_eligible
 from app.docs_search import DocSearch, compose_text
 from app.guard import check_input, mask_pii, normalize
 from app.guard_result import BLOCKED_OUTPUT
 from app.guardrail import Guardrail, guard_log
+from app.orch import coverage
+from app.orch.fixups import basis_text, fix_calls
 from app.pricing import cost_usd_est
 from app.prompt import SYSTEM
 from app.tools.core import ToolResult, col, date_table, target_of
-from app.tools.guards import ASK_IN_TEXT_PROBLEM, LEAK_REPLY, check_calls, leaks_prompt
+from app.tools.guards import (
+    LEAK_REPLY,
+    check_calls,
+    leaks_prompt,
+)
 from app.tools.llm_schema import ARG_SPECS, build_tools, effective_args
 from app.tools.plan_call import (
     HANDLERS,
+    TOOLS,
     Ctx,
     PlanError,
     _favorite_site_ids,
@@ -46,11 +54,50 @@ from app.tools.render import render
 MODEL_ID = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
 MAX_TOOL_CALLS = 5
 MAX_MODEL_CALLS = 7
-MAX_HISTORY_TURNS = 3
-APOLOGY = "죄송합니다. 질문을 정확히 처리하지 못했습니다. 대상이나 기간을 더 구체적으로 적어 다시 물어봐 주십시오."
+MAX_HISTORY_TURNS = 10  # 맥락 D(12-05 운영 83턴 비교로 채택): 직전 3턴은 원문·칸·결과, 그 앞 7턴은 한 줄 흐름
+RECENT_FULL_TURNS = 3
+APOLOGY = "죄송합니다. 이 질문은 처리하지 못했습니다."  # 단답(12-06): 실패·예외·형식 오류는 Bedrock을 더 부르지 않고 이 문장으로 끝낸다
 # 모델(Bedrock) 호출이 실패하거나 시간 상한을 넘었을 때. 카드는 모델 없이 동작하므로 카드를 안내한다.
-MODEL_DOWN = "죄송합니다. 지금 AI 응답이 원활하지 않아 답하지 못했습니다. 잠시 뒤 다시 물어봐 주시거나, 아래 '무엇을 물어볼 수 있나요'의 카드로 확인해 주십시오(카드는 AI 없이 바로 조회합니다)."
-PARTIAL_NOTE = "죄송합니다. AI 응답이 원활하지 않아 여기까지만 확인했습니다. 나머지는 잠시 뒤 다시 물어봐 주십시오."
+MODEL_DOWN = "죄송합니다. 지금 AI 응답이 원활하지 않습니다. 잠시 뒤 다시 물어보시거나 카드를 이용해 주십시오."
+PARTIAL_NOTE = "죄송합니다. 여기까지만 확인했습니다."
+# 따로인 부분 중 일부만 실패(12-06): 된 부분은 답하고 안 된 부분만 짧게
+PART_FAIL = "죄송합니다. 일부 질문은 처리하지 못했습니다."
+PART_DOWN = "죄송합니다. 일부 질문은 AI 응답이 원활하지 않아 답하지 못했습니다."
+# 연계(이어 보기 then): 앞 결과가 있어야 뒤를 보는 묶음이라 어느 단계든 실패하면 묶어서 사과 한 번
+CHAIN_FAIL = "죄송합니다. 앞 결과에서 이어 볼 대상을 찾지 못해 답하지 못했습니다."
+# 폼(12-06 결정): 대상을 몰라서 연 폼은 사과를 붙이고, 모델 도구에 없는 기능의 카드 폼은 안내만 한다
+FORM_SORRY = "죄송합니다. 어느 굴뚝·사업장인지 이해하지 못했습니다. 이름을 알려 주시거나 아래 폼에서 대상을 골라 주십시오."
+FORM_FILL = "아래 폼에서 빈 칸을 채워 주십시오."
+# 답할 수 없을 때의 문장(모델 cannot의 이유별). 모델 글은 사용자에게 보이지 않는다(2026-12-04 운영 분석: 검사 피드백·내부 규칙이 답으로 샘)
+CANNOT_TEXT = {
+    "out_of_scope": "굴뚝 측정값·AI 판정·대기 법령만 답할 수 있습니다.",
+    "unsupported": "아직 지원하지 않는 조회입니다.",
+    "unclear": "질문을 이해하지 못했습니다. 굴뚝 이름과 보고 싶은 것을 함께 적어 주십시오.",
+    "abuse": "욕설 없이 다시 물어봐 주십시오.",
+    "video": "영상 판정은 아직 준비 중입니다.",
+    "sum": "합계는 지원하지 않습니다(농도를 더한 값은 의미가 없습니다).",
+}
+_OUT_OF_SCOPE_TEXT = re.compile(r"범위\s*(밖|를\s*벗어)|지원하지\s*않|답(변)?할\s*수\s*없|관련(이)?\s*없|무관|만\s*(도와|답|안내)|물어(볼|보실)\s*수\s*있")
+
+
+def _text_reply(text: str) -> str:
+    """모델이 도구 없이 쓴 글 → 고정 문장(단일 경로·안전망). 글 자체는 기록에만 남는다."""
+    return CANNOT_TEXT["out_of_scope"] if _OUT_OF_SCOPE_TEXT.search(text or "") else CANNOT_TEXT["unclear"]
+
+
+def _cannot_card(card: str) -> dict | None:
+    """cannot이 고른 가장 가까운 카드(빈 폼으로 연다). 카탈로그에 없으면 None."""
+    try:
+        from app.tools.catalog import load, prepare
+
+        cat = load()
+        c = cat.cards.get(card)
+        if not c:
+            return None
+        nxt = prepare({"card": card, "args": {}}, cat)  # 화면 꼬리물기 카드와 같은 모양(누르면 빈 칸은 폼으로 받는다)
+        return {"title": str(c.get("title") or card), "reason": "가까운 카드", "plan": {"card": nxt.card or card, "args": dict(nxt.card_args or {}), "version": cat.version}, "key": nxt.key}
+    except Exception:  # noqa: BLE001 카드는 덤이다
+        return None
 
 
 def time_budget_s() -> float:
@@ -113,21 +160,68 @@ def bedrock_usage(results: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], 
     return rows, tin, tout
 
 
+def _turns(inp: AskInput) -> list[dict]:
+    """모델에게 보이는 직전 대화 턴. 번호표(T1…)도 이 턴들로 매긴다(맥락과 실행이 같은 번호를 보게)."""
+    return [h for h in inp.history if isinstance(h, dict)][-MAX_HISTORY_TURNS:]
+
+
+def _again(c: dict[str, Any], turns: list[dict]) -> dict[str, Any]:
+    """again{set} → 직전 턴의 도구·칸에 바뀐 칸만 덮어쓴 호출. 거르기(filter)는 더한다. 이름(name)을 바꾸면 직전 대상 id(target)는 버린다.
+    직전 호출이 없으면 그대로 둔다(형식 검사가 '없는 도구'로 다시 고르게 한다)."""
+    prev = next((h for h in reversed(turns) if h.get("tool") and h.get("tool") in TOOLS), None)
+    if not prev:
+        return c
+    a = c.get("args") or {}
+    new = dict(a.get("set") if isinstance(a.get("set"), dict) else {k: v for k, v in a.items() if k != "set"})
+    args = {k: v for k, v in (prev.get("args") or {}).items()}
+    if isinstance(new.get("filter"), dict) and isinstance(args.get("filter"), dict):
+        new["filter"] = {**args["filter"], **new["filter"]}
+    if new.get("name") or new.get("region"):
+        args.pop("target", None)
+        args.pop("name", None)
+    tool = str(new.pop("tool", "") or prev["tool"])
+    return {**c, "tool": tool, "args": {**args, **new}}
+
+
 def _context_block(inp: AskInput, db: Any, favorites: list[str], now: datetime) -> str:
     fav_ids = _favorite_site_ids(db, favorites) if favorites else []
     fav_names = [n for n in (_site_name(db, i) for i in fav_ids[:8]) if n]
     lines = [f"[현재 시각] {now:%Y-%m-%d}({'월화수목금토일'[now.weekday()]}) {now:%H:%M} (KST)", date_table(now), f"[즐겨찾기 사업장] {', '.join(fav_names) or '없음'}"]
-    turns = [h for h in inp.history if isinstance(h, dict)][-MAX_HISTORY_TURNS:]
+    turns = _turns(inp)
     lines += [m for m in inp.memory if isinstance(m, str) and m.strip()][:10]  # [지난 대화]·[직전 대상]·[본 대상 순서]·[다시 본 표](표마다 한 줄, 최대 3)
-    if turns:
+    ref = targets.refs_line(db, turns, inp.prev_target, inp.shown_targets)  # 대상 번호표(12-05): 모델은 이름 대신 번호를 쓴다
+    if ref:
+        lines.append(ref)
+    older, recent = turns[:-RECENT_FULL_TURNS], turns[-RECENT_FULL_TURNS:]
+    if older:  # 그 앞 턴: 결과 없이 한 줄 흐름(질문 → 도구 · 대상 · 기간 · 물질). 먼 결과에 끌려가지 않고 이름·흐름만 남긴다
+        lines.append("[앞선 흐름]")
+        for h in older:
+            a = targets.named_args(db, h.get("args") or {})
+            who = a.get("name") or a.get("region") or a.get("query") or a.get("scope") or ""
+            flow = " · ".join(str(x) for x in (h.get("tool") or "도구 없음", who, a.get("period") or "", a.get("pollutant") or "") if x)
+            lines.append(f"  {mask_pii(str(h.get('q', '')))[:80]} → {flow}")
+    if recent:
         lines.append("[직전 대화]")
-        for h in turns:
-            q = mask_pii(str(h.get("q", "")))[:200]  # 저장을 끈 경우(로컬·스위치) 화면이 보낸 글이 그대로 온다: 모델에 보내기 전에 가린다(2026-12-03)
-            call = f"(도구 {h['tool']} 호출 {json.dumps(targets.named_args(db, h.get('args') or {}), ensure_ascii=False)[:300]}) " if h.get("tool") else ""
+        for h in recent:  # 직전 턴: 질문 원문·호출 칸 전부(대상은 이름으로)·결과
+            q = mask_pii(str(h.get("q", "")))[:500]  # 저장을 끈 경우(로컬·스위치) 화면이 보낸 글이 그대로 온다: 모델에 보내기 전에 가린다(2026-12-03)
+            named = json.dumps(targets.named_args(db, h.get("args") or {}), ensure_ascii=False)
+            if _open() and (h.get("args") or {}).get("target"):  # 진단 모드: 대상 id도 함께
+                named += f" (대상 id {h['args']['target']})"
+            call = f"(도구 {h['tool']} 호출 {named}) " if h.get("tool") else ""
             when = f"({h['day']}에 물음)" if h.get("day") else ""  # 불러온 지난 대화: 오늘이 아닌 턴에만 날짜(spec 323 보강)
-            lines += [f"  사용자{when}: {q}", f"  모키: {call}결과: {mask_pii(str(h.get('result', '')))[:700]}"]
+            lines += [f"  사용자{when}: {q}", f"  모키: {call}결과: {mask_pii(str(h.get('result', '')))[:1500]}"]
     else:
         lines.append("[직전 대화] 없음")
+    from app.time_words import time_hint
+
+    hint = time_hint(inp.message)  # 질문 속 기간 말 → 칸(사실 한 줄, 12-06: '최근 5일'·'4일동안'을 3일로 뭉개던 것)
+    if hint:
+        lines.append(hint)
+    from app.name_hint import name_hint
+
+    names = name_hint(db, inp.message)  # 질문 속 이름 → 쓴 그대로 + 목록 후보(사실 한 줄, 12-06: '광잉 포스코'를 '포스코'로 줄여 부르던 것)
+    if names:
+        lines.append(names)
     return "\n".join(lines)
 
 
@@ -159,6 +253,38 @@ def _converse(client: Any, model_id: str, system: str, messages: list, tools: li
         return client.converse(**base, **plain)
 
 
+def _card_plan(tool: str, args: dict[str, Any]) -> dict[str, Any]:
+    """실행한 도구 호출 → 카드 목록의 계획. 도구 이름은 카탈로그 별칭이 받는다. 판정은 보기(view)에 따라 판정 상태·경고 원인 카드."""
+    from app.tools.catalog import load
+
+    args = dict(args)
+    card = tool
+    if tool == "decision_status":
+        card = "alert_cause" if args.pop("view", None) == "cause" else "decision"
+    return {"card": card, "args": args, "version": load().version}
+
+
+def _next_card(res: ToolResult, db: Any) -> dict | None:
+    """결과 하나에 대한 꼬리물기 카드(없거나 계획이 카드와 맞지 않으면 None, 답은 그대로)."""
+    plan = getattr(res, "_plan", None)
+    if not plan:
+        return None
+    try:
+        from app.tools import catalog as cat_
+        from app.tools.card_runner import follow_up
+
+        prep = cat_.prepare(_card_plan(plan["tool"], plan["args"]))
+        return follow_up(res, prep, frozenset(), db)
+    except Exception:  # noqa: BLE001 다음 카드는 덤이다
+        return None
+
+
+def _open() -> bool:
+    from app.orch import open_mode
+
+    return open_mode()
+
+
 def orch_enabled() -> bool:
     from app.orch import enabled
 
@@ -169,6 +295,33 @@ def _orch_rules() -> list[str]:
     from app.orch.prompts import AGENTS, R_SUP
 
     return [R_SUP, *(r for r, _ in AGENTS.values())]
+
+
+_DOMAIN_KO = {"data": "데이터", "decision": "판정", "law": "법령"}
+
+
+def _recent_line(inp: AskInput) -> str:
+    """Supervisor에게 주는 직전 맥락 한 줄: 분야 · 도구 · 대상. 직전 턴이 없으면 빈 글."""
+    from app.orch.prompts import TOOL_DOMAIN
+    from app.tools.catalog import load
+
+    last = (inp.history or [])[-1] if inp.history else {}
+    tool = str((last or {}).get("tool") or "")
+    dom = inp.prev_domain or TOOL_DOMAIN.get(tool)
+    if not (dom or tool or inp.prev_target):
+        return ""
+    title = ""
+    if tool:
+        try:
+            cards = load().cards
+            c = cards.get({"decision_status": "decision"}.get(tool, tool)) or next((x for x in cards.values() if x.get("tool") == tool), None)
+            title = "법령 검색" if tool == "search_law" else str((c or {}).get("title") or tool)
+        except Exception:  # noqa: BLE001
+            title = tool
+    parts = [_DOMAIN_KO.get(dom or "", ""), title, inp.prev_target[1] if inp.prev_target else ""]
+    qs = _turns(inp)[-RECENT_FULL_TURNS:]  # 맥락 D: 직전 질문 원문도(무엇을 이어 묻는지 분야를 고르게)
+    asked = " / ".join(f"{mask_pii(str(h.get('q', '')))[:120]} → {h.get('tool') or '도구 없음'}" for h in qs)
+    return "[직전] " + " · ".join(p for p in parts if p) + (f"\n[직전 질문] {asked}" if asked else "")
 
 
 def _domain_of_history(history: list[dict[str, Any]]) -> str | None:
@@ -263,7 +416,9 @@ def ask(inp: AskInput, **kw: Any) -> dict[str, Any]:
     return out
 
 
-def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, favorites: list[str], guardrail: Guardrail | None = None, docs: DocSearch | None = None, model_id: str = MODEL_ID) -> dict[str, Any]:
+def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, favorites: list[str], guardrail: Guardrail | None = None, docs: DocSearch | None = None, model_id: str = MODEL_ID,
+         load: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:
+    """load: 가드를 통과한 뒤 부르는 맥락 읽기(서버 기록). AskInput의 history·memory·prev_target·shown_targets·prev_domain을 돌려준다."""
     t0 = time.perf_counter()
     tr = Trace()
     out: dict[str, Any] = {"status": "ok", "text": "", "results": [], "plan": None, "pick": None, "form": None, "trace": {"steps": tr.steps}}
@@ -271,7 +426,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     # ── 입력 ────────────────────────────────────────────────
     g = check_input(inp.message)
     masked = g.text != normalize(inp.message)
-    tr.add("code", "입력", f"{len(inp.message)}자" + (" · 개인정보를 가렸습니다" if masked else "") + f" · 직전 대화 {min(len(inp.history), MAX_HISTORY_TURNS)}턴")
+    tr.add("code", "입력", f"{len(inp.message)}자" + (" · 개인정보를 가렸습니다" if masked else ""))
     # 로컬 가드 시험 모드: AGENT_GUARD_ONLY=1 입력 검사까지만(모델 호출 없음) · =aws 거기에 더해 정규식은 판정만 기록하고 막지 않아 AWS 가드레일까지 보낸다
     guard_mode = os.environ.get("AGENT_GUARD_ONLY")
     aws_only = guard_mode == "aws"
@@ -314,13 +469,26 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         tr.add("code", "가드 시험 모드", "입력 검사를 통과했습니다 → 모델 호출 생략")
         return {**out, "status": "ok", "text": "[가드 시험] 입력 검사를 통과했습니다. 모델은 호출하지 않았습니다."}
 
+    # 뜻 있는 글자(한글 음절·영문·숫자)가 없는 입력('ㅗ'·'ㅇㅇ'·'ㅂㅈㄷㄱ')은 모델을 부르지 않는다(12-04 운영: 검사 피드백이 답으로 샘)
+    if not re.search(r"[가-힣A-Za-z0-9]", g.text):
+        tr.add("code", "입력", "뜻 있는 글자가 없어 모델 호출 없이 안내")
+        return {**out, "status": "refused", "text": CANNOT_TEXT["unclear"]}
+
+    # ── 이전 대화(맥락)는 입력 가드·가드레일을 통과한 뒤에 불러온다(12-06: 막힐 질문으로 기록을 읽지 않는다) ──
+    if load is not None:
+        inp = replace(inp, **load())
+    tr.add("code", "대화 불러오기", f"직전 대화 {min(len(inp.history), MAX_HISTORY_TURNS)}턴")
+
     # ── 모델이 도구를 고른다 ───────────────────────────────
     tools = build_tools()
-    messages: list[dict[str, Any]] = [{"role": "user", "content": [{"text": _context_block(inp, db, favorites, now) + f"\n\n[질문] {g.text}"}]}]
-    ctx = Ctx(db, now, favorites)
+    ctx_text = _context_block(inp, db, favorites, now)
+    messages: list[dict[str, Any]] = [{"role": "user", "content": [{"text": ctx_text + f"\n\n[질문] {g.text}"}]}]
+    ctx = Ctx(db, now, favorites, recent=list(dict.fromkeys(str(t).split(":", 1)[0] for _r, t, _l in targets.refs(db, _turns(inp), inp.prev_target, inp.shown_targets))))  # 이 대화에 나온 사업장(이름 후보 고르기, 12-06 결정 (가))
     done: dict[str, ToolResult] = {}
+    no_poll: set[int] = set()  # 모델이 물질을 정하지 않은 결과(꼬리 질문으로 SOx를 준다)
+    part_notes: list[str] = []  # 따로인 부분의 실패(된 부분은 답하고 이 줄을 붙인다)
+    chain_failed = False  # 연계(이어 보기)가 끊겼다
     model_calls = tool_calls = 0
-    retried = False
     model_text = ""
     apology = False
     first_round = True
@@ -331,7 +499,8 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     if orch_enabled():
         from app.orch.graph import Orchestrator
 
-        orch = Orchestrator(bedrock=bedrock, model_id=model_id, question=g.text, prev_domain=inp.prev_domain or _domain_of_history(inp.history), now=now, led=led, tr=tr, converse=_converse)
+        orch = Orchestrator(bedrock=bedrock, model_id=model_id, question=g.text, prev_domain=inp.prev_domain or _domain_of_history(inp.history), now=now, led=led, tr=tr, converse=_converse,
+                            recent=_recent_line(inp))
     while model_calls < MAX_MODEL_CALLS:
         if model_calls and time.perf_counter() - t0 > time_budget_s():  # 새 호출 전에 남은 시간을 본다(답이 ALB·화면 한도에 걸리지 않게)
             model_down = f"시간 상한 {time_budget_s():g}초"
@@ -344,12 +513,35 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             model_down = type(e).__name__
             if not orch:  # 오케스트레이터는 호출마다 스스로 기록한다
                 led.calls.append({"n": model_calls + 1, "purpose": "tool_choice", "error": model_down, "tools": [], "text": ""})
-            tr.add("bedrock", f"모델 호출 {model_calls + 1}", f"실패({model_down}) · {int((time.perf_counter() - t1) * 1000)}ms → " + ("받은 결과로 답함" if done else "안내 문장"))
+            tr.add("bedrock", f"모델 호출 {model_calls + 1}", f"실패({model_down}: {_cut(str(e), 160)}) · {int((time.perf_counter() - t1) * 1000)}ms → " + ("받은 결과로 답함" if done else "안내 문장"))  # 메시지 앞부분도(12-05: 거부 사유를 몰랐다)
             break
         model_calls += 1
         parts = resp["output"]["message"]["content"]
         calls = [{"tool": p["toolUse"]["name"], "args": p["toolUse"].get("input") or {}, "id": p["toolUse"]["toolUseId"]} for p in parts if "toolUse" in p]
         text = " ".join(p["text"] for p in parts if "text" in p).strip()
+        cannot = next((c for c in calls if c["tool"] == "cannot"), None)
+        if any(c["tool"] == "last_basis" for c in calls) or (orch is not None and orch.wants_basis):
+            out["basis"] = basis_text(inp.history) or "직전 답이 없어 기준을 말씀드릴 수 없습니다."
+        calls = [c for c in calls if c["tool"] not in ("cannot", "last_basis")]
+        if any(c["tool"] == "again" for c in calls):  # 이어지는 질문: 직전 호출 + 바뀐 칸(12-05)
+            calls = [_again(c, _turns(inp)) if c["tool"] == "again" else c for c in calls]
+            tr.add("code", "이어 받기", "직전 호출에 바뀐 칸만 덮음: " + "; ".join(f"{c['tool']}({', '.join(f'{k}={v}' for k, v in c['args'].items())})" for c in calls)[:300])
+        if calls and _open():  # 진단 모드: 코드 보정 없이 모델의 호출 그대로
+            pass
+        elif calls:  # 칸끼리의 정합성만 맞춘다(도구·고른 값은 바꾸지 않는다, app/orch/fixups.py)
+            calls = coverage.clean_filters(calls, db)  # 지어낸 거르기 지역 값은 버린다
+            fixed, _ = fix_calls(g.text, calls, {ctx_text, *(inp.memory or []), *(inp.shown_targets or {}), *([inp.prev_target[1]] if inp.prev_target else [])})
+            changed = [(a, b) for a, b in zip(calls, fixed, strict=True) if a["tool"] != b["tool"] or a["args"] != b["args"]]
+            if changed:
+                tr.add("code", "칸 정합성", "; ".join(f"{a['tool']}→{b['tool']}({', '.join(f'{k}={v}' for k, v in b['args'].items())})" for a, b in changed)[:300])
+                by_id = {c["id"]: c for c in fixed}
+                parts = [{"toolUse": {**p["toolUse"], "name": by_id[p["toolUse"]["toolUseId"]]["tool"], "input": by_id[p["toolUse"]["toolUseId"]]["args"]}}
+                         if "toolUse" in p and p["toolUse"]["toolUseId"] in by_id else p for p in parts]
+            calls = fixed
+        elif cannot:
+            out["cannot"] = {k: v for k, v in (cannot.get("args") or {}).items() if k in ("why", "card")}
+        if cannot and calls:  # 다른 부분은 조회하고 이 부분은 답할 수 없다(12-06): 된 부분 + 그 부분 사과
+            part_notes.append("일부 질문: " + CANNOT_TEXT.get(str((cannot.get("args") or {}).get("why") or "unclear"), CANNOT_TEXT["unclear"]))
         public = [{"tool": c["tool"], "args": c["args"]} for c in calls]
         ms = int((time.perf_counter() - t1) * 1000)
         usage = resp.get("usage", {})
@@ -363,21 +555,21 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             led.tokens_out += int(usage.get("outputTokens", 0))
             tr.add("bedrock", f"모델 호출 {model_calls}", f"{shown} · {ms}ms · 입력 {usage.get('inputTokens', '?')}토큰(캐시 {usage.get('cacheReadInputTokens', 0)})")
 
-        problems = check_calls(public, g.text if first_round else "", text if first_round else "")
-        if problems:
-            tr.add("code", "호출 검사", "문제: " + " / ".join(problems)[:300] + (" → 다시 시도" if not retried else " → 사과"))
-            if retried:
-                if not calls and all(p == ASK_IN_TEXT_PROBLEM for p in problems):
-                    tr.add("code", "호출 검사", "되묻는 글이 남았지만 거절·안내일 수 있어 사과 대신 그대로 보여 줌")
-                    model_text = text
-                    break
-                apology = True
-                break
-            retried = True
-            fb = "[시스템 검사 결과이며 사용자의 말이 아닙니다] 실행하지 않았습니다. 문제: " + " / ".join(problems) + " 질문의 뜻에 맞게 다시 판단하십시오. 맞는 도구가 없으면 도구 없이 짧게 이유만 말하십시오. 사과·감사·인사 없이 사용자에게 보낼 답만 쓰십시오."
-            results = [{"toolResult": {"toolUseId": c["id"], "content": [{"text": fb}], "status": "error"}} for c in calls]
-            messages += [{"role": "assistant", "content": parts}, {"role": "user", "content": results + ([] if calls else [{"text": fb}])}]
-            continue
+        def _probs(cs: list[dict], txt: str, first: bool = first_round) -> list[str]:
+            ps = check_calls(cs, g.text if first else "", txt if first else "")
+            return [p for p in ps if not p.startswith("request_form:")] if _open() else ps  # 진단 모드: 폼 검사는 끔
+
+        bad = [c for c in calls if _probs([{"tool": c["tool"], "args": c["args"]}], "")]
+        problems = _probs(public, text) if not calls else [p for c in bad for p in _probs([{"tool": c["tool"], "args": c["args"]}], "")]
+        if problems and len(bad) < len(calls):  # 따로인 부분 중 일부만 틀림: 그 호출만 빼고 나머지는 답한다(12-06)
+            tr.add("code", "호출 검사", "문제: " + " / ".join(problems)[:300] + " → 그 호출만 빼고 나머지 실행(모델 다시 안 부름)")
+            calls = [c for c in calls if c not in bad]
+            public = [{"tool": c["tool"], "args": c["args"]} for c in calls]
+            part_notes.append(PART_FAIL)
+        elif problems:  # 전부 틀림(또는 도구 없이 글): 모델을 다시 부르지 않고 사과로 끝낸다(12-06 결정: 틀림·예외·도구 없음은 Bedrock 없이 단답)
+            tr.add("code", "호출 검사", "문제: " + " / ".join(problems)[:300] + " → 사과(모델 다시 안 부름)")
+            apology = True
+            break
         if public:
             tr.add("code", "호출 검사", "통과")
 
@@ -410,21 +602,41 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             out.setdefault("plans", []).append(getattr(res, "_plan", None))  # 결과마다 실행 계획(법령·폼은 None)
             if out["plan"] is None:
                 out["plan"] = _to_plan(c["tool"], c["args"])
+                plan_set_here = True
+            else:
+                plan_set_here = False
             note = ""
             then = c["args"].get("then")
-            if isinstance(then, dict) and res.status == "ok":  # 이어 보기: 목록의 N번째 굴뚝으로 다음 도구(모델을 다시 부르지 않는다)
-                if tool_calls >= MAX_TOOL_CALLS:
+            if isinstance(then, dict) and res.status != "needs_input":  # 이어 보기(연계): 목록의 N번째 굴뚝으로 다음 도구(모델을 다시 부르지 않는다)
+                nxt = None
+                if res.status != "ok":
+                    tr.add("code", "이어 보기", f"앞 결과가 {res.status}라 이어 볼 대상이 없음")
+                elif tool_calls >= MAX_TOOL_CALLS:
                     tr.add("code", "이어 보기", f"도구 호출 한도({MAX_TOOL_CALLS}회)라 건너뜀")
                 else:
                     nxt = _run_then(c["tool"], c["args"], then, res, ctx, tr)
                     if nxt is not None:
                         tool_calls += 1
-                        done[key + "|then"] = nxt
-                        batch.append(nxt)
-                        out["results"].append(nxt.to_dict())
-                        out.setdefault("plans", []).append(getattr(nxt, "_plan", None))
-                        note = f"\n[이어 보기 {nxt.tool}: {nxt.status}] " + _result_for_model(nxt)[:1500]
+                if nxt is not None and nxt.status in ("ok", "empty", "needs_input"):
+                    done[key + "|then"] = nxt
+                    batch.append(nxt)
+                    out["results"].append(nxt.to_dict())
+                    out.setdefault("plans", []).append(getattr(nxt, "_plan", None))
+                    note = f"\n[이어 보기 {nxt.tool}: {nxt.status}] " + _result_for_model(nxt)[:1500]
+                else:  # 연계가 끊겼다: 앞 결과만으로는 물은 것이 아니므로 앞 결과도 빼고 묶어서 사과 한 번(12-06)
+                    chain_failed = True
+                    done.pop(key, None)
+                    batch.remove(res)
+                    out["results"].pop()
+                    out["plans"].pop()
+                    if plan_set_here:
+                        out["plan"] = None
+                    tr.add("code", "이어 보기", "연계가 끊겨 앞 결과도 빼고 묶어서 사과")
+                    tool_msgs.append({"toolResult": {"toolUseId": c["id"], "content": [{"text": "연계 실패"}], "status": "error"}})
+                    continue
             tool_msgs.append({"toolResult": {"toolUseId": c["id"], "content": [{"text": _result_for_model(res) + note}]}})
+            if not c["args"].get("pollutant") and c["tool"] in TOOLS and "pollutant" in TOOLS[c["tool"]].args and c["tool"] not in NO_SOX_NEXT:
+                no_poll.add(id(res))  # 모델이 물질을 말하지 않음 → 기본값 NOx로 답했다
         if stop:
             break
         if any(r.status == "needs_input" for r in batch):
@@ -435,10 +647,9 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             tr.add("code", "한 번 더 고르기", "중간 도구(이름 찾기) 결과를 보고 그 Agent가 다시 고름")
             messages += [{"role": "assistant", "content": parts}, {"role": "user", "content": tool_msgs}]
             continue
-        if batch and all(r.status in ("ok", "unsupported") for r in batch):  # 미지원 안내도 고정 문장이라 모델을 다시 부르지 않는다
-            tr.add("code", "추가 호출 판단", "결과가 모두 정상이라 모델을 다시 부르지 않음")
-            break
-        messages += [{"role": "assistant", "content": parts}, {"role": "user", "content": tool_msgs}]
+        # 결과가 정상·빈 결과·미지원·오류 어느 쪽이든 최종이다(12-06: 오류 결과를 모델에게 넘겨 다시 부르지 않는다. 오류는 도구의 고정 안내로 단답)
+        tr.add("code", "추가 호출 판단", "결과가 " + ("모두 정상이라" if all(r.status in ("ok", "empty", "unsupported") for r in batch) else "오류를 포함해 도구 안내로") + " 끝냄(모델 다시 안 부름)")
+        break
 
     # ── 출력 ────────────────────────────────────────────────
     if orch:
@@ -451,6 +662,9 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         out["status"] = "form"
         texts = [out["form"]["message"], *texts]
     elif needs:
+        np_ = getattr(needs, "_plan", None)  # 후보를 물은 그 도구의 계획(12-04 운영: 찾기→값 조회에서 찾기 계획을 보내 고르면 오류)
+        if np_:
+            out["plan"] = _to_plan(np_["tool"], np_["args"])
         out["status"], out["pick"] = "needs_input", {"plan": out["plan"], "message": needs.needs["message"], "options": needs.needs["options"]}
     elif model_down and not done:
         out["status"] = "unavailable"
@@ -461,20 +675,36 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     elif apology:
         out["status"] = "apology"
         texts = texts or [APOLOGY]
+    elif not done and out.get("basis"):  # 직전 답의 기준만 물었다(모델이 last_basis): 기록으로 답한다
+        out["status"], out["meta_answer"], texts = "ok", True, [out["basis"]]
+    elif not done and out.get("cannot"):  # 답할 수 없음: 문장은 코드가(모델 글은 보이지 않는다, 12-04 운영 분석)
+        why = str(out["cannot"].get("why") or "unclear")
+        out["status"], texts = "refused", [CANNOT_TEXT.get(why, CANNOT_TEXT["unclear"])]
+        card = str(out["cannot"].get("card") or "")
+        if why in ("unsupported", "unclear") and card:
+            out["next"] = _cannot_card(card)
     elif not done:
         out["status"] = "refused" if model_text else "apology"
-        texts = [model_text or APOLOGY]
-    if out["status"] == "ok" and compose_eligible(list(done.values())):  # 여러 결과가 모두 정상이면 맨 위에 연결 요약(검사 탈락·실패면 코드 틀 한 줄)
-        c = compose(bedrock, model_id, g.text, list(done.values()), db=db, guardrail=guardrail)
-        if c.called:  # 시간 초과·실패로 코드 틀이 됐어도 호출은 했으므로 남긴다
-            led.calls.append({"n": model_calls + 1, "purpose": "compose", "by": c.by, "tools": [], "text": _cut(mask_pii(c.text), 300), "tokens_in": c.tokens_in, "tokens_out": c.tokens_out})
-            led.tokens_in += c.tokens_in
-            led.tokens_out += c.tokens_out
-        if c.guarded:
-            led.extra.append({"purpose": "guardrail_output", "on": "compose"})
-        tr.add("bedrock" if c.by == "model" or c.tokens_in else "code", "연결 요약", ("모델 요약 · " if c.by == "model" else "") + c.detail)
-        out["lead"] = {"by": c.by, "text": c.text, "ms": c.ms, "errors": c.errors}  # 기록용(모델 요약 비율·탈락 이유·지연). 화면은 text만 쓴다
-        texts = [c.text, *texts]
+        texts = [_text_reply(model_text) if model_text else APOLOGY]  # 모델 글은 그대로 보이지 않는다(지적 대꾸·내부 규칙이 샜다)
+    if done and out.get("basis"):
+        texts = [out["basis"], *texts]
+    if orch is not None:  # 다른 Agent는 답했는데 실패·cannot인 부분(12-06)
+        part_notes += ["일부 질문: " + CANNOT_TEXT.get(w, CANNOT_TEXT["unclear"]) for w in orch.part_cannot] + ([PART_DOWN] if orch.part_errors else [])
+        if orch.part_dropped and done and PART_FAIL not in part_notes:  # 자기 분야 밖 도구라 뺀 호출(12-06)
+            part_notes.append(PART_FAIL)
+    if not done and chain_failed and out["status"] in ("ok", "apology"):  # 연계만 물었고 실패: 묶어서 사과 한 번
+        out["status"], texts = "apology", [CHAIN_FAIL]
+    elif chain_failed:
+        part_notes.append(CHAIN_FAIL)
+    texts = _one_footer(_no_repeated_title(texts))  # 같은 제목(NOx·SOx 두 결과)은 한 번, 기준 시각이 같으면 끝에 한 번만
+    if done and part_notes and out["status"] in ("ok", "partial"):
+        notes = list(dict.fromkeys(part_notes))
+        tail = [texts.pop()] if texts and _FOOT.search("\n" + texts[-1]) else []
+        texts = [*texts, *notes, *tail]
+    if out["status"] == "ok" and done:  # 꼬리물기 카드 1장(카드 경로와 같은 규칙). 12-04 점검: 자유 입력 답에는 다음 카드가 없었다
+        first = next(iter(done.values()))
+        sox = id(first) in no_poll and not _POLL_SAID.search(g.text)  # 사용자가 물질을 말했으면(모델이 칸을 비웠어도) SOx를 권하지 않는다
+        out["next"] = (_sox_next(first) if sox else None) or _next_card(first, db)
     final = "\n\n".join(t for t in texts if t)
     if not done and (leaks_prompt(final, SYSTEM) or (orch is not None and any(leaks_prompt(final, r) for r in _orch_rules()))):
         tr.add("code", "출력 검사", "시스템 프롬프트를 옮긴 글을 막았습니다")
@@ -511,6 +741,50 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     return out
 
 
+_FOOT = re.compile(r"\n(\d{4}-\d{2}-\d{2} \d{2}:\d{2} (?:측정분|판정) 기준[^\n]*)$")
+
+
+def _no_repeated_title(texts: list[str]) -> list[str]:
+    """바로 앞 결과와 제목(첫 줄)이 같으면 뒤 결과의 제목을 뗀다(물질 둘을 보여 줄 때 같은 굴뚝 이름이 두 번 나왔다, 12-05)."""
+    out: list[str] = []
+    prev = None
+    for t in texts:
+        head, _, rest = t.partition("\n")
+        out.append(rest if rest and head == prev else t)
+        prev = head
+    return out
+
+
+def _one_footer(texts: list[str]) -> list[str]:
+    """결과마다 붙는 기준 시각 줄이 모두 같으면 각 결과에서 떼고 끝에 한 번(12-05: 같은 시각이 답마다 되풀이됐다)."""
+    feet = [m.group(1) if (m := _FOOT.search(t)) else None for t in texts]
+    got = [f for f in feet if f]
+    if len(got) < 2 or len(set(got)) != 1:
+        return texts
+    return [_FOOT.sub("", t) if f else t for t, f in zip(texts, feet, strict=True)] + [got[0]]
+
+
+# 물질을 말하지 않았을 때 SOx 꼬리 질문을 주지 않는 도구(판정·예측은 물질 없이 모두를 보고, 리포트는 원래 둘 다)
+_POLL_SAID = re.compile(r"nox|sox|질소|황산|아황산", re.I)  # 물질 이름(정해진 낱말 목록)
+NO_SOX_NEXT = frozenset({"decision_status", "forecast", "period_report", "month_card", "search_law", "request_form"})
+
+
+def _sox_next(res: ToolResult) -> dict | None:
+    """물질을 말하지 않아 NOx로 답한 결과의 꼬리 질문: 같은 조건으로 SOx(카드 경로와 같은 모양, 모델 호출 없음). 만들 수 없으면 None."""
+    plan = getattr(res, "_plan", None)
+    if not plan or res.status not in ("ok", "empty"):
+        return None
+    try:
+        from app.tools import catalog as cat_
+
+        prep = cat_.prepare(_card_plan(plan["tool"], {**plan["args"], "pollutant": "sox"}))
+        if prep.status != "ok":
+            return None
+        return {"title": "같은 조건으로 SOx 보기", "reason": "물질을 말하지 않아 NOx로 답했습니다", "plan": {"card": prep.card, "args": prep.card_args, "version": cat_.load().version}, "key": prep.key}
+    except Exception:  # noqa: BLE001 꼬리 질문은 덤이다
+        return None
+
+
 def _known_args(known: Any, missing: list[str], card: str = "") -> dict[str, Any]:
     """request_form의 known(질문에서 사용자가 말한 값)을 폼 미리 채우기로. 아는 칸 이름의 단순 값만 받고, 빈 칸으로 물을 칸은 뺀다.
     화면은 이 값을 '고정'으로 보여 주고 빈 칸만 입력받는다."""
@@ -537,17 +811,20 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
         if card == "decision_status":  # 도구 이름 → 화면 카드(spec 324): 근거 보기는 '경고 원인', 아니면 'AI 판정 상태'
             card = "alert_cause" if str((args.get("known") or {}).get("view") or "") == "cause" else "decision"
         tr.add("card", "폼 요청", f"{card} · 비어 있는 칸: {', '.join(missing) or '-'}")
-        out["form"] = {"card": card, "args": _known_args(args.get("known"), missing, card), "missing": missing, "message": "아래 폼에서 빈 칸을 채워 주십시오."}
+        from app.orch.prompts import TOOL_DOMAIN
+
+        is_tool = str(args.get("card") or "") in TOOL_DOMAIN  # 부를 수 있는 도구인데 폼을 열었다 = 대상을 몰랐다
+        out["form"] = {"card": card, "args": _known_args(args.get("known"), missing, card), "missing": missing, "message": FORM_SORRY if is_tool else FORM_FILL}
         return None
     if tool == "search_law":
         return _search_law(args, tr, docs, guardrail, question)
-    if tool not in HANDLERS:
+    if tool not in TOOLS:  # 카드 전용 도구도 Agent가 부른다(2026-12-05)
         tr.add("code", "도구 실행", f"모르는 도구 {tool}")
         return ToolResult(tool, "error", notices=["지원하지 않는 도구입니다."])
     plan = _to_plan(tool, args)
     scope = plan["args"].get("scope")
     no_name = scope in ("stack_named", "site_named") and not str(plan["args"].get("name") or "").strip()
-    exact = targets.pin(plan["args"], targets.Known.build(ctx.db, inp.history, inp.prev_target, inp.shown_targets))  # 모델에게 보인 이름이면 그 id로(해석 없이)
+    exact = targets.pin(plan["args"], targets.Known.build(ctx.db, _turns(inp), inp.prev_target, inp.shown_targets))  # 모델에게 보인 이름이면 그 id로(해석 없이)
     if exact:
         if out["plan"] is None:  # 기록에는 실제로 실행한 대상(id)을 남긴다: 다음 턴의 [직전 대상]이 이름 해석 없이 이어진다
             out["plan"] = {"card": tool, "args": dict(plan["args"])}
@@ -556,7 +833,7 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
     if no_name or scope in ("stack_selected", "site_selected"):
         tr.add("card", "폼 요청", f"{tool} · 대상 이름이 없음")
         prefill = {k: v for k, v in args.items() if k not in ("scope", "name") and v not in (None, "")}
-        out["form"] = {"card": tool, "args": prefill, "missing": ["name"], "message": "굴뚝이나 사업장 이름을 알려 주시거나, 아래 폼에서 대상을 골라 주십시오."}
+        out["form"] = {"card": tool, "args": prefill, "missing": ["name"], "message": FORM_SORRY}
         return None
     t = time.perf_counter()
     try:
@@ -641,12 +918,13 @@ def run_law_card(card: str, args: dict[str, Any], docs: DocSearch | None, guardr
 def _search_law(args: dict[str, Any], tr: Trace, docs: DocSearch | None, guardrail: Guardrail | None, question: str) -> ToolResult:
     """법령·문서 검색. 지식 기반(현행만)에서 찾아 근거 조각만으로 요약하고, 숫자·인용을 코드가 확인한다. 꺼져 있으면 요청만 기록한다."""
     q, pol = str(args.get("query") or ""), args.get("pollutant")
-    tr.add("card", "법령 검색 요청", f"검색어 '{q}'" + (f" · 물질 {pol}" if pol else ""))
+    picked = [str(d) for d in (args.get("docs") or []) if isinstance(d, str)][:3]  # 법령 Agent가 고른 문서(12-06)
+    tr.add("card", "법령 검색 요청", f"검색어 '{q}'" + (f" · 물질 {pol}" if pol else "") + (f" · 문서 {', '.join(picked)}" if picked else ""))
     if docs is None:
         tr.add("card", "문서 검색", "건너뜀(지식 기반에 연결되지 않음 — 서버에서 자동으로 켜짐)")
         return ToolResult("search_law", "unsupported", title="법령 검색", notices=[f"법령 검색은 이 환경에서 아직 연결되지 않았습니다. 요청은 기록했습니다: '{q}'"])
     try:
-        ans = docs.search(q, pol, question)
+        ans = docs.search(q, pol, question, docs=picked) if picked else docs.search(q, pol, question)
     except Exception as e:  # noqa: BLE001 권한·시간 초과·지식 기반 오류
         tr.add("db", "문서 검색", f"실패({type(e).__name__})")
         return ToolResult("search_law", "error", title="법령 검색", summary={"retrieved": True, "status": "error"}, notices=["법령 검색에 실패했습니다. 잠시 뒤 다시 시도해 주십시오."])

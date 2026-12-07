@@ -18,18 +18,66 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from app import law_docs
 from app import rag_query as rq
 
 log = logging.getLogger("agent")
 
 SSM_KB_ID = "/tms/app/config/rag-knowledge-base-id"
 CURRENT = ["현행"]  # 구판을 피한다
-TOP = 5
+TOP = 4  # 근거 조각 수(12-06: 5 → 4. 상위 조각이 최대 1,500토큰이라 입력이 크다)
 FETCH = 10  # 문서를 지목하지 않은 질문은 10개를 받아 문서별로 골고루 5개를 쓴다(아래 diversify_hits)
 POLLUTANT_KO = {"nox": "질소산화물", "sox": "황산화물", "dust": "먼지", "hcl": "염화수소", "hf": "불화수소", "nh3": "암모니아", "co": "일산화탄소"}
 DIVERSIFY = os.environ.get("DOCS_DIVERSIFY", "0") == "1"  # 기본 꺼짐. 1이면 켠다. 요약 품질 비교(2026-11-27, 질문 10개)에서 정답 문서 포함은 늘었지만 요약이 더 좋아진다는 근거가 없어(3/10 악화) 켜지 않는다.
 PER_DOC = int(os.environ.get("DOCS_DIVERSIFY_PER_DOC", "1"))  # 문서별로 앞에서 몇 개까지 먼저 쓰는지(1: 가장 고르게, 2: 덜 바꿈)
 _NUMTOK = re.compile(r"\d+(?:[.,]\d+)*")
+# 사용자 말 → 법령이 쓰는 말(12-06 검색 시험: 20문항 기대 문서 19→22/32). 정해진 낱말 목록이며, 문서 고르기(docs)와 함께 쓴다.
+LAW_TERMS = [
+    (r"처벌|벌금|벌칙|불이익|제재", "행정처분 과태료 벌칙 개선명령 조업정지"),
+    (r"영업\s*정지|문\s*닫", "조업정지 행정처분기준"),
+    (r"넘으면|넘었|넘어|초과", "배출허용기준 초과"),
+    (r"고장", "측정기기 고장 방치"),
+    (r"검사|점검|교정", "정도검사 운영관리기준"),
+    (r"보관|기록", "전산기록 보존"),
+    (r"안\s*보내|전송", "측정자료 전송"),
+    (r"이상하|틀린|엉뚱", "무효자료 대체자료"),
+]
+# 무엇을 묻는지(숫자가 든 조각을 앞으로)
+ASK_TERMS = [(r"몇\s*번|몇\s*회|횟수", "위반횟수"), (r"몇\s*(년|개월|일)|기간|보관|보존", "보존기간"), (r"얼마", "금액 부과기준"), (r"언제까지|기한", "기한")]
+
+
+def search_text(query: str, question: str = "", pollutant: str | None = None) -> str:
+    """검색어 = 모델이 쓴 말 + 사용자 질문 + 법령 용어 + 묻는 것(횟수·기간·금액·기한). 사용자 질문의 상황 말이 모델 검색어에서 빠지는 일을 막는다(12-06)."""
+    said = f"{query} {question}".strip()
+    add = [t for rx, t in LAW_TERMS + ASK_TERMS if re.search(rx, said)]
+    return " ".join(dict.fromkeys(x for x in (query, question if question and question not in query else "", POLLUTANT_KO.get(pollutant or "", ""), *add) if x))
+
+
+class DocTarget(rq.Target):
+    """법령 Agent가 고른 문서 하나(doc_id로 거른다). rag_query의 지목(Target)과 같은 모양이라 retrieve에 그대로 넘긴다."""
+
+    def __init__(self, doc_id: str) -> None:
+        super().__init__(None, doc_id)
+
+    def filter(self) -> dict:
+        return {"equals": {"key": "doc_id", "value": self.part}}
+
+    def label(self) -> str:
+        return self.part
+
+
+# 질문에 답하는 요약(12-06): 근거를 정리하지 말고 질문에 답한다. 장식 없이 문장으로. 근거 밖은 단정하지 않는다
+ANSWER_PROMPT = """너는 굴뚝 원격감시(TMS)·대기환경 법령 안내 도우미다. 아래 [근거]로 [질문]에 답한다.
+
+답하는 법:
+- 첫 문장은 질문에 대한 직접 답이다(무엇을 받는지·해야 하는지·얼마·언제·어떻게 처리되는지). 근거를 소개하거나 '찾지 못했다'로 시작하지 않는다.
+- 다음 2~4문장에 그 답을 받치는 조건·절차·예외를 쓴다. 질문과 관련 없는 근거 항목(다른 위반 유형·다른 대상·다른 물질)은 쓰지 않는다.
+- 제목·목록 기호·굵은 글씨·구분선을 쓰지 않는다. 문장으로만 쓴다.
+- 각 문장 끝에 근거 번호를 [1]처럼 붙인다. 번호는 [근거]의 번호 그대로. 출처 목록은 쓰지 않는다(시스템이 붙인다).
+- 근거에 없는 숫자·조문은 만들지 않는다. 근거에 없는 것을 '없다'고 단정하지 않는다. 질문의 일부가 근거에 없으면 마지막 한 문장으로 '찾은 근거에서는 확인되지 않는다'고만 쓴다.
+- 같은 번호의 별표라도 법령(시행령·시행규칙·고시)이 다르면 다른 문서다. 효력이 '구판'인 근거는 '구판 업무편람에 따르면'이라고 밝힌다.
+- 머리말 주의에 '부과금 숫자 인용 금지'가 있으면 그 근거의 금액·지수 숫자는 쓰지 않는다."""
+ANSWER_MAX_TOKENS = 600
 _CITE = re.compile(r"\[(\d+)\]")
 
 
@@ -86,8 +134,19 @@ def _rows(hits: list[rq.Hit]) -> list[dict[str, Any]]:
     out = []
     for h in hits:
         body = " ".join(h.text.split())
-        out.append({"n": h.rank, "source": h.cite(), "pages": h.pages, "excerpt": body[:160] + ("…" if len(body) > 160 else "")})
+        out.append({"n": h.rank, "source": h.cite(), "pages": h.pages, "excerpt": body[:160] + ("…" if len(body) > 160 else ""), "url": law_docs.link(h.meta.get("doc_id"))})
     return out
+
+
+def _answer(br: Any, result: rq.Result, model: str | None = None) -> dict:
+    """질문에 답하는 요약 한 번(rag_query.answer와 같은 모양, 지시문만 ANSWER_PROMPT). 반환: text·model·tokens_in·tokens_out."""
+    mid = rq.resolve_model(model)
+    resp = br.converse(modelId=mid, system=[{"text": ANSWER_PROMPT}],
+                       messages=[{"role": "user", "content": [{"text": f"[근거]\n{rq.context_block(result.hits)}\n\n[질문]\n{result.question}"}]}],
+                       inferenceConfig={"maxTokens": ANSWER_MAX_TOKENS, "temperature": 0})
+    text = rq._TRAILING_SOURCES.sub("", "".join(c.get("text", "") for c in resp["output"]["message"]["content"]))
+    usage = resp.get("usage", {})
+    return {"text": text, "model": mid, "tokens_in": usage.get("inputTokens", 0), "tokens_out": usage.get("outputTokens", 0)}
 
 
 class DocSearch:
@@ -96,14 +155,20 @@ class DocSearch:
     def __init__(self, rt: Any, br: Any, kb_id: str, model: str | None = None, top: int = TOP) -> None:
         self.rt, self.br, self.kb_id, self.model, self.top = rt, br, kb_id, model, top
 
-    def search(self, query: str, pollutant: str | None = None, question: str = "") -> DocAnswer:
+    def search(self, query: str, pollutant: str | None = None, question: str = "", docs: list[str] | None = None) -> DocAnswer:
+        """docs: 법령 Agent가 [문서 목록]에서 고른 문서 id(최대 3). 있으면 그 문서들 안에서 먼저 찾는다(12-06)."""
         t0 = time.perf_counter()
-        text = f"{query} {POLLUTANT_KO.get(pollutant or '', '')}".strip()
-        targets = rq.find_targets(f"{question} {query}")  # "시행령 별표 8"처럼 문서를 지목했는지
+        text = search_text(query, question, pollutant)
+        known = set(law_docs.ids())
+        picked = [DocTarget(d) for d in (docs or []) if d in known][:3]
+        targets = picked or rq.find_targets(f"{question} {query}")  # 고른 문서가 없으면 질문이 "시행령 별표 8"처럼 지목했는지
         spread = not targets and DIVERSIFY  # 문서를 지목했으면 그 문서의 조각을 그대로 쓴다
         res = rq.retrieve(self.rt, self.kb_id, text, top=FETCH if spread else self.top, statuses=CURRENT, targets=targets)
         if spread:
             res.hits = diversify_hits(res.hits, keep=self.top, per_doc=PER_DOC)
+        res.hits = res.hits[: self.top]  # 지목 줄이 여럿이면 retrieve가 더 많이 돌려준다
+        for n, h in enumerate(res.hits, start=1):
+            h.rank = n
         ans = DocAnswer("empty", n_hits=len(res.hits))
         if not res.hits:
             ans.notes.append("현행 법령·고시에서 관련 근거를 찾지 못했습니다.")
@@ -125,7 +190,7 @@ class DocSearch:
     def _summarize(self, res: rq.Result, ans: DocAnswer, t0: float) -> DocAnswer:
         """근거 조각 → 요약 → 숫자·인용 번호를 근거에서 확인(못 하면 요약을 버리고 근거만)."""
         ans.rows, ans.context = _rows(res.hits), rq.context_block(res.hits)
-        out = rq.answer(self.br, res, self.model)
+        out = _answer(self.br, res, self.model)
         ans.summary, ans.model, ans.tokens_in, ans.tokens_out = out["text"].strip(), out["model"], out["tokens_in"], out["tokens_out"]
         bad_n, bad_c = unsupported_numbers(ans.summary, ans.context), bad_citations(ans.summary, len(res.hits))
         if bad_n or bad_c:
@@ -145,7 +210,7 @@ def compose_text(ans: DocAnswer, query: str) -> str:
     lines = [ans.summary] if ans.summary else [*ans.notes]
     lines.append("근거:")
     for r in ans.rows:
-        lines.append(f"[{r['n']}] {r['source']}" + (f" · 쪽 {r['pages']}" if r["pages"] else ""))
+        lines.append(f"[{r['n']}] {r['source']}" + (f" · 쪽 {r['pages']}" if r["pages"] else "") + (f" · 원문 {r['url']}" if r.get("url") else ""))
     return "\n".join(lines)
 
 
