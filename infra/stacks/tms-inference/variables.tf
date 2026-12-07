@@ -80,13 +80,17 @@ variable "model_slots" {
   # 2026-12-02 nox_clf 교체: N5.1-C (V5.1 CatBoost, K-TMS 실측만 학습, 임계 0.499). 추론 코드 v2(CatBoost 지원)·이미지 cb 필요. 운영 채택은 E와 정함
   # 2026-12-04 6슬롯(E 선정): 분류 N5.2-C·S5.1-C(CatBoost, S5.1-C는 sox-partial-v2 부분 이력), 직접 회귀 N6.3-R·S6.3-R(CatBoost),
   #                       변화량 회귀 N6.2-R·S6.2-R(LightGBM, 출력 + ratio_pct). 회귀 4개는 시험용. 추론 코드 v3·이미지 lgbm 필요
+  # 2026-12-07 최종 운영(E #122·#123, 판정 규칙 v2): 분류 N5.2-C·S5.1-C, 대표 회귀 N6.2-R(nox_delta_reg)·S6.3-R(sox_reg).
+  #                       N6.3-R(nox_reg)·S6.2-R(sox_delta_reg)은 끈다(엔드포인트 삭제). 학습 산출물은 그대로 둔다:
+  #                       N6.3-R e-ml-training-6/N6.3-R/output/633227301491/…-2026-12-04-02-06-10-855/output/model.tar.gz
+  #                       S6.2-R e-ml-training-6/S6.2-R/output/27adb43f6c6d/…-2026-12-04-01-41-39-740/output/model.tar.gz
   default = {
     nox_clf       = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-5/CatBoost/N5.2-C/98197efd0fe2/e-ml-v5-2-n5-2-c-98197efd0fe2-2026-12-02-05-52-09-122/output/model.tar.gz"
     sox_clf       = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-5/CatBoost/S5.1-C/02cca9e1d019/e-ml-v5-1-s5-1-c-02cca9e1d019-2026-12-02-04-40-38-312/output/model.tar.gz"
-    nox_reg       = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-6/N6.3-R/output/633227301491/e-ml-reg-cat-n6-3-r-633227301491-2026-12-04-02-06-10-855/output/model.tar.gz"
+    nox_reg       = "" # 2026-12-07 끔(N6.3-R)
     sox_reg       = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-6/S6.3-R/output/68599bfc6997/e-ml-reg-cat-s6-3-r-68599bfc6997-2026-12-04-02-07-49-847/output/model.tar.gz"
     nox_delta_reg = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-6/N6.2-R/output/81555470b594/e-ml-reg-lgbm-n6-2-r-81555470b594-2026-12-04-01-40-43-420/output/model.tar.gz"
-    sox_delta_reg = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-6/S6.2-R/output/27adb43f6c6d/e-ml-reg-lgbm-s6-2-r-27adb43f6c6d-2026-12-04-01-41-39-740/output/model.tar.gz"
+    sox_delta_reg = "" # 2026-12-07 끔(S6.2-R)
   }
 }
 
