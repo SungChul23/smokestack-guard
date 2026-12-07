@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
 import json
 import math
 import re
@@ -38,6 +39,46 @@ SYSTEM = """당신은 굴뚝 TMS 운영 리포트 PDF의 'AI 요약' 상자를 �
 - 굴뚝이 여럿이면 [흐름]이 있는 굴뚝 가운데 가장 주의할 곳의 이름을 들어 쓴다. [흐름]이 없으면 기간 전체의 초과·수신률을 짧게 쓴다.
 - 용어: 허용기준(한계값 아님), 수신률(수신율 아님), 기준 대비 %, AI 판정 단계(정상·주의·경고·위험·초과), 60분 안 진입 확률.
 - 법적 위반을 단정하지 않는다. 원인(가동·설비)을 짐작하지 않는다. 마크다운·목록 기호를 쓰지 않는다."""
+
+PROMPT_VER = hashlib.sha256(SYSTEM.encode()).hexdigest()[:12]  # 지시문이 바뀌면 저장한 요약을 쓰지 않는다
+CACHE_DAYS = 30
+
+
+def cache_key(payload: dict, decisions: dict[str, dict], model_id: str) -> str:
+    """같은 리포트인지: 화면이 보낸 숫자·기간 전부 + 굴뚝별 최신 판정(시각·단계·물질) + 모델 + 지시문 판."""
+    sig = sorted((k, str(d.get("measured_at")), str(d.get("stage")), str(d.get("item"))) for k, d in decisions.items())
+    raw = json.dumps({"p": payload, "d": sig, "m": model_id, "v": PROMPT_VER}, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def cache_get(conn: Any, key: str) -> dict | None:
+    """저장한 요약. 표가 없거나(마이그레이션 304 전) 실패하면 None(저장 없이 진행)."""
+    if conn is None:
+        return None
+    from app.conversation_store import _commit, _rollback, _rows
+
+    try:
+        rows = _rows(conn, f"SELECT result FROM app.report_ai_cache WHERE cache_key = %s AND created_at > now() - interval '{CACHE_DAYS} days'", [key])
+        _commit(conn)
+    except Exception:  # noqa: BLE001
+        _rollback(conn)
+        return None
+    return rows[0]["result"] if rows else None
+
+
+def cache_put(conn: Any, key: str, result: dict) -> None:
+    if conn is None:
+        return
+    from psycopg.types.json import Jsonb
+
+    from app.conversation_store import _commit, _rollback, _rows
+
+    try:
+        _rows(conn, "INSERT INTO app.report_ai_cache (cache_key, result) VALUES (%s, %s) "
+                    "ON CONFLICT (cache_key) DO UPDATE SET result = EXCLUDED.result, created_at = now()", [key, Jsonb(result)])
+        _commit(conn)
+    except Exception:  # noqa: BLE001 저장 실패는 답에 영향 없음
+        _rollback(conn)
 
 
 def _n(v: Any) -> str | None:
@@ -292,6 +333,11 @@ def summarize(payload: dict, db: Any, bedrock: Any, model_id: str, now: datetime
     """PDF의 summary.ai 한 덩어리. 실패해도 예측(판정 표)은 채운다."""
     keys = [str(r.get("stack_key")) for r in (payload.get("rows") or []) if r.get("stack_key")]
     dec = latest_decisions(db, keys)
+    conn = getattr(db, "conn", None)
+    key = cache_key(payload, dec, model_id)
+    hit = cache_get(conn, key)
+    if hit and hit.get("status") == "ok":  # 같은 리포트를 다시 뽑음: 저장한 요약(모델 호출 없음, 12-07)
+        return {**hit, "cached": True, "_facts_chars": 0}
     start, end = _dt(payload.get("period_start")), _dt(payload.get("period_end"))
     flows: dict = {}
     if start and end:
@@ -328,4 +374,6 @@ def summarize(payload: dict, db: Any, bedrock: Any, model_id: str, now: datetime
     bad = unknown_numbers(summary, src)
     if not summary or bad:
         return {**base, "status": "failed", "summary": "", "error": "숫자 확인 실패" if bad else "빈 요약", "_bad": bad}
-    return {**base, "status": "ok", "summary": summary, "error": ""}
+    out = {**base, "status": "ok", "summary": summary, "error": ""}
+    cache_put(conn, key, {k: v for k, v in out.items() if not k.startswith("_")})
+    return out

@@ -20,7 +20,7 @@ def _clean_ml(request):
     yield
     if "pgdb" in request.fixturenames:
         c = request.getfixturevalue("pgdb").conn
-        for table in ("ml.explanation", "ml.prediction", "ml.decision", "ml.alert_sent", "ml.run"):
+        for table in ("ml.explanation", "ml.prediction", "ml.decision", "ml.alert_sent", "ml.run", "app.report_ai_cache"):
             c.execute(f"DELETE FROM {table}")
 
 
@@ -148,4 +148,28 @@ def test_without_period_it_falls_back_to_card_numbers(pgdb):
     m = Model(json.dumps({"summary": "초과 2칸입니다."}, ensure_ascii=False))
     summarize(p, pgdb, m, "m", NOW)
     assert "[흐름]" not in m.calls[0]["messages"][0]["content"][0]["text"]
+
+
+def test_same_report_twice_reuses_the_saved_summary(pgdb):
+    """12-07: PDF를 다시 뽑을 때마다 모델을 불렀다 → 같은 리포트·같은 판정이면 저장한 요약(호출 없음)."""
+    _seed(pgdb, at=T)
+    m = Model(json.dumps({"summary": "가나에너지(주) 굴뚝 1은 NOx 초과 2칸입니다."}, ensure_ascii=False))
+    first = summarize(payload(), pgdb, m, "m", NOW)
+    again = summarize(payload(), pgdb, m, "m", NOW)
+    assert len(m.calls) == 1 and again["cached"] is True and again["summary"] == first["summary"] and again["forecasts"] == {k: dict(v) for k, v in first["forecasts"].items()}
+    other = payload()
+    other["as_of"] = "2026-11-12T12:00:00"  # 진행 중 기간에 자료가 더 들어옴 → 다른 리포트
+    summarize(other, pgdb, m, "m", NOW)
+    assert len(m.calls) == 2
+
+
+def test_a_new_judgment_or_a_failed_summary_is_not_reused(pgdb):
+    _seed(pgdb, at=T)
+    bad = Model(json.dumps({"summary": "한계의 77.1%입니다."}))
+    summarize(payload(), pgdb, bad, "m", NOW)
+    good = Model(json.dumps({"summary": "NOx 초과 2칸입니다."}, ensure_ascii=False))
+    assert summarize(payload(), pgdb, good, "m", NOW)["status"] == "ok" and len(good.calls) == 1  # 실패는 저장하지 않는다
+    pgdb.conn.execute("UPDATE ml.decision SET stage = '위험'")
+    summarize(payload(), pgdb, good, "m", NOW)
+    assert len(good.calls) == 2  # 판정이 바뀌면 새로 만든다
 

@@ -366,7 +366,7 @@ def report_ai(req: ReportAiRequest, user: CurrentUser, conn: Annotated[object, D
     out = summarize(req.model_dump(), PsycopgDb(conn), bedrock, _model_id(), _now_kst())
     tok = out.get("_tokens") or {}
     emit("agent_report_ai", sub=sub, status=out["status"], error=out.get("error") or None, n_stacks=len(req.rows), facts_chars=out.get("_facts_chars"),
-         tokens_in=tok.get("in"), tokens_out=tok.get("out"), cost_usd_est=cost_usd_est(tok.get("in", 0), tok.get("out", 0)), bad_numbers=out.get("_bad"),
+         tokens_in=tok.get("in"), tokens_out=tok.get("out"), cost_usd_est=cost_usd_est(tok.get("in", 0), tok.get("out", 0)), bad_numbers=out.get("_bad"), cached=bool(out.get("cached")),
          ms=int((time.perf_counter() - t0) * 1000))
     return {k: v for k, v in out.items() if not k.startswith("_")}
 
