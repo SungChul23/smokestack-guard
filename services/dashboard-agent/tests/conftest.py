@@ -141,6 +141,7 @@ def _no_rate_limit(monkeypatch):
     from app import ratelimit
 
     monkeypatch.setenv("AGENT_RATE_PER_MIN", "0")
+    monkeypatch.setenv("AGENT_COOLDOWN_SEC", "0")  # 욕설·같은 질문 반복 잠깐 멈춤(12-07)도 test_ratelimit.py에서만
     # 운영 기본은 오케스트레이션(spec 326)이다. 단일 경로의 단계·응답 순서를 확인하는 기존 시험은 AGENT_ORCH=0으로 돈다.
     # 오케스트레이션은 test_orch.py가 켜고, 불변 조건은 AGENT_ORCH=1 INV_SEEDS=…로 켜고 돌린다.
     if os.environ.get("AGENT_ORCH") != "1" or not os.environ.get("INV_SEEDS"):

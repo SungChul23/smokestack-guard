@@ -139,7 +139,8 @@ def forecast(db: Db, scope: Scope, item: str, top_n: int, obs_as_of: datetime | 
     cnt = db.query(
         f"""WITH {_SCOPE_STACKS.format(where=where)}
             SELECT count(*) AS n, count(*) FILTER (WHERE d.stage = ANY(%s)) AS n_alert,
-                   count(*) FILTER (WHERE d.entry_prob_60m >= %s) AS n_prob {base}""",
+                   count(*) FILTER (WHERE d.entry_prob_60m >= %s) AS n_prob,
+                   count(*) FILTER (WHERE d.stage = '판단 보류') AS n_hold {base}""",
         [*sp, list(ALERT_STAGES), threshold, t, item],
     )[0]
     rows = db.query(
@@ -152,9 +153,16 @@ def forecast(db: Db, scope: Scope, item: str, top_n: int, obs_as_of: datetime | 
     )
     summary = {"n": cnt["n"], "n_alert": cnt["n_alert"], "n_prob": cnt["n_prob"], "threshold_pct": round(threshold * 100), "top_n": top_n}
     notices = [*_stale_notice(t, obs_as_of), PROB_NOTE]
-    if not rows:
-        return ToolResult(tool, "empty", title=title, summary=summary, meta=meta,
-                          notices=[f"{t:%Y-%m-%d %H:%M} 기준 {scope.label}에 주의 이상이거나 진입 확률이 있는 굴뚝이 없습니다.", *notices])
+    if not rows:  # 비었다고 안전하다는 뜻은 아니다: 판정이 없거나 판단 보류(측정 상태 이상)뿐이면 그렇게 말한다(12-07 감중: 가동중지 굴뚝에 '없습니다')
+        at = f"{t:%Y-%m-%d %H:%M} 기준 {scope.label}"
+        if not cnt["n"]:
+            head = f"{at}에는 AI 판정 결과가 없습니다."
+        elif cnt["n_hold"] == cnt["n"]:
+            head = f"{at}의 판정 {cnt['n']}건이 모두 판단 보류입니다(측정 상태 이상: 점검·가동중지·미수신 등이라 예측하지 않음)."
+        else:
+            hold = f" 판단 보류 {cnt['n_hold']}건(측정 상태 이상)은 예측하지 않았습니다." if cnt["n_hold"] else ""
+            head = f"{at}에 주의 이상이거나 진입 확률이 있는 굴뚝이 없습니다.{hold}"
+        return ToolResult(tool, "empty", title=title, summary={**summary, "n_hold": cnt["n_hold"]}, meta=meta, notices=[head, *notices])
     out = [{"rank": i, "stack_key": r["stack_key"], "subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack": f"{r['display_name']} 굴뚝 {r['stack_code']}", "region": r["region_sido"], "stage": r["stage"],
             "prob_pct": None if r["entry_prob_60m"] is None else round(r["entry_prob_60m"] * 100), "ratio_pct": r["ratio_pct"], "rule": rule_ko(r["rule"])}
            for i, r in enumerate(rows, start=1)]

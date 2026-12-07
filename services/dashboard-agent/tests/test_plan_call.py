@@ -142,6 +142,8 @@ class TestCards:
         r = run(pgdb, "stack_summary", {"scope": "stack_selected", "target": "S1:1", "pollutant": "nox"})
         assert [x["label"] for x in r.rows] == ["지금 값", "오늘 최고", "어제 평균"]
         assert [x["value"] for x in r.rows] == [20.0, 20.0, pytest.approx(21.74, abs=0.01)]
+        today = r.rows[1]  # 오늘 최고는 그 값이 나온 시각도 준다(12-07 운영)
+        assert today["at"] is not None and today["at"].date() == NOW.date() and r.rows[2]["at"] is None
 
     def test_find_and_status_help_need_no_scope(self, pgdb):
         assert run(pgdb, "find", {"query": "마바"}).rows[0]["site_id"] == "S3"
@@ -186,7 +188,9 @@ class TestRender:
         r = run(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "nox", "period": "yesterday", "measure": "mean"})
         text = render(r)
         assert "NOx의 2026-11-11(수) 하루 평균은 21.74 ppm으로 기준 50.00 ppm의 43.5%(기준 이내)입니다. (사용 43건 · 상태 제외 3건 · 행 없음 2건)" in text
-        assert text.endswith("2026-11-12 11:30 측정분 기준") and text.count("니다") == 1  # 한 문장, 시각 줄은 끝맺음 없이(12-05)
+        assert text.count("니다") == 1 and "측정분 기준" not in text  # 한 문장. 끝난 기간(어제)은 기준 시각 줄을 붙이지 않는다(12-07 운영: '어제 값인데 오늘 날짜')
+        now = render(run(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "nox", "period": "today", "measure": "mean"}))
+        assert now.endswith("2026-11-12 11:30 측정분 기준")  # 지금이 들어간 기간은 그대로(시각 줄은 끝맺음 없이, 12-05)
 
     def test_over_limit_sentence(self, pgdb):
         r = run(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "nox", "period": "yesterday", "measure": "peak_time"})
@@ -671,7 +675,8 @@ def test_range_period_whole_days_times_and_limits():
     n = range_period("2026-11-11", "2026-11-12", "22:00", "06:00", now, as_of)  # 자정을 넘는 야간
     assert (n.start, n.end, n.slots, n.label) == (_dt(2026, 11, 11, 22), _dt(2026, 11, 12, 6), 16, "2026-11-11 22:00 ~ 2026-11-12 06:00")
     assert range_period("2026-11-12", "2026-11-12", None, None, now, as_of).end == _dt(2026, 11, 12, 12, 0)  # 아직 오지 않은 칸은 자른다
-    for bad in [("2026-11-11", "2026-11-10", None, None), ("2026-08-01", "2026-11-11", None, None), ("2026-11-11", "2026-11-11", "09:15", None),
+    assert range_period("2026-11-11", "2026-11-11", "09:15", "09:45", now, as_of).start == _dt(2026, 11, 11, 9, 0)  # 30분 칸에 맞춘다(12-07)
+    for bad in [("2026-11-11", "2026-11-10", None, None), ("2026-08-01", "2026-11-11", None, None), ("2026-11-11", "2026-11-11", "25:00", None),
                 ("2026-11-11", "2026-11-11", "24:00", None), ("2026-11-20", "2026-11-21", None, None), ("11월", "2026-11-11", None, None)]:
         with pytest.raises(RangeError):
             range_period(*bad, now, as_of)

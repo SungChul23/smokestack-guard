@@ -47,7 +47,7 @@ class TestPeriod:
         with pytest.raises(PeriodError):
             resolve_period("date", NOW, AS_OF)
         with pytest.raises(PeriodError):
-            resolve_period("last_week", NOW, AS_OF)
+            resolve_period("next_week", NOW, AS_OF)
 
 
 def test_norm_name_drops_corporate_marks():

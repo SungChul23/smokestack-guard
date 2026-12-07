@@ -111,3 +111,52 @@ def test_ask_route_returns_limited_without_model(limits, monkeypatch, pgdb):  # 
         assert body["status"] == "limited" and "초 뒤" in body["text"]
     finally:
         app.dependency_overrides.clear()
+
+
+# ── 잠깐 멈춤(12-07): 욕설 반복 · 같은 질문 공세 ─────────────────
+@pytest.fixture()
+def cooldown(monkeypatch):
+    monkeypatch.delenv("AUTH_DISABLED", raising=False)
+    monkeypatch.setenv("AGENT_RATE_PER_MIN", "0")
+    monkeypatch.setenv("AGENT_RATE_PER_DAY", "0")
+    monkeypatch.setenv("AGENT_COOLDOWN_SEC", "60")
+    ratelimit.reset()
+    yield
+    ratelimit.reset()
+
+
+def test_second_abuse_stops_free_questions_for_a_minute(cooldown):
+    ratelimit.note_abuse("user-a")
+    assert ratelimit.check("user-a", None, NOW, use_db=False, question="어제 NOx") is None  # 한 번은 그대로
+    ratelimit.note_abuse("user-a")
+    msg = ratelimit.check("user-a", None, NOW, use_db=False, question="어제 NOx")
+    assert msg and msg.startswith("욕설이 섞인 질문이 반복되어 잠시 자유 질문을 받지 않습니다.") and "카드로 묻기는 그대로" in msg
+    assert ratelimit.check("user-b", None, NOW, use_db=False, question="어제 NOx") is None  # 다른 사용자는 그대로
+
+
+def test_same_question_third_time_stops(cooldown):
+    for _ in range(2):
+        assert ratelimit.check("user-a", None, NOW, use_db=False, question="지금 초과 몇 개야?") is None
+    assert ratelimit.check("user-a", None, NOW, use_db=False, question="다른 질문") is None
+    msg = ratelimit.check("user-a", None, NOW, use_db=False, question="지금  초과 몇 개야")  # 띄어쓰기·물음표만 다른 같은 질문
+    assert msg and msg.startswith("같은 질문이 짧은 시간에 반복되어")
+    assert ratelimit.check("user-a", None, NOW, use_db=False, question="다른 질문 2") is not None  # 멈춤 동안은 다른 질문도
+
+
+def test_cooldown_off_and_local(cooldown, monkeypatch):
+    for _ in range(3):
+        ratelimit.note_abuse("local-dev")
+        assert ratelimit.check("local-dev", None, NOW, use_db=False, question="같은 말") is None
+    monkeypatch.setenv("AGENT_COOLDOWN_SEC", "0")
+    for _ in range(3):
+        ratelimit.note_abuse("user-c")
+        assert ratelimit.check("user-c", None, NOW, use_db=False, question="같은 말") is None
+
+
+def test_is_abuse():
+    from app.chat import CANNOT_TEXT, is_abuse
+
+    assert is_abuse({"text": CANNOT_TEXT["abuse"], "status": "refused"})
+    assert is_abuse({"status": "blocked", "text": "이 요청은 처리할 수 없습니다.", "trace": {"steps": [{"detail": "차단: CUSTOM_WORDS · 380ms"}]}})
+    assert not is_abuse({"status": "blocked", "text": "x", "trace": {"steps": [{"detail": "차단: prompt_extraction"}]}})
+    assert not is_abuse({"status": "ok", "text": "가나에너지 …"})

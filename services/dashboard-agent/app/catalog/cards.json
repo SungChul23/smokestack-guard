@@ -516,7 +516,7 @@
   ],
 
   "starters": {
-    "$comment": "채팅 첫 화면 카드 후보(카드노출_추천방향 2장). 화면이 위에서부터 조건이 맞는 3장을 고른다. when.picked: 지도에서 굴뚝을 골랐나, when.state: 고른 굴뚝의 상태(high 기준 90% 이상·missing 최근 3시간 값 없음·normal 그 밖), when.hours: [시작, 끝) 브라우저 시각. needs: favorites면 즐겨찾기가 있어야 한다. count: 지도 자료로 센 숫자(카드 실행과 같은 정의: 굴뚝별 최근 24시간 안 마지막 NOx 값의 기준 대비, exceed ≥100·near 90~100). 숫자가 0이면 그 카드를 빼고 다음 후보를 올린다. group이 같은 카드는 한 장만.",
+    "$comment": "채팅 첫 화면 카드 후보(카드노출_추천방향 2장). 화면이 위에서부터 조건이 맞는 3장을 고른다. when.picked: 지도에서 굴뚝을 골랐나, when.state: 고른 굴뚝의 상태(high 기준 90% 이상·missing 최근 3시간 값 없음·normal 그 밖), when.hours: [시작, 끝) 브라우저 시각. needs: favorites면 즐겨찾기가 있어야 한다. count: 지도 자료로 센 숫자(카드 실행과 같은 정의: 굴뚝별 최근 3시간 안 마지막 NOx 값의 기준 대비(12-07: 24시간 → 3시간, 지도 공지와 같게), exceed ≥100·near 90~100). 숫자가 0이면 그 카드를 빼고 다음 후보를 올린다. group이 같은 카드는 한 장만.",
     "list": [
       { "id": "s_overnight", "title": "밤사이 바뀐 곳", "hint": "즐겨찾기 · 어제 18시 이후", "card": "overnight", "args": { "scope": "favorites", "pollutant": "nox", "since": "evening" }, "when": { "picked": false, "hours": [6, 10] }, "needs": "favorites" },
       { "id": "s_exceed_now", "title": "지금 초과", "hint": "전국 · NOx · 최근 값", "card": "attention", "args": { "scope": "national", "pollutant": "nox", "condition": "exceed", "period": "latest" }, "when": { "picked": false }, "count": "exceed", "group": "now" },

@@ -13,14 +13,16 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.tools.core import stack_label, target_of
 
 
 def norm(name: Any) -> str:
-    """이름 비교용(띄어쓰기 무시)."""
-    return "".join(str(name or "").split())
+    """이름 비교용(띄어쓰기 무시). '사업장 N번 굴뚝'은 정식 이름 '사업장 굴뚝 N'과 같게 본다(12-07: 화면 입력칸 미리 쓰기를 'N번 굴뚝' 꼴로)."""
+    t = "".join(str(name or "").split())
+    return re.sub(r"(\d{1,3}(?:-\d{1,2})?)번굴뚝$", r"굴뚝\1", t)
 
 
 def _site_name(db: Any, site_id: str) -> str:

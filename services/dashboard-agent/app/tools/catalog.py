@@ -296,7 +296,7 @@ def _holds(op: str, v: Any) -> bool:
     raise ValueError(f"모르는 조건: {op}")
 
 
-_PERIOD_WORD = {"latest": "지금", "today": "오늘", "yesterday": "어제", "h24": "24시간", "h72": "3일", "week": "지난 7일", "month": "이번 달", "last_month": "지난달"}
+_PERIOD_WORD = {"latest": "지금", "today": "오늘", "yesterday": "어제", "h24": "24시간", "h72": "3일", "week": "지난 7일", "this_week": "이번 주", "last_week": "지난주", "month": "이번 달", "last_month": "지난달"}
 
 
 def _period_word(args: dict) -> str:

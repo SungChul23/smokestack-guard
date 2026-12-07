@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 from datetime import datetime
 
-from app.tools.core import ToolResult
+from app.tools.core import LATEST_HOURS, ToolResult
 
 _WORD = {"mean": "평균", "max": "최댓값", "min": "최솟값", "median": "중앙값", "stddev": "표준편차"}
 
@@ -25,7 +25,7 @@ def _rank_head(r: ToolResult) -> str:
     if top.get("score") is None:
         return ""
     s = r.summary
-    word = {"max": "최댓값", "mean": "평균", "min": "최솟값"}.get(s.get("measure"), "값")
+    word = {"max": "최댓값", "mean": "평균", "min": "최솟값", "last": "지금 값"}.get(s.get("measure"), "값")
     if s.get("unit") == "%":
         return f"1위는 {top['subject']}{_ro(top['subject'])} 기준 대비 {word} {_n(top['score'], 1)}%입니다."
     pct = f"(허용기준의 {_n(100 * top['score'] / top['limit_value'], 1)}%)" if top.get("limit_value") else ""
@@ -50,6 +50,8 @@ def _footer(r: ToolResult) -> str:
         return ""
     if r.tool in ("decision_status", "forecast"):  # AI 판정은 최신 측정보다 늦을 수 있어 '측정분'과 구분한다(spec 324)
         return f"{_t(r.meta.as_of)} 판정 기준(측정값 조회와 시각이 다를 수 있음)"
+    if r.tool not in ("month_card", "complaint") and r.meta.end is not None and r.meta.end <= r.meta.as_of:  # 끝난 기간(리포트·민원 자료는 기준 시각을 늘 적는다, spec 322 FR-3)(어제·날짜·지난주·지난달): 본문에 기간이 있고, 오늘 시각이 붙으면 '어제 값인데 오늘?'으로 읽힌다(12-07 운영)
+        return ""
     return f"{_t(r.meta.as_of)} 측정분 기준"
 
 
@@ -77,7 +79,8 @@ def _value_lines(r: ToolResult) -> list[str]:
         why = ", ".join(f"{x['reason']} {x['n']}칸" for x in s.get("excluded_reasons", []))
         from app.tools.catalog import josa
 
-        return [f"{item}의 {period}{josa(period, '은는')} 정상 숫자 관측이 없어 값을 계산하지 못했습니다." + (f" (상태: {why})" if why else "")]  # '하루는'(12-05)
+        what = "값" if measure in (None, "last") else {**_WORD, "ratio": "기준 대비 비율", "peak_time": "가장 높았던 시각"}.get(measure, "값")  # 물은 값을 말한다(12-07 감중)
+        return [f"{item}의 {period}{josa(period, '은는')} 정상 숫자 관측이 없어 {what}{josa(what, '을를')} 계산하지 못했습니다." + (f" (상태: {why})" if why else "")]  # '하루는'(12-05)
     if measure == "last":
         return [f"{item}의 가장 최근 정상 값은 {_n(s['value'])} ppm{_standard(s)}입니다.{_at(r, s.get('at'))}"]
     if measure == "ratio":
@@ -280,6 +283,9 @@ def _empty_why(x: dict) -> str:
     return "·".join(f"{k} {x[f]}" for f, k in _EMPTY_WHY if x.get(f))
 
 
+_EMPTY_LABEL = {"stopped": "가동중지", "no_signal": "미수신", "no_row": "수신 기록 없음"}
+
+
 def _empty_lines(r: ToolResult) -> list[str]:
     """빈 칸 현황(12-06): 몇 칸·어떤 이유·끝까지 이어진 빈 구간이 언제부터·마지막 정상. 모두 조회 결과의 사실."""
     s = r.summary
@@ -294,6 +300,22 @@ def _empty_lines(r: ToolResult) -> list[str]:
         runs = s.get("runs") or []
         run_txt = (" 빈 구간: " + ", ".join(f"{_t(g['from'])}부터 {_dur(g['minutes'])} {g['reason']}" for g in runs[:3]) + (f" 외 {len(runs) - 3}개" if len(runs) > 3 else "") + ".") if runs else ""
         return [f"{s['expected_slots']}칸 중 {x['n_empty']}칸이 비었습니다({_empty_why(x)}).{since}{last}{run_txt}"]
+    if s["focus"] == "breaks":  # 끊김(12-07 결정): 끊김 잦은 순 + 기간 내내 값 없음 + 빈 칸 많은 곳
+        when = r.meta.period_label or "이 기간"
+        out = []
+        if r.rows:
+            top = r.rows[0]
+            out.append(f"{when} 값이 들어오다 끊긴 횟수가 가장 많은 곳은 {top['subject']} {top['n_breaks']}번(빈 칸 {top['n_empty']}칸)입니다. "
+                       f"(끊김이 있던 굴뚝 {s['n_matched']}곳 · 끊김 = 정상 값 다음 칸이 빈 칸, 표 {len(r.rows)}곳)")
+        else:
+            out.append(f"{when} 값이 들어오다 끊긴 굴뚝은 없습니다.")
+        if s.get("n_never"):
+            more = f" 외 {s['n_never'] - len(s['never'])}곳" if s["n_never"] > len(s["never"]) else ""
+            out.append(f"기간 내내 값이 하나도 없던 굴뚝은 {s['n_never']}곳입니다: {', '.join(s['never'])}{more}.")
+        if s.get("most_empty"):
+            out.append("빈 칸이 가장 많은 곳(값이 있던 굴뚝 중): " + " · ".join(
+                f"{x['subject']} {x['n_empty']}칸" + (f"({', '.join(f'{_EMPTY_LABEL[k]} {v}' for k, v in x['why'].items())})" if x["why"] else "") for x in s["most_empty"]) + ".")
+        return out
     what = "빈 칸" if s["focus"] == "empty" else s["focus_label"]
     if not r.rows:
         return [f"굴뚝 {s['n_stacks']}곳 중 {what}이 있는 곳은 없습니다. (굴뚝마다 {s['expected_slots']}칸)"]
@@ -330,7 +352,7 @@ def _limit_lines(r: ToolResult) -> list[str]:
         none = {"now": f"지금 {word} 굴뚝은 없습니다.", "any": f"{when}에 {word} 굴뚝은 없습니다.", "count": f"{when}에 기준을 넘은 적이 있는 굴뚝은 없습니다.",
                 "duration": f"{when}에 기준을 넘은 적이 있는 굴뚝은 없습니다.", "new": f"{when}에 새로 기준을 넘은 굴뚝은 없습니다."}[look]
         return [f"{none} {rep}"]
-    x = r.rows[0]
+    x = s.get("top") or r.rows[0]  # 사업장별로 묶은 표면 맨 앞 굴뚝은 summary.top(12-07)
     if look == "now":
         since = f", {_t(x['exceeding_since'])}부터 넘은 상태가 이어집니다" if x.get("exceeding_since") else ""
         head = f"지금 {word} 굴뚝은 {s['n_matched']}곳입니다. 가장 높은 곳은 {x['subject']} {_n(x['latest_ratio_pct'], 1)}%({_t(x['latest_at'])}){since}."
@@ -343,6 +365,8 @@ def _limit_lines(r: ToolResult) -> list[str]:
     else:
         before = f"직전 {_n(x['before_ratio_pct'], 1)}%" if x["before_ratio_pct"] is not None else "직전 값 없음"
         head = f"{when}에 새로 기준을 넘은 굴뚝은 {s['n_matched']}곳입니다. 먼저 넘은 곳은 {x['subject']}({before} → {_t(x['first_exceed_at'])}에 넘음)입니다."
+    if s.get("group_by") == "site":  # 표는 사업장별(12-07)
+        head += f" 사업장으로는 {s['n_sites_matched']}곳이고, 표는 사업장마다 해당한 굴뚝 번호만 적었습니다."
     return [head, rep]
 
 
@@ -373,7 +397,7 @@ def render(r: ToolResult) -> str:
             lines += _value_lines(r)
     elif r.tool == "list_by_condition":
         what = "허용기준을 넘은" if s["condition"] == "exceed" else f"기준의 {int(s['threshold'])}% 이상 100% 미만인"
-        basis = ", 굴뚝마다 최근 24시간 안 가장 최근 정상 값" if s.get("basis") == "latest" else ""
+        basis = f", 굴뚝마다 최근 {LATEST_HOURS}시간 안 가장 최근 정상 값" if s.get("basis") == "latest" else ""
         if r.status == "empty":
             lines.append("이 범위·기간에는 정상 숫자 관측이 있는 굴뚝이 없습니다.")
         elif s["n_listed"] == 0:
@@ -426,6 +450,35 @@ def render(r: ToolResult) -> str:
         if r.status == "ok":
             ok = f", 처음 정상 값은 {_t(s['first_ok'])}" if s.get("first_ok") else ", 정상 값은 아직 없습니다"
             lines.append(f"이 굴뚝 자료는 {_t(s['first_row'])}부터 있습니다{ok}. (모두 {s['n_rows']}칸)")
+    elif r.tool == "why_now":  # '왜 지금 초과로 나와?'(12-07 결정 틀): 판단 근거만, 원인은 추정하지 않는다
+        if r.status != "ok":
+            last = f" 마지막 정상 값은 {_t(s['last_ok'])}입니다." if s.get("last_ok") else ""
+            lines.append(f"최근 {s['hours']}시간 동안 정상 측정값이 없어 지금 상태를 판단할 수 없습니다.{last}")
+        else:
+            head = f"가장 최근에 받은 {_t(s['at'])} 측정값(30분 평균)이 {_n(s['value'])} ppm으로 허용기준 {_n(s['limit_value'])} ppm의 {_n(s['ratio_pct'], 1)}%"
+            if s["state"] == "초과":
+                text = head + "라 초과로 안내했습니다."
+                if s.get("since") and s["since"] != s["at"]:
+                    text += f" {_t(s['since'])}부터 넘은 상태가 이어지고 있습니다."
+            elif s["state"] == "근접":
+                text = head + "로 초과는 아니며, 기준의 90% 이상이라 근접입니다."
+            else:
+                text = head + "로 지금은 초과가 아닙니다."
+            if s.get("gap_hours"):
+                text += f" 그 전 {_n(s['gap_hours'], 1)}시간은 {s['gap_reason']} 상태로 값이 없었고, {_t(s.get('since') or s['at'])} 값은 그 뒤 처음 들어온 값입니다."
+            if s.get("extreme"):
+                text += " 기준의 200%를 넘는 값이라 측정기 이상일 수 있어 확인해 주십시오."
+            lines.append(text + " 측정값은 한국환경공단 공개 자료(CleanSYS)를 받은 것이며, 설비 원인은 이 자료로 알 수 없습니다.")
+    elif r.tool == "surge":
+        when = r.meta.period_label or "최근"
+        tail = f"(굴뚝 {s['n_stacks']}곳 중 30분·1시간 전 값이 없어 계산할 수 없던 곳 {s['n_uncomputed']}곳)" if s.get("n_uncomputed") else f"(굴뚝 {s['n_stacks']}곳)"
+        if r.status == "ok":
+            x = r.rows[0]
+            lines.append(f"{when}에 급등한 굴뚝은 {s['n_matched']}곳입니다. 가장 크게 오른 곳은 {x['subject']}로 {_t(x['at'])}에 {x['gap']} 전 {_n(x['before_pct'], 1)}% → "
+                         f"{_n(x['after_pct'], 1)}%({_n(x['times'], 1)}배)입니다. {tail}")
+        elif s.get("n_stacks") is not None:
+            lines.append(f"{when}에 급등한 굴뚝은 없습니다. {tail}")
+        lines += [n for n in r.notices if n.startswith("급등:") and n not in lines]
     elif r.tool == "hour_pattern":
         if r.status == "ok":
             many = f", 굴뚝 {s['n_stacks']}곳 평균" if s["n_stacks"] > 1 else ""
@@ -434,11 +487,18 @@ def render(r: ToolResult) -> str:
             else:
                 lines.append(f"시간대별 평균은 {s['peak_hour']}가 {_n(s['peak_mean'])} ppm으로 가장 높고 {s['low_hour']}가 {_n(s['low_mean'])} ppm으로 가장 낮습니다. (정상 값 {s['n_values']}건{many})")
     elif r.tool == "signal_groups":
+        if s.get("min_stacks"):  # 굴뚝 N개 이상 사업장(12-07): 묻는 사실(사업장 수·가장 많은 곳)을 먼저
+            if r.rows:
+                top = r.rows[0]
+                lines.append(f"굴뚝이 {s['min_stacks']}개 이상인 사업장은 {s['n_sites']}곳입니다. 가장 많은 곳은 {top['group']} {top['n_stacks']}개입니다.")
+            else:
+                lines.append(f"굴뚝이 {s['min_stacks']}개 이상인 사업장은 없습니다.")
         if r.status == "ok":
             c = s["counts"]
-            word = {"site": "사업장", "sido": "시도"}.get(s["group_by"], "시군구")
+            word = {"site": "사업장", "stack": "사업장", "sido": "시도"}.get(s["group_by"], "시군구")
             basis = "가장 최근 정상 값" if s["basis"] == "latest" else "기간 중 최대 비율"
-            lines.append(f"굴뚝 {s['n_stacks']}곳(사업장 {s['n_sites']}곳, {word} {s['n_groups']}곳) 중 "
+            groups = f"사업장 {s['n_sites']}곳" if s["group_by"] in ("site", "stack") else f"사업장 {s['n_sites']}곳, {word} {s['n_groups']}곳"  # 사업장별이면 한 번만(12-07 운영: '사업장 29곳, 사업장 29곳')
+            lines.append(f"굴뚝 {s['n_stacks']}곳({groups}) 중 "
                          f"초과 {c['초과']}곳 · 근접 {c['근접']}곳 · 정상 {c['정상']}곳 · 자료 없음 {c['자료 없음']}곳입니다. ({basis} 기준)")
     elif r.tool == "exceed_history":
         if r.status == "ok":

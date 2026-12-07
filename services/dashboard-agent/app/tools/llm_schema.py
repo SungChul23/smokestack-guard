@@ -14,7 +14,7 @@ import re
 from typing import Any
 
 from app.tools import catalog as _cat
-from app.tools.core import PERIOD_IDS
+from app.tools.core import PERIOD_IDS, WEEK_PERIODS
 from app.tools.plan_call import FILTERABLE, HANDLERS
 
 # 조회할 수 있는 물질 7종(자료가 있는 것은 nox·sox만, 나머지는 도구가 '준비 중'으로 돌려준다)
@@ -34,6 +34,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "trend": {"pollutant": "nox", "period": "h24", "grain": "hour"},
     "last_ok": {"pollutant": "nox"},
     "hour_pattern": {"scope": "national", "pollutant": "nox", "period": "week"},
+    "surge": {"scope": "national", "pollutant": "nox", "hours": 3},
     "margin": {"pollutant": "nox", "period": "latest"},
     "stack_summary": {"pollutant": "nox"},
     "forecast": {"scope": "national", "pollutant": "nox", "top_n": 10},
@@ -47,20 +48,22 @@ _SCOPE_HELP = (
 )
 
 ARG_SPECS: dict[str, dict[str, Any]] = {
+    "hours": {"type": "integer", "minimum": 1, "maximum": 24, "description": "최근 N시간(급등을 볼 창). 말하지 않았으면 비운다(기본 3, 최대 24)."},
     "scope": {"type": "string", "enum": list(SCOPES), "description": _SCOPE_HELP},
     "name": {"type": "string", "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다. 같은 번호가 겹치는 굴뚝은 '1-2번'처럼 '-'까지 그대로 적는다. '2번은?', '1-2번 오늘'처럼 번호만 말하면 직전 대상과 같은 사업장의 그 번호다(사업장 이름 + 번호)."},
     "region": {"type": "string", "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북"},
     "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다."},
-    "period": {"type": "string", "enum": [*PERIOD_IDS, "week"], "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요)."},
+    "period": {"type": "string", "enum": [*PERIOD_IDS, *WEEK_PERIODS], "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요)."},
     "date": {"type": "string", "description": "period=date일 때의 날짜 YYYY-MM-DD. 사용자가 말한 날짜만 넣는다(연도를 말하지 않았으면 [현재 시각]의 연도). '그저께'·'지난주 화요일'·'3일 전'처럼 상대 날짜는 계산하지 말고 맥락의 [날짜표]에서 그 날을 골라 넣는다(표보다 먼 날은 표의 날짜에서 센다). 오늘·어제는 date가 아니라 period=today·yesterday."},
     "measure": {"type": "string", "enum": ["last", "mean", "max", "min"], "description": "집계: last 최신 값, mean 평균, max 최댓값, min 최솟값."},
     "direction": {"type": "string", "enum": ["high", "low"], "description": "high 높은 순, low 낮은 순."},
     "metric": {"type": "string", "enum": ["value", "ratio"], "description": "value 측정값 순, ratio 기준 대비 % 순."},
+    "min_stacks": {"type": "integer", "minimum": 1, "maximum": 500, "description": "굴뚝이 N개 이상인 사업장만('굴뚝 5개 이상 사업장'). 사업장별로 묶고 굴뚝 많은 순."},
     "group_by": {"type": "string", "enum": ["status", "sido", "sigungu", "site", "stack", "reason"], "description": "묶는 기준: status 상태별 개수, sido 시도별, sigungu 시군구별, site 사업장별, stack 굴뚝별, reason 이유별."},
     "status": {"type": "string", "enum": ["stopped", "checking", "no_signal", "maintenance", "inspection", "not_monitored", "ambiguous", "other", "null_value"],
                "description": "상태 코드: stopped 가동중지, checking 확인중, no_signal 미수신, maintenance 보수중, inspection 점검중, not_monitored 미측정, null_value 상태는 정상인데 값이 비어 있음."},
-    "focus": {"type": "string", "enum": ["empty", "stopped", "no_signal", "maintenance", "inspection", "checking", "not_monitored", "null_value", "no_row"],
-              "description": "줄 세울 이유. 사용자가 특정 이유를 말했을 때만: stopped 가동중지, no_signal 미수신, maintenance 보수, inspection 점검, checking 확인중, not_monitored 미측정, null_value 값 없음, no_row 수신 기록 없음. 말 안 했으면 비운다(빈 칸 많은 순, 표에는 모든 이유가 보인다)."},
+    "focus": {"type": "string", "enum": ["empty", "stopped", "no_signal", "maintenance", "inspection", "checking", "not_monitored", "null_value", "no_row", "breaks"],
+              "description": "줄 세울 이유. 사용자가 특정 이유를 말했을 때만: breaks 끊김(값이 들어오다 끊긴 횟수 — '끊긴·끊김이 잦은'), stopped 가동중지, no_signal 미수신, maintenance 보수, inspection 점검, checking 확인중, not_monitored 미측정, null_value 값 없음, no_row 수신 기록 없음. 말 안 했으면 비운다(빈 칸 많은 순, 표에는 모든 이유가 보인다)."},
     "look": {"type": "string", "enum": ["now", "any", "count", "duration", "new"],
              "description": "기준 대비 현황에서 볼 것: now 지금 넘은 곳(가장 최근 정상 값), any 기간 중 한 번이라도 넘은 곳, count 초과 횟수 많은 순, duration 오래 이어진 초과 순, new 새로 넘은 곳(밤사이 등, since와 함께). [비우면 기간이 지금이면 now, 아니면 any]"},
     "compare_by": {"type": "string", "enum": ["period", "target"], "description": "period 굴뚝 하나의 두 기간, target 두 굴뚝의 같은 기간."},
@@ -102,7 +105,7 @@ _SCOPES_BY_TOOL = {"decision_status": ["stack_named", "site_named"],
                    "empty_cells": ["stack_named", "site_named", "sites_named", "region", "national", "favorites"],  # 빈 칸 현황: 굴뚝 하나도 여러 곳도(12-06)
                    "site_view": ["site_named", "sites_named"],  # 여러 사업장 굴뚝들을 한 표로('모든 하이닉스 굴뚝들', 12-06 결정)
                    # 굴뚝 하나도 되는 범위 도구(12-05 측정: 굴뚝 이름에 사업장 범위를 줘서 사업장 굴뚝을 합침)
-                   **{t: ["stack_named", "national", "region", "favorites", "site_named", "sites_named"] for t in ("hour_pattern", "excluded", "exceed_history")}}
+                   **{t: ["stack_named", "national", "region", "favorites", "site_named", "sites_named"] for t in ("hour_pattern", "excluded", "exceed_history", "surge")}}
 
 # 카드가 요구하는 범위 종류(Handler.want)별로 고를 수 있는 scope 값
 _SCOPES_BY_WANT = {
@@ -116,7 +119,7 @@ TOOL_DOCS: dict[str, str] = {
                     "'기준 넘은 곳·초과한 굴뚝·근접·90% 넘은·몇 번 넘었어·얼마나 오래 넘었어·밤사이 새로 넘은'은 모두 이 도구다(무엇을 볼지는 look, 근접은 condition=near+threshold). "
                     "주의·경고 같은 AI 단계나 곧 넘을 곳은 forecast, 개수만 묶어 세기(지역별·사업장별)는 signal.",
     "empty_cells": "빈 칸 현황: 값이 비는 칸(정상 값이 없는 칸)을 한 번에 본다 — 굴뚝마다 빈 칸 수·비율, 이유(가동중지·미수신·보수·점검·확인중·미측정·값 없음·수신 기록 없음), 기간 끝까지 이어진 빈 구간이 언제부터, 마지막 정상 값. "
-                   "'끊김·끊긴·공백·결측·빈 칸·안 들어온·미수신·수신률·가동중지·점검·보수·값이 왜 비었어·언제부터 비었어·마지막으로 들어온 게 언제'는 모두 이 도구다. 굴뚝 하나(이름)면 빈 구간 목록도 함께. 특정 이유를 말했으면 focus만 채운다.",
+                   "'끊김·끊긴·공백·결측·빈 칸·안 들어온·미수신·수신률·가동중지·점검·보수·값이 왜 비었어·언제부터 비었어·마지막으로 들어온 게 언제'는 모두 이 도구다. 굴뚝 하나(이름)면 빈 구간 목록도 함께. 특정 이유를 말했으면 focus만 채운다. '자주 끊긴·끊김이 잦은·들어오다 끊긴'은 focus=breaks(값이 있다가 없어진 횟수 순).",
     "site_info": "사업장 하나의 정보(지역·주소·굴뚝 수·굴뚝별 허용기준). '정보', '굴뚝이 몇 개야', '주소가 어디야'. 사업장의 측정값·상태('어때')는 site_view다.",
     "attention": "**측정값(실측)이** 허용기준을 넘었거나 기준의 N%에 가까운 굴뚝 목록(범위: 전국·지역·즐겨찾기·사업장). '초과한 굴뚝', '기준 넘은 곳', '기준 90% 넘은 곳'. 주의·경고·위험 같은 **단계 말**이나 '곧 넘을·위험해질' 같은 앞일은 forecast다. 기간: '지금·현재'면 period=latest, 시간 말이 없으면 비운다(오늘 중 한 번이라도). '기준의 N% 넘은·이상'은 초과한 곳도 포함하므로 condition=near(threshold=N)와 condition=exceed를 함께 부른다.",
     "value": "굴뚝 하나의 **숫자 하나**를 본다: 최신 값, 정한 기간(어제·오늘·이번 달·최근 24시간 등)의 평균·최댓값·최솟값, 기준 대비 %, 가장 높았던 시각. 질문에 기간 말이 있으면('이번 달 값', '오늘 값', '최근 3일 값') stack_summary가 아니라 이 도구에 그 기간을 넣는다.",
@@ -126,6 +129,7 @@ TOOL_DOCS: dict[str, str] = {
     "reception": "수신 현황: **여러 굴뚝**(전국·지역·즐겨찾기·사업장) 중 값이 안 들어온 굴뚝 목록 또는 굴뚝별 수신률. '오늘 값이 안 들어온 굴뚝은?'처럼 굴뚝을 하나로 정하지 않은 질문은 이 도구다. '지금'이면 period=latest를 넣는다.",
     "trend": "굴뚝 하나의 **지나간** 시간에 따른 흐름(추이·그래프·변화·시계열). '추이', '그래프', '흐름', '어떻게 변했어'일 때. 숫자 하나를 물으면 value. 앞으로 오를지·곧 넘을지는 forecast다.",
     "last_ok": "굴뚝 하나가 마지막으로 정상 값을 보낸 시각. view=first면 자료가 언제부터 있나(처음 들어온 시각).",
+    "surge": "급등: 최근 N시간 안에 기준 대비 %가 30분 전·1시간 전보다 1.5배 이상 오른 굴뚝('급등', '갑자기 오른', '튄', '치솟은'). 그 칸이 기준의 70% 이하면 보지 않는다. 굴뚝 하나·사업장·지역·전국.",
     "hour_pattern": "시간대별 패턴: 기간 안 정상 값을 0~23시별로 평균('주로 몇 시에 높아', '시간대별 평균'). 굴뚝 하나·사업장·지역·전국.",
     "margin": "굴뚝 하나의 값이 허용기준까지 얼마나 여유가 있는지.",
     "stack_summary": "굴뚝 하나의 측정 상태를 한 장으로(현재값·오늘 최고·어제 평균·자료 상태). 기간 칸이 없다. 기간 말 없이 '상태 어때', '요약해줘', '괜찮아?'처럼 전반을 물을 때만 쓴다. 기간을 말했으면 value(숫자)나 trend(흐름)를 쓴다. '판정·단계·AI·경고야?'를 물으면 decision_status다.",
@@ -154,7 +158,7 @@ THEN_SPEC: dict[str, Any] = {
     "properties": {
         "tool": {"type": "string", "enum": list(CHAIN_TO), "description": "이어서 부를 굴뚝 하나 도구."},
         "pick": {"type": "integer", "minimum": 1, "maximum": 10, "description": "목록의 몇 번째 굴뚝(1위면 1). [비우면 기본값 1]"},
-        "period": {"type": "string", "enum": [*PERIOD_IDS, "week"], "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일."},
+        "period": {"type": "string", "enum": [*PERIOD_IDS, *WEEK_PERIODS], "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일, this_week 이번 주, last_week 지난주."},
         "measure": {"type": "string", "enum": ["last", "mean", "max", "min", "median", "stddev", "ratio", "peak_time"], "description": "value일 때의 집계(비우면 기본값)."},
         "view": {"type": "string", "enum": ["status", "cause"], "description": "decision_status일 때: status 판정 상태, cause 판정 근거('1위 굴뚝 왜 경고야'). [비우면 기본값 status]"},
         "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "이어서 볼 물질이 목록과 다를 때만('1위 굴뚝 SOx 추이'). [비우면 목록과 같다]"},
