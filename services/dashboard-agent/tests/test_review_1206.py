@@ -46,18 +46,41 @@ def _click(pgdb, plan, option_id):
 def test_site_candidate_click_runs_the_card(pgdb, orch_on):
     c = q("value", scope="site_named", name="가나")
     out = run(pgdb, OrchBedrock(route=DATA, data=[[c], [c]]), "가나 굴뚝 보여줘")
-    assert out["status"] == "needs_input" and out["pick"]["plan"]["args"]["scope"] == "stack_named"
-    res, plan = _click(pgdb, out["pick"]["plan"], "S1")  # 사업장을 고르면 카드가 굴뚝을 묻는다
+    assert out["status"] == "needs_input" and out["pick"]["plan"]["via"] == "ask"
+    res, plan = _click(pgdb, out["pick"]["plan"], "S1")  # 사업장을 고르면 굴뚝을 묻는다
     assert res.status == "needs_input" and [o["id"] for o in res.needs["options"]] == ["S1:1", "S1:2"]
     res, _ = _click(pgdb, plan, "S1:1")
     assert res.status == "ok" and "가나에너지(주) 굴뚝 1" in render(res)
 
 
+@pytest.mark.parametrize("extra", [
+    {"measure": "ratio", "period": "latest"},  # 12-07 운영: '포스코 포항제철소 nox 비율 지금' → 굴뚝 고르면 '집계는 기간을 정해야'
+    {"measure": "median", "period": "yesterday"},  # 카드에 없는 보기
+    {"measure": "max", "period": "week"},  # 카드에 없는 기간
+    {"measure": "last", "period": "yesterday"},  # 카드는 최신 값을 '지금'에만 받는다
+])
+def test_stack_candidate_click_runs_what_the_question_asked(pgdb, orch_on, extra):
+    c = q("value", scope="site_named", name="가나에너지(주)", pollutant="nox", **extra)
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[c], [c]]), "가나에너지 nox 비율 지금")
+    assert out["status"] == "needs_input" and {o["id"] for o in out["pick"]["options"]} == {"S1:1", "S1:2"}  # 사업장이 하나라 바로 굴뚝 후보
+    res, _ = _click(pgdb, out["pick"]["plan"], "S1:1")
+    assert res.status == "ok", res.notices
+    assert "가나에너지(주) 굴뚝 1" in render(res)
+
+
+def test_card_plans_still_go_through_the_catalog(pgdb):
+    plan = {"card": "value", "args": {"scope": "stack_selected", "target": "S1:1", "measure": "median", "period": "yesterday"}}
+    res, prep = run_card(plan, ctx=lambda: Ctx(PsycopgDb(pgdb.conn), NOW, []), docs=None, guardrail=lambda: None)
+    assert res.status == "error" and prep.status == "error"  # 화면 카드(via 없음)는 카드 목록의 칸만 받는다
+
+
 def test_trend_site_candidate_click_too(pgdb, orch_on):
     c = q("trend", scope="site_named", name="가나")
     out = run(pgdb, OrchBedrock(route=DATA, data=[[c], [c]]), "가나 굴뚝 추이")
-    res, _ = _click(pgdb, out["pick"]["plan"], "S1")
+    res, plan = _click(pgdb, out["pick"]["plan"], "S1")
     assert res.status == "needs_input"
+    res, _ = _click(pgdb, plan, "S1:2")
+    assert res.status == "ok"
 
 
 def test_one_stack_forecast_becomes_decision_status(pgdb, orch_on):
@@ -111,3 +134,38 @@ def test_emission_question_says_it_answered_with_concentration(pgdb, orch_on):
     assert out["status"] == "ok" and EMISSION_NOTE in out["text"]
     out = run(pgdb, OrchBedrock(data=[[c], [c]]), "SOx 농도가 가장 높은 3곳")
     assert EMISSION_NOTE not in out["text"]
+
+
+# ── 12-07 운영 기록 ─────────────────────────────────────────
+def _tool(pgdb, tool, args):
+    from tests.test_decisions import call
+
+    return call(pgdb, tool, args)
+
+
+@pytest.mark.parametrize("region", ["경기 화성", "경기도 화성시", "화성시", "경기"])
+def test_region_with_province_and_city(pgdb, region):
+    r = _tool(pgdb, "signal", {"scope": "region", "region": region, "group_by": "site"})
+    assert r.status == "ok", r.notices  # 12-07: '경기 이천'·'경기도 이천시'를 못 찾음
+    assert r.summary["n_sites"] == (1 if "화성" in region else 2)  # 화성은 가나에너지만, 경기는 가나에너지·사아정유(굴뚝 있는 곳)
+
+
+def test_region_with_province_and_wrong_city_is_not_found(pgdb):
+    r = _tool(pgdb, "signal", {"scope": "region", "region": "경기 남구"})  # 남구는 울산: 시·도와 시·군·구가 함께 맞아야 한다
+    assert r.status == "error"
+
+
+def test_site_groups_say_site_count_once(pgdb):
+    r = _tool(pgdb, "signal", {"scope": "region", "region": "경기", "group_by": "site"})
+    assert "(사업장 2곳) 중" in render(r)  # 12-07: '(사업장 29곳, 사업장 29곳)'
+
+
+def test_limit_list_and_counts_use_the_same_ratio(pgdb):
+    key = stack_key("S1", "2")
+    pgdb.conn.execute("UPDATE obs.measurement_30m SET value=49.98, ratio_pct=99.96 WHERE stack_key=%s AND item='nox' AND measured_at='2026-11-11 10:00'", (key,))
+    try:
+        r = _tool(pgdb, "limit_status", {"scope": "national", "condition": "exceed", "period": "yesterday"})
+        assert r.summary["n_matched"] == r.summary["counts"]["초과"]  # 12-07: 99.96%가 목록에는 초과(반올림 100.0), 개수에는 근접 → 83곳 vs 초과 82
+        assert all(x["stack_key"] != key for x in r.rows)
+    finally:
+        pgdb.conn.execute("UPDATE obs.measurement_30m SET value=46, ratio_pct=92 WHERE stack_key=%s AND item='nox' AND measured_at='2026-11-11 10:00'", (key,))

@@ -82,10 +82,12 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
         runs_by.setdefault(r["stack_key"], []).append(r)
     latest_basis = period.id == "latest"
     out = []
+    raw: dict[str, tuple] = {}  # 반올림 전 비율: 고르기와 상태 개수가 같은 값을 본다(12-07 운영: 99.96%가 목록에는 초과, 개수에는 근접 → 83곳 vs 초과 82)
     for r in rows:
         runs = _exceed_runs(runs_by.get(r["stack_key"], []))
         longest = max(runs, key=lambda x: (x["slots"], x["start"]), default=None)
         lr, mr = r["latest_ratio"], r["max_ratio"]
+        raw[r["stack_key"]] = (lr, mr)
         cur = runs[-1] if runs and lr is not None and lr >= 100 and runs[-1]["last"] == r["latest_at"] else None
         basis = lr if latest_basis else mr
         state = "자료 없음" if basis is None else ("초과" if basis >= 100 else ("근접" if basis >= near else "정상"))
@@ -107,8 +109,8 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
         return v is not None and v >= low and (high is None or v < high)
 
     pick = {
-        "now": (lambda x: hit(x["latest_ratio_pct"]), lambda x: (-(x["latest_ratio_pct"] or 0), x["subject"])),
-        "any": (lambda x: hit(x["max_ratio_pct"]), lambda x: (-(x["max_ratio_pct"] or 0), x["subject"])),
+        "now": (lambda x: hit(raw[x["stack_key"]][0]), lambda x: (-(x["latest_ratio_pct"] or 0), x["subject"])),
+        "any": (lambda x: hit(raw[x["stack_key"]][1]), lambda x: (-(x["max_ratio_pct"] or 0), x["subject"])),
         "count": (lambda x: x["n_events"] > 0, lambda x: (-x["n_events"], -x["n_exceed_slots"], x["subject"])),
         "duration": (lambda x: x["longest_minutes"] > 0, lambda x: (-x["longest_minutes"], x["subject"])),
         "new": (lambda x: x["n_exceed_slots"] > 0 and (x["before_ratio_pct"] is None or x["before_ratio_pct"] < 100), lambda x: (x["first_exceed_at"], x["subject"])),

@@ -190,11 +190,11 @@ class Scope:
         """v_stack(s)·site(si)에 거는 조건. 값은 모두 바인딩 인자다."""
         cond, args = self._base_sql()
         for r in self.also_region:
-            k = f"{region_key(r)}%"
-            cond, args = f"{cond} AND (si.region_sido LIKE %s OR si.region_sigungu LIKE %s)", [*args, k, k]
+            rc, ra = region_cond(r)
+            cond, args = f"{cond} AND {rc}", [*args, *ra]
         for r in self.not_region:
-            k = f"{region_key(r)}%"
-            cond, args = f"{cond} AND NOT (coalesce(si.region_sido, '') LIKE %s OR coalesce(si.region_sigungu, '') LIKE %s)", [*args, k, k]
+            rc, ra = region_cond(r)
+            cond, args = f"{cond} AND NOT {rc}", [*args, *ra]
         return cond, args
 
     def _base_sql(self) -> tuple[str, list]:
@@ -203,8 +203,7 @@ class Scope:
         if self.kind in ("site", "sites"):
             return "s.site_id = ANY(%s)", [self.site_ids]
         if self.kind == "region":
-            r = region_key(self.region or "")
-            return "(si.region_sido LIKE %s OR si.region_sigungu LIKE %s)", [f"{r}%", f"{r}%"]
+            return region_cond(self.region or "")
         return "TRUE", []
 
 
@@ -215,6 +214,18 @@ REGION_ALIASES = {"충북": "충청북도", "충남": "충청남도", "전남": 
 def region_key(text: str) -> str:
     t = text.strip()
     return REGION_ALIASES.get(t, t)
+
+
+def region_cond(text: str) -> tuple[str, list]:
+    """지역 이름 → ref.site(si) 조건. 한 낱말은 시·도나 시·군·구의 앞부분. 띄어 쓴 '시·도 시·군·구'('경기 이천', '경기도 이천시')는
+    둘 다 맞는 곳(12-07 운영: '경기 이천'을 통째로 앞부분 비교해 못 찾음). 띄어 쓴 시·군·구 이름('수원시 장안구')도 그대로 맞춘다."""
+    words = text.split()
+    whole = f"{region_key(text)}%"
+    one = "(coalesce(si.region_sido, '') LIKE %s OR coalesce(si.region_sigungu, '') LIKE %s)"
+    if len(words) < 2:
+        return one, [whole, whole]
+    return (f"({one} OR (coalesce(si.region_sido, '') LIKE %s AND coalesce(si.region_sigungu, '') LIKE %s))",
+            [whole, whole, f"{region_key(words[0])}%", f"{' '.join(words[1:])}%"])
 
 
 _NORM_DROP = re.compile(r"주식회사|\(주\)|㈜|\(유\)|[\s()·.,\-]")

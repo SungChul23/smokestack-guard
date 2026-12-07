@@ -240,22 +240,10 @@ def _to_plan(tool: str, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _pick_plan(plan: dict[str, Any] | None) -> dict[str, Any] | None:
-    """후보를 고르면 화면이 target만 넣어 그대로 카드로 실행하는 계획. 모델 도구는 값·추이·빈 구간을 사업장 이름 범위(site_named)로도 받지만
-    카드는 굴뚝 범위만 받는다: 카드가 받지 않는 범위면 그 카드가 받는 이름 범위로 바꾼다(12-07: '포스코' 사업장 후보를 고르면 '받지 않는 칸: name').
-    고른 사업장은 카드가 다시 굴뚝을 묻는다."""
-    from app.tools.catalog import apply_alias, load
-
-    if not plan:
-        return plan
-    cat = load()
-    args = dict(plan.get("args") or {})
-    card_id, _ = apply_alias(cat, str(plan.get("card") or ""), args)
-    slots = (cat.cards.get(card_id) or {}).get("slots", [])
-    only = next((cs.get("only") for cs in slots if cs["slot"] == "scope"), None)
-    alt = {"site_named": "stack_named", "stack_named": "site_named"}.get(str(args.get("scope")))
-    if only and args.get("scope") not in only and alt in only:
-        args["scope"] = alt
-    return {**plan, "args": args}
+    """후보를 고르면 화면이 target만 넣어 /agent/card로 다시 보내는 계획. 질문(모델 도구)에서 나온 계획이라는 표시(via=ask)를 단다:
+    카드 실행부는 이 계획을 카드 목록 검사 대신 모델 도구 그대로 실행한다(card_runner._run_asked).
+    12-07 운영: 카드는 모델 도구보다 받는 범위가 좁아(사업장 이름 범위, 최근 값의 비율·최댓값, 중앙값, 지난 7일 등 152조합) 포스코 굴뚝을 고르면 '받지 않는 칸'."""
+    return {**plan, "via": "ask"} if plan else plan
 
 
 

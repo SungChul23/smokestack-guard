@@ -179,8 +179,8 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
         if not region:
             return ToolResult(tool, "error", notices=["지역을 입력해 주십시오."])
         sc = Scope("region", region, region=region)
-        _, sp = sc.sql()  # 지역 조건의 바인딩 값(별칭 적용: 충북 → 충청북도)
-        n = db.query("SELECT count(*) AS n FROM ref.site si WHERE si.region_sido LIKE %s OR si.region_sigungu LIKE %s", sp)[0]["n"]
+        where, sp = sc.sql()  # 지역 조건(별칭 적용: 충북 → 충청북도, '경기 이천' → 경기 + 이천)
+        n = db.query(f"SELECT count(*) AS n FROM ref.site si WHERE {where}", sp)[0]["n"]
         if not n:
             return ToolResult(tool, "error", notices=[f"'{_short(region)}' 지역의 사업장을 찾지 못했습니다. 시·도 또는 시·군·구 이름으로 입력해 주십시오."])
         return sc
