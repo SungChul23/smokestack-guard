@@ -83,7 +83,7 @@ services/
 ├── tms-eda/              # JSONL → Parquet 변환 Glue 스크립트 + 백필 명령
 ├── tms-silver/           # Silver Glue 진입 스크립트 + 계약 검사 Lambda + 일괄 실행 명령 (TW CEMS, K-TMS)
 ├── agent-guard/          # 가드레일 응답 해석 규칙(guard_result, 에이전트도 같은 규칙) + 시험 문장·시험 도구 (A, 017)
-├── dashboard-{api,agent}/  # 대시보드 API·에이전트 서버 (D). 화면은 별도 저장소 SungChul23/smokestack-guard-web-v2(#94)
+├── dashboard-{api,agent}/  # 대시보드 API·에이전트 서버 (D). 화면은 별도 저장소 SungChul23/smokestack-guard-web-v3(#94, 12-07 v2에서 옮김)
 ├── dashboard-load/       # 관측 RDS 적재 Lambda + DB 마이그레이션 SQL + 사람 명령(migrate·load-ref·backfill) (A, 012)
 ├── tms-inference/        # 추론 흐름 Lambda 5개(확인·피처·호출·판정·저장) + 판정 규칙 rules.json(내용은 E). 피처는 012 읽기 + C 규칙 그대로, 추론 로직(inference.py)은 E (A, 019)
 ├── log-search/           # 로그 라우터 Lambda + OpenSearch 설정 정의·스크립트 + Dashboards 저장 객체 (A, 014)
