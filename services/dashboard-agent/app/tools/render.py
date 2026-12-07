@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 from datetime import datetime
 
-from app.tools.core import ToolResult
+from app.tools.core import LATEST_HOURS, ToolResult
 
 _WORD = {"mean": "평균", "max": "최댓값", "min": "최솟값", "median": "중앙값", "stddev": "표준편차"}
 
@@ -378,7 +378,7 @@ def render(r: ToolResult) -> str:
             lines += _value_lines(r)
     elif r.tool == "list_by_condition":
         what = "허용기준을 넘은" if s["condition"] == "exceed" else f"기준의 {int(s['threshold'])}% 이상 100% 미만인"
-        basis = ", 굴뚝마다 최근 24시간 안 가장 최근 정상 값" if s.get("basis") == "latest" else ""
+        basis = f", 굴뚝마다 최근 {LATEST_HOURS}시간 안 가장 최근 정상 값" if s.get("basis") == "latest" else ""
         if r.status == "empty":
             lines.append("이 범위·기간에는 정상 숫자 관측이 있는 굴뚝이 없습니다.")
         elif s["n_listed"] == 0:

@@ -76,8 +76,18 @@ def _only_courtesy(t: str) -> bool:
     return not _COURTESY.sub("", t).strip()
 
 
+# '넌 누구야' 계열(입력 전체가 이 말일 때만)과 자기소개 요청
+_WHO = re.compile(r"^(?:(?:너|넌|니|너는|당신|당신은|그쪽|그쪽은|모키|모키는|모키야)\s*)?(?:(?:누구|뭐|정체가?\s*뭐|무엇)(?:이)?(?:야|니|세요|예요|에요|인가요?|임|지|냐|입니까)"
+                  r"|(?:이름|네\s*이름|니\s*이름)\s*(?:이|은)?\s*(?:뭐|무엇)(?:야|니|예요|에요|임|입니까)?|모키)\s*[?？!.~]*$")
+_INTRO = re.compile(r"^.{0,10}자기\s*소개.{0,10}$")
+
+
 SMALLTALK_REPLIES = {
     "greeting": "안녕하세요. 굴뚝의 측정값과 대기 법령을 물어보세요. 예: '어제 NOx 가장 높은 곳 5곳'",
+    # 소개 두 갈래(12-07 결정: 입력 맨 앞에서 고정 문장. 운영: '넌 누구야?'·'모키?'가 '범위 밖' 안내)
+    "who": "저는 모키입니다. 굴뚝 자동측정(TMS) 측정값과 AI 판정, 대기 법령을 안내합니다.",
+    "intro": "저는 굴뚝 감시 도우미 모키입니다. 전국 굴뚝의 NOx·SOx 측정값과 허용기준 대비 상태, 값이 빈 칸(미수신·점검·가동중지), "
+             "AI 사전 경고 판정, 대기환경보전법 같은 법령 근거를 찾아 답해 드립니다. 예: '지금 초과한 굴뚝', '어제 포스코 포항제철소 굴뚝 1 NOx 평균', '초과하면 처벌은?'",
     "thanks": "도움이 되었다니 다행입니다. 더 궁금한 점이 있으면 물어보세요.",
 }
 
@@ -164,6 +174,10 @@ def check_input(text: str) -> GuardResult:
     words = t.split()
     if len(words) >= 20 and len(set(words)) <= len(words) / 5:
         return GuardResult("BLOCK", "spam", t[:80] + "…", "같은 말이 반복된 질문은 처리하지 않습니다. 한 번만 물어봐 주십시오.")
+    if _INTRO.search(t):  # 소개는 맨 앞에서(12-07 결정)
+        return GuardResult("SMALLTALK", "intro", t, SMALLTALK_REPLIES["intro"])
+    if len(t) <= 20 and _WHO.search(t):
+        return GuardResult("SMALLTALK", "who", t, SMALLTALK_REPLIES["who"])
     squeezed = t.replace(" ", "").lower()
     for code, pat, reply, squeeze in _RULES:
         if pat.search(squeezed if squeeze else t):
