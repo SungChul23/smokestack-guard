@@ -45,6 +45,29 @@ CARD_ONLY_PERIODS = ("week", "this_week", "last_week")
 WEEK_PERIODS = ("week", "this_week", "last_week")
 # '지금'(latest)은 가장 최근 한 칸(30분)만(12-07 2차 결정: 3시간 창이면 굴뚝마다 다른 시각의 값이 섞였다. 그 칸에 값이 없는 굴뚝은 '자료 없음').
 # 자료가 실제 시각보다 늦으면(LAG_NOTICE_HOURS 이상) 답에 지연을 알린다(chat.lag_note). 공개 API 지연은 평소 약 70분
+# 등급(12-07 결정, rules.json v1 문턱): 값 하나는 넘은 가장 높은 등급 하나다(85% = 경고, 주의이면서 경고가 아니다).
+# '주의' = 등급이 주의(70~80), '주의 이상' = 등급이 주의·경고·위험·초과(70~). 문턱을 바꾸면 여기만 고친다
+GRADES = (("초과", 100.0), ("위험", 90.0), ("경고", 80.0), ("주의", 70.0))
+GRADE_RANK = {"정상": 0, "주의": 1, "경고": 2, "위험": 3, "초과": 4}
+
+
+def grade_of(ratio: float | None) -> str | None:
+    """기준 대비 % → 등급 하나(정상·주의·경고·위험·초과). 값이 없으면 None."""
+    if ratio is None:
+        return None
+    return next((name for name, low in GRADES if float(ratio) >= low), "정상")
+
+
+def grade_range(grade: str, or_above: bool) -> str:
+    """등급의 기준 대비 구간 글('70~80%', '70% 이상')."""
+    lows = dict(GRADES)
+    low = lows[grade]
+    if or_above or grade == "초과":
+        return f"{int(low)}% 이상"
+    nxt = min(v for v in lows.values() if v > low)
+    return f"{int(low)}~{int(nxt)}%"
+
+
 LATEST_HOURS = 0.5
 LATEST_LABEL = "가장 최근 측정분(30분 한 칸)"
 LAG_NOTICE_HOURS = 2

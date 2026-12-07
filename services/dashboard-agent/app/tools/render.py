@@ -340,8 +340,10 @@ def _limit_lines(r: ToolResult) -> list[str]:
     if r.status != "ok":
         return []
     c = s["counts"]
-    word = "기준을 넘은" if s["condition"] == "exceed" else (f"기준의 {int(s['threshold'])}% 이상인(초과 포함)" if s.get("at_least")
-                                                          else f"기준의 {int(s['threshold'])}% 이상 {int(s.get('below') or 100)}% 미만인")
+    if s.get("grade"):  # 등급(12-07): '주의 등급(기준의 70~80%)인', '주의 이상 등급(기준의 70% 이상)인'
+        word = f"{s['grade']}{' 이상' if s.get('or_above') else ''} 등급(기준의 {s['grade_range']})인"
+    else:
+        word = "기준을 넘은" if s["condition"] == "exceed" else (f"기준의 {int(s['threshold'])}% 이상인(초과 포함)" if s.get("at_least") else f"기준의 {int(s['threshold'])}% 이상 100% 미만인")
     if s.get("one_stack"):
         if not r.rows:
             return []
@@ -355,14 +357,14 @@ def _limit_lines(r: ToolResult) -> list[str]:
     basis = "가장 최근 정상 값" if s["basis"] == "latest" else "기간 중 최대"
     rep = f"(굴뚝 {s['n_stacks']}곳: 초과 {c['초과']} · 근접 {c['근접']} · 정상 {c['정상']} · 자료 없음 {c['자료 없음']}, {basis} 기준)"
     look = s["focus"]
+    at = f"({r.meta.start:%H:%M} 측정분)" if r.meta.start else ""
     if not r.rows:
-        none = {"now": f"지금 {word} 굴뚝은 없습니다.", "any": f"{when}에 {word} 굴뚝은 없습니다.", "count": f"{when}에 기준을 넘은 적이 있는 굴뚝은 없습니다.",
+        none = {"now": f"지금{at} {word} 굴뚝은 없습니다.", "any": f"{when}에 {word} 굴뚝은 없습니다.", "count": f"{when}에 기준을 넘은 적이 있는 굴뚝은 없습니다.",
                 "duration": f"{when}에 기준을 넘은 적이 있는 굴뚝은 없습니다.", "new": f"{when}에 새로 기준을 넘은 굴뚝은 없습니다."}[look]
         return [f"{none} {rep}"]
     x = s.get("top") or r.rows[0]  # 사업장별로 묶은 표면 맨 앞 굴뚝은 summary.top(12-07)
     if look == "now":
         since = f", {_t(x['exceeding_since'])}부터 넘은 상태가 이어집니다" if x.get("exceeding_since") else ""
-        at = f"({r.meta.start:%H:%M} 측정분)" if r.meta.start else ""
         head = f"지금{at} {word} 굴뚝은 {s['n_matched']}곳{_sites(s)}입니다. 가장 높은 곳은 {x['subject']} {_n(x['latest_ratio_pct'], 1)}%({_t(x['latest_at'])}){since}."
     elif look == "any":
         head = f"{when}에 {word} 굴뚝은 {s['n_matched']}곳{_sites(s)}입니다. 가장 높았던 곳은 {x['subject']} {_n(x['max_ratio_pct'], 1)}%({_t(x['max_at'])})입니다."

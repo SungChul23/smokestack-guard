@@ -14,7 +14,18 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from app.tools.core import ITEM_LABEL, SLOT, Db, Period, Scope, ToolResult, col
+from app.tools.core import (
+    GRADE_RANK,
+    ITEM_LABEL,
+    SLOT,
+    Db,
+    Period,
+    Scope,
+    ToolResult,
+    col,
+    grade_of,
+    grade_range,
+)
 from app.tools.queries import (
     EXTREME_NOTE,
     MAX_ROWS,
@@ -61,9 +72,11 @@ def _by_site(res: ToolResult, matched: list[dict], focus: str) -> None:
 
 
 def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | None, condition: str, threshold: float | None, as_of: datetime | None,
-                 at_least: bool = False, below: float | None = None) -> ToolResult:
+                 at_least: bool = False, grade: str | None = None, or_above: bool = False) -> ToolResult:
     """at_least: 'N% 이상'(초과 포함) 한 목록(12-07: '경고 단계(80%) 이상 몇 곳'). near는 N% 이상 100% 미만.
-    below: 단계 구간의 위 끝('주의인 굴뚝' = 70 이상 80 미만, 12-07). 코드만 넣는다."""
+    grade: 등급으로 거르기(core.GRADES, 12-07 결정). '주의' = 등급이 주의인 곳, or_above면 그 등급 이상. 코드만 넣는다."""
+    if grade is not None and grade not in GRADE_RANK:
+        raise ValueError(f"모르는 등급입니다: {grade}")
     _check_item(item)
     focus = focus or ("now" if period.id == "latest" else "any")
     if focus not in FOCUS:
@@ -126,6 +139,7 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
         cur = runs[-1] if runs and lr is not None and lr >= 100 and runs[-1]["last"] == r["latest_at"] else None
         basis = lr if latest_basis else mr
         state = "자료 없음" if basis is None else ("초과" if basis >= 100 else ("근접" if basis >= near else "정상"))
+        level = grade_of(basis)  # 등급 칸(12-07): 굴뚝마다 하나
         x = {
             "subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack_key": r["stack_key"], "site_id": r["site_id"], "site_name": r["display_name"], "stack_code": r["stack_code"],
             "sido": r["region_sido"], "region": " ".join(v for v in (r["region_sido"], r["region_sigungu"]) if v),
@@ -135,12 +149,17 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
             "longest_minutes": longest["slots"] * 30 if longest else 0, "longest_from": longest["start"] if longest else None,
             "longest_to": (longest["last"] + SLOT) if longest else None, "exceeding_since": cur["start"] if cur else None,
             "first_exceed_at": runs[0]["start"] if runs else None, "last_exceed_at": runs[-1]["last"] if runs else None,
-            "before_ratio_pct": _round(r["before_ratio"], 1), "state": state, "extreme": int(r["n_extreme"] or 0) > 0, "n_valid": int(r["n_valid"] or 0),
+            "before_ratio_pct": _round(r["before_ratio"], 1), "state": state, "grade": level, "extreme": int(r["n_extreme"] or 0) > 0, "n_valid": int(r["n_valid"] or 0),
         }
         out.append(x)
-    low, high = (100.0, None) if condition == "exceed" else ((near, None) if at_least else (near, min(below, 100.0) if below else 100.0))
+    low, high = (100.0, None) if condition == "exceed" else ((near, None) if at_least else (near, 100.0))
 
     def hit(v: float | None) -> bool:
+        if grade is not None:  # 등급: 그 등급만, 또는 그 등급 이상
+            if v is None:
+                return False
+            k, want = GRADE_RANK[grade_of(v)], GRADE_RANK[grade]
+            return k >= want if or_above else k == want
         return v is not None and v >= low and (high is None or v < high)
 
     pick = {
@@ -153,9 +172,9 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
     matched = sorted((x for x in out if pick[0](x)), key=pick[1])
     listed = matched[:MAX_ROWS]
     cols_by = {
-        "now": [col("subject", "굴뚝"), col("latest_ratio_pct", "지금 기준 대비", "%"), col("latest_value", "지금 값", "ppm"), col("latest_at", "측정 시각"),
+        "now": [col("subject", "굴뚝"), col("latest_ratio_pct", "지금 기준 대비", "%"), col("grade", "등급"), col("latest_value", "지금 값", "ppm"), col("latest_at", "측정 시각"),
                 col("exceeding_since", "넘은 상태 시작"), col("limit_value", "허용기준", "ppm")],
-        "any": [col("subject", "굴뚝"), col("max_ratio_pct", "기간 최대 기준 대비", "%"), col("max_value", "최대값", "ppm"), col("max_at", "최대 시각"),
+        "any": [col("subject", "굴뚝"), col("max_ratio_pct", "기간 최대 기준 대비", "%"), col("grade", "등급"), col("max_value", "최대값", "ppm"), col("max_at", "최대 시각"),
                 col("n_exceed_slots", "넘은 칸"), col("n_events", "초과 횟수"), col("latest_ratio_pct", "지금 기준 대비", "%")],
         "count": [col("subject", "굴뚝"), col("n_events", "초과 횟수"), col("n_exceed_slots", "넘은 칸"), col("n_days", "넘은 날"), col("longest_minutes", "가장 긴 초과", "분"),
                   col("max_ratio_pct", "기간 최대 기준 대비", "%"), col("last_exceed_at", "마지막")],
@@ -164,7 +183,8 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
         "new": [col("subject", "굴뚝"), col("before_ratio_pct", "직전 기준 대비", "%"), col("first_exceed_at", "처음 넘은 시각"), col("max_ratio_pct", "창 최대 기준 대비", "%"),
                 col("latest_ratio_pct", "가장 최근 기준 대비", "%")],
     }
-    what = "허용기준 초과" if condition == "exceed" else (f"기준 {int(near)}% 이상" if at_least else (f"기준 {int(near)}~{int(high)}%" if below else f"기준 {int(near)}% 이상 근접"))
+    what = (f"{grade}{' 이상' if or_above else ''} 등급" if grade else
+            ("허용기준 초과" if condition == "exceed" else (f"기준 {int(near)}% 이상" if at_least else f"기준 {int(near)}% 이상 근접")))
     title = {"now": f"{scope.label} {ITEM_LABEL[item]} 지금 {what} 굴뚝", "any": f"{scope.label} {ITEM_LABEL[item]} {what} 굴뚝",
              "count": f"{scope.label} {ITEM_LABEL[item]} 초과 횟수", "duration": f"{scope.label} {ITEM_LABEL[item]} 초과 지속 시간",
              "new": f"{scope.label} {ITEM_LABEL[item]} 새로 기준을 넘은 굴뚝"}[focus]
@@ -172,7 +192,7 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
         title = f"{scope.label} {ITEM_LABEL[item]} 기준 대비 현황"
     counts = {k: sum(1 for x in out if x["state"] == k) for k in ("초과", "근접", "정상", "자료 없음")}
     n_rep = sum(1 for x in out if x["n_valid"])
-    summary = {"focus": focus, "condition": condition, "threshold": low, "at_least": at_least and condition == "near", "below": high if below and condition == "near" else None, "basis": "latest" if latest_basis else "max", "n_stacks": len(out), "n_reporting": n_rep,
+    summary = {"focus": focus, "condition": condition, "threshold": low, "at_least": at_least and condition == "near", "grade": grade, "or_above": or_above, "grade_range": grade_range(grade, or_above) if grade else None, "basis": "latest" if latest_basis else "max", "n_stacks": len(out), "n_reporting": n_rep,
                "n_matched": len(matched), "n_sites": len({x["site_id"] for x in matched}), "n_listed": len(listed), "counts": counts, "total_events": sum(x["n_events"] for x in out), "one_stack": scope.kind == "stack"}
     res = ToolResult("limit_status", "ok" if n_rep else "empty", title, cols_by[focus], listed, summary, _meta(item, period, as_of))
     if not n_rep:

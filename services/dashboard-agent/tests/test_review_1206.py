@@ -628,7 +628,7 @@ def test_decision_status_for_many_places_becomes_forecast():
     (got,), _ = fix_calls("곧 경고 단계에 들어갈 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "decision_status", "args": {"scope": "national", "view": "status"}}], set())
     assert got["tool"] == "forecast" and got["args"] == {"scope": "national"}  # 앞일(곧): AI 판정 목록
     (now,), _ = fix_calls("지금 경고 단계 이상인 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "forecast", "args": {"scope": "national"}}], set())
-    assert now["tool"] == "limit_status" and now["args"]["threshold"] == 80 and now["args"]["at_least"] is True  # 12-07: 의도는 지금 값(경고 = 80%, rules.json v1)
+    assert now["tool"] == "limit_status" and now["args"]["grade"] == "경고" and now["args"]["or_above"] is True  # 12-07: 의도는 지금 값(경고 이상 = 80~, 등급제)
 
 
 def test_a_stated_percent_counts_measured_ratio_not_ai_stages(pgdb):
@@ -820,10 +820,10 @@ def test_one_hour_later_is_not_a_forecast_word():
 
 
 @pytest.mark.parametrize(("text", "args"), [
-    ("지금 주의 이상인 굴뚝 몇 곳", {"threshold": 70, "at_least": True}),  # 주의 이상 = 70 이상 전부(초과 포함)
-    ("지금 주의인 굴뚝 몇 곳", {"threshold": 70, "below": 80}),  # 주의 = 70~80 구간만
-    ("지금 경고 단계인 굴뚝", {"threshold": 80, "below": 90}),
-    ("현재 위험 단계 이상 굴뚝", {"threshold": 90, "at_least": True}),
+    ("지금 주의 이상인 굴뚝 몇 곳", {"grade": "주의", "or_above": True}),  # 주의 이상 = 주의·경고·위험·초과(70~)
+    ("지금 주의인 굴뚝 몇 곳", {"grade": "주의", "or_above": False}),  # 주의 = 주의 등급만(70~80)
+    ("지금 경고 단계인 굴뚝", {"grade": "경고", "or_above": False}),
+    ("현재 위험 단계 이상 굴뚝", {"grade": "위험", "or_above": True}),
 ])
 def test_stage_is_a_band_and_stage_or_above_is_open(text, args):
     """12-07 결정: '주의' = 70~80, '주의 이상' = 70~ (rules.json v1: 주의 70·경고 80·위험 90·초과 100)."""
@@ -833,8 +833,15 @@ def test_stage_is_a_band_and_stage_or_above_is_open(text, args):
     assert got["tool"] == "limit_status" and {k: got["args"].get(k) for k in args} == args and got["args"]["condition"] == "near"
 
 
-def test_stage_band_counts_only_that_band(pgdb):
-    r = _tool(pgdb, "limit_status", {"scope": "national", "look": "now", "period": "latest", "condition": "near", "threshold": 80, "below": 90})
-    assert r.summary["n_matched"] == 0 and "기준의 80% 이상 90% 미만인 굴뚝은 없습니다." in render(r)  # 가나에너지 2는 92%(위험 구간)
-    r = _tool(pgdb, "limit_status", {"scope": "national", "look": "now", "period": "latest", "condition": "near", "threshold": 90, "below": 100})
-    assert r.summary["n_matched"] == 1
+def test_grades_have_one_level_per_value_and_a_grade_column(pgdb):
+    """12-07 결정: 등급제. 값 하나는 넘은 가장 높은 등급 하나(85% = 경고). 표에 등급 칸."""
+    from app.tools.core import grade_of, grade_range
+
+    assert [grade_of(v) for v in (None, 69.9, 70, 85, 90, 99.99, 100, 250)] == [None, "정상", "주의", "경고", "위험", "위험", "초과", "초과"]
+    assert (grade_range("주의", False), grade_range("주의", True), grade_range("초과", False)) == ("70~80%", "70% 이상", "100% 이상")
+    base = {"scope": "national", "look": "now", "period": "latest", "condition": "near", "threshold": 80}
+    r = _tool(pgdb, "limit_status", {**base, "grade": "경고"})
+    assert r.summary["n_matched"] == 0 and "지금(11:30 측정분) 경고 등급(기준의 80~90%)인 굴뚝은 없습니다." in render(r)  # 가나에너지 2는 92% = 위험
+    r = _tool(pgdb, "limit_status", {**base, "grade": "경고", "or_above": True})
+    assert r.summary["n_matched"] == 1 and r.rows[0]["grade"] == "위험" and any(c["key"] == "grade" for c in r.columns)
+    assert render(r).splitlines()[1].startswith("지금(11:30 측정분) 경고 이상 등급(기준의 80% 이상)인 굴뚝은 1곳(사업장 1곳)입니다.")

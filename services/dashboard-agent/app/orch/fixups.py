@@ -153,8 +153,10 @@ def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | No
             # '곧·예측·넘을' 같은 앞일 말이 있으면 AI 판정 목록 그대로
             n = min(max(int(pct.group(1)), 50), 100) if pct else _STAGE_PCT[stage.group(1)]
             keep = {k: v for k, v in a.items() if k in ("scope", "region", "pollutant")}
-            band = stage is not None and not pct and stage.group(2) != "이상"  # '주의인 굴뚝'은 그 단계 구간만(주의 70~80), '주의 이상'은 70 이상 전부
-            cond = {"condition": "exceed"} if n >= 100 else {"condition": "near", "threshold": n, **({"below": n + 10} if band else {"at_least": True})}
+            if stage is not None and not pct:  # 등급(core.GRADES): '주의인' = 주의 등급만(70~80), '주의 이상' = 주의 등급 이상(70~)
+                cond = {"condition": "near", "threshold": n, "grade": stage.group(1), "or_above": stage.group(2) == "이상"}
+            else:  # 숫자 %: 그 % 이상 전부(초과 포함)
+                cond = {"condition": "exceed"} if n >= 100 else {"condition": "near", "threshold": n, "at_least": True}
             tool, a = "limit_status", {**keep, "look": "now", "period": "latest", **cond}
         if tool == "decision_status" and not (a.get("name") or a.get("target")) and a.get("scope") in (None, "", "stack_named", "site_named", "stack_selected", "site_selected"):
             # 대상 없는 판정 = 여러 곳 목록(12-07 측정: '곧 넘을 것 같은 굴뚝 top 5' → decision_status 굴뚝 이름 폼). 같은 뜻의 다른 질문은 forecast 전국으로 갔다
