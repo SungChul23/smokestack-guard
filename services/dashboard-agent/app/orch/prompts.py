@@ -73,6 +73,7 @@ COMMON = {
 }
 DATA_ONLY = {"measure": _st(["last", "mean", "max", "min", "median", "stddev", "ratio", "peak_time"]), "condition": _st(["exceed", "near"]), "threshold": {"type": "number"},
              "hours": {"type": "integer", "description": "급등을 볼 최근 N시간(말했을 때만)"},
+             "min_stacks": {"type": "integer", "description": "굴뚝 N개 이상 사업장만(signal)"},
              "direction": _st(["high", "low"]), "metric": _st(["value", "ratio"]), "top_n": {"type": "integer"}, "query": _st(),
              "look": _st(["now", "any", "count", "duration", "new"], "기준 대비 현황에서 볼 것(말한 것만)"),
              "focus": _st(["empty", "stopped", "no_signal", "maintenance", "inspection", "checking", "not_monitored", "null_value", "no_row"], "빈 칸 현황에서 사용자가 말한 이유만(가동중지 stopped, 미수신 no_signal, 점검 inspection, 보수 maintenance)"),

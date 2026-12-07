@@ -343,3 +343,25 @@ def test_surge_question_goes_to_data_without_the_route_model():
 
     assert code_route("최근 3시간 이내에 Nox 수치가 급등한 굴뚝들을 찾아줘", None) == (["data"], "code")
     assert code_route("갑자기 오른 곳 있어?", None) == (["data"], "code")
+
+
+# ── 굴뚝 N개 이상 사업장(12-07 결정) ─────────────────────────
+def test_sites_with_at_least_n_stacks(pgdb):
+    r = _tool(pgdb, "signal", {"scope": "national", "min_stacks": 2})  # 12-07 운영: '전국 사업장 기준 굴뚝 개수가 5개 이상 되는 사업장'
+    assert r.status == "ok" and [(x["group"], x["n_stacks"]) for x in r.rows] == [("가나에너지(주)", 2)]  # 굴뚝 1개인 사업장은 빠진다
+    assert r.summary["n_stacks"] == 2 and "굴뚝 2개 이상" in r.title
+    assert render(r).splitlines()[1] == "굴뚝이 2개 이상인 사업장은 1곳입니다. 가장 많은 곳은 가나에너지(주) 2개입니다."  # 제목 다음 첫 문장
+
+
+def test_sites_with_at_least_n_stacks_none(pgdb):
+    r = _tool(pgdb, "signal", {"scope": "national", "min_stacks": 5, "group_by": "sigungu"})  # 시군구로 와도 사업장 단위로 센다
+    text = render(r)
+    assert "굴뚝이 5개 이상인 사업장은 없습니다." in text and "이 범위에 굴뚝이 없습니다" not in text
+
+
+def test_min_stacks_is_counted_before_the_40_row_cut(pgdb, monkeypatch):
+    from app.tools import queries as qmod
+
+    monkeypatch.setattr(qmod, "MAX_ROWS", 1)  # 40줄로 자른 뒤 거르면 굴뚝 2개 사업장이 빠질 수 있다
+    r = _tool(pgdb, "signal", {"scope": "national", "min_stacks": 2})
+    assert [x["group"] for x in r.rows] == ["가나에너지(주)"]

@@ -401,7 +401,11 @@ def _card_status_help(ctx: Ctx, a: dict, _scope: Scope | None) -> ToolResult:
 
 
 def _card_signal(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
-    return q.signal(ctx.db, scope, _item(a), _period(ctx, a, "latest"), _asof(ctx), group_by=str(a.get("group_by") or "status"))
+    min_stacks = a.get("min_stacks")
+    group_by = str(a.get("group_by") or "status")
+    if min_stacks and group_by not in ("site", "stack"):  # 굴뚝 수 조건은 사업장 단위(12-07)
+        group_by = "site"
+    return q.signal(ctx.db, scope, _item(a), _period(ctx, a, "latest"), _asof(ctx), group_by=group_by, min_stacks=int(min_stacks) if min_stacks else None)
 
 
 def _card_exceed_history(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -564,7 +568,7 @@ HANDLERS: dict[str, Handler] = {
 # 카드 전용 도구: 화면 카드로만 실행하고 모델이 고르는 도구 목록(llm_schema)에는 넣지 않는다.
 # (목록에 넣으면 캐시된 프롬프트와 도구 선택 정확도가 바뀌어 평가를 다시 해야 한다. 자유 입력에 열 때 평가 후 옮긴다.)
 CARD_ONLY: dict[str, Handler] = {
-    "signal": _h(_card_signal, "any", "pollutant", "period", "date", "group_by", "date_from", "date_to", "time_from", "time_to"),
+    "signal": _h(_card_signal, "any", "pollutant", "period", "date", "group_by", "min_stacks", "date_from", "date_to", "time_from", "time_to"),
     "exceed_history": _h(_card_exceed_history, "any", "pollutant", "period", "date"),
     "exceed_duration": _h(_card_exceed_duration, "stack", "pollutant", "period", "date"),
     "excluded": _h(_card_excluded, "any", "pollutant", "period", "date", "status", "group_by", "date_from", "date_to", "time_from", "time_to"),

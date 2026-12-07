@@ -58,6 +58,7 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
     "measure": {"type": "string", "enum": ["last", "mean", "max", "min"], "description": "집계: last 최신 값, mean 평균, max 최댓값, min 최솟값."},
     "direction": {"type": "string", "enum": ["high", "low"], "description": "high 높은 순, low 낮은 순."},
     "metric": {"type": "string", "enum": ["value", "ratio"], "description": "value 측정값 순, ratio 기준 대비 % 순."},
+    "min_stacks": {"type": "integer", "minimum": 1, "maximum": 500, "description": "굴뚝이 N개 이상인 사업장만('굴뚝 5개 이상 사업장'). 사업장별로 묶고 굴뚝 많은 순."},
     "group_by": {"type": "string", "enum": ["status", "sido", "sigungu", "site", "stack", "reason"], "description": "묶는 기준: status 상태별 개수, sido 시도별, sigungu 시군구별, site 사업장별, stack 굴뚝별, reason 이유별."},
     "status": {"type": "string", "enum": ["stopped", "checking", "no_signal", "maintenance", "inspection", "not_monitored", "ambiguous", "other", "null_value"],
                "description": "상태 코드: stopped 가동중지, checking 확인중, no_signal 미수신, maintenance 보수중, inspection 점검중, not_monitored 미측정, null_value 상태는 정상인데 값이 비어 있음."},

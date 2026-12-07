@@ -394,7 +394,8 @@ NEAR_PCT = 90.0  # 근접 기준(%). 초과(100%)와 섞지 않는다
 GROUP_BY = ("status", "sido", "sigungu", "site", "stack")
 
 
-def signal(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | None, tool: str = "signal", near_pct: float = NEAR_PCT, group_by: str = "status") -> ToolResult:
+def signal(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | None, tool: str = "signal", near_pct: float = NEAR_PCT, group_by: str = "status",
+           min_stacks: int | None = None) -> ToolResult:
     """범위의 굴뚝을 초과(비율 ≥ 100)·근접(≥ near_pct)·정상·자료 없음으로 센다. latest 기간은 가장 최근 정상 값, 나머지는 기간 중 최대 비율로 가른다.
     group_by: status 상태별 개수 + 정상이 아닌 굴뚝 · sigungu 시군구별 · site 사업장별 묶음(굴뚝을 나열하지 않고 묶어서 센다, 2026-12-05)
     · stack 사업장별 묶음 + 그 안의 굴뚝 전부를 상태와 함께(12-07 운영: '이천시 굴뚝들 리스트'가 3번 실패. 굴뚝마다 한 줄이면 경기도 417줄이라 사업장 줄 안에 적는다)."""
@@ -415,6 +416,12 @@ def signal(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | No
         [item, period.start, period.end, *sp],
     )
 
+    if min_stacks and group_by in ("site", "stack"):  # 굴뚝 N개 이상 사업장만(12-07). 표를 자르기 전에 거른다(범위 안 굴뚝 수 기준)
+        per_site: dict[str, int] = {}
+        for r in rows:
+            per_site[r["site_id"]] = per_site.get(r["site_id"], 0) + 1
+        rows = [r for r in rows if per_site[r["site_id"]] >= min_stacks]
+
     def level(r: dict) -> str:
         if r["ratio"] is None:
             return "자료 없음"
@@ -424,7 +431,12 @@ def signal(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | No
     for r in rows:
         counts[level(r)] += 1
     if group_by != "status":
-        return _signal_groups(rows, level, counts, scope, item, period, as_of, group_by, near_pct)
+        res = _signal_groups(rows, level, counts, scope, item, period, as_of, group_by, near_pct, by_count=bool(min_stacks))
+        if min_stacks:
+            res.summary["min_stacks"] = min_stacks
+            res.title = res.title.replace(" 사업장별", f" 굴뚝 {min_stacks}개 이상 사업장별", 1)
+            res.notices = [n for n in res.notices if n != "이 범위에 굴뚝이 없습니다."]  # 굴뚝은 있는데 조건에 맞는 사업장이 없다(문장은 render)
+        return res
     order = {"초과": 0, "근접": 1, "자료 없음": 2, "정상": 3}
     listed = sorted((r for r in rows if level(r) != "정상"), key=lambda r: (order[level(r)], -(r["ratio"] or 0), r["stack_key"]))
     limited = len(listed) > MAX_ROWS
@@ -450,7 +462,8 @@ def _code_key(code: Any) -> tuple:
     return tuple(int(p) if p.isdigit() else 0 for p in str(code).split("-"))
 
 
-def _signal_groups(rows: list[dict], level: Any, counts: dict, scope: Scope, item: str, period: Period, as_of: datetime | None, group_by: str, near_pct: float) -> ToolResult:
+def _signal_groups(rows: list[dict], level: Any, counts: dict, scope: Scope, item: str, period: Period, as_of: datetime | None, group_by: str, near_pct: float,
+                   by_count: bool = False) -> ToolResult:
     """신호등을 시군구별·사업장별로 묶는다. 묶음 행은 초과 → 근접 → 자료 없음 → 굴뚝 수 순, 최대 MAX_ROWS."""
     groups: dict[tuple, dict] = {}
     for r in rows:
@@ -471,7 +484,10 @@ def _signal_groups(rows: list[dict], level: Any, counts: dict, scope: Scope, ite
             g["ratios"].append(float(r["ratio"]))
         g["n_sites"].add(r["site_id"])
         g[level(r)] += 1
-    ordered = sorted(groups.values(), key=lambda g: (-g["초과"], -g["근접"], -g["자료 없음"], -g["n_stacks"], g["group"]))
+    if by_count:  # 굴뚝 수 조건을 물었다: 굴뚝 많은 순(12-07)
+        ordered = sorted(groups.values(), key=lambda g: (-g["n_stacks"], -g["초과"], g["group"]))
+    else:
+        ordered = sorted(groups.values(), key=lambda g: (-g["초과"], -g["근접"], -g["자료 없음"], -g["n_stacks"], g["group"]))
     out = []
     for g in ordered[:MAX_ROWS]:
         rs = g["ratios"]

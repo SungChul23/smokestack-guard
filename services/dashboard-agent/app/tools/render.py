@@ -449,6 +449,12 @@ def render(r: ToolResult) -> str:
             else:
                 lines.append(f"시간대별 평균은 {s['peak_hour']}가 {_n(s['peak_mean'])} ppm으로 가장 높고 {s['low_hour']}가 {_n(s['low_mean'])} ppm으로 가장 낮습니다. (정상 값 {s['n_values']}건{many})")
     elif r.tool == "signal_groups":
+        if s.get("min_stacks"):  # 굴뚝 N개 이상 사업장(12-07): 묻는 사실(사업장 수·가장 많은 곳)을 먼저
+            if r.rows:
+                top = r.rows[0]
+                lines.append(f"굴뚝이 {s['min_stacks']}개 이상인 사업장은 {s['n_sites']}곳입니다. 가장 많은 곳은 {top['group']} {top['n_stacks']}개입니다.")
+            else:
+                lines.append(f"굴뚝이 {s['min_stacks']}개 이상인 사업장은 없습니다.")
         if r.status == "ok":
             c = s["counts"]
             word = {"site": "사업장", "stack": "사업장", "sido": "시도"}.get(s["group_by"], "시군구")
