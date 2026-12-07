@@ -528,3 +528,20 @@ def test_breaks_count_value_then_empty_and_show_never_and_most_empty(pgdb):
 def test_empty_cells_top_n(pgdb):
     r = _tool(pgdb, "empty_cells", {"scope": "national", "pollutant": "nox", "period": "week", "top_n": 2})
     assert len(r.rows) == 2
+
+
+# ── 입력칸 미리 쓰기 'N번 굴뚝'(12-07) ────────────────────────
+def test_stack_name_with_beon_matches_the_canonical_label():
+    from app.targets import Known, norm
+
+    assert norm("가나에너지(주) 1번 굴뚝") == norm("가나에너지(주) 굴뚝 1") and norm("가나에너지(주) 15-2번 굴뚝") == norm("가나에너지(주) 굴뚝 15-2")
+    assert norm("가나에너지(주) 1번 굴뚝") != norm("가나에너지(주) 2번 굴뚝")  # 번호가 남아야 한다
+    k = Known()
+    k.add("가나에너지(주) 굴뚝 1", "S1:1")
+    assert k.lookup("가나에너지(주) 1번 굴뚝") == "S1:1" and k.lookup("가나에너지(주) 2번 굴뚝") is None
+
+
+def test_name_only_with_beon_is_the_stack_summary(pgdb, orch_on):
+    bd = OrchBedrock()
+    out = run(pgdb, bd, "가나에너지(주) 2번 굴뚝")
+    assert bd.calls == [] and out["status"] == "ok" and out["plan"]["card"] == "stack_summary" and "굴뚝 2" in out["text"]
