@@ -733,3 +733,15 @@ def test_a_form_with_a_blank_target_stays_as_before(pgdb, orch_on):
     bd = OrchBedrock(data=[[tu("request_form", card="value")]])
     out = run(pgdb, bd, "1~10까지의 굴뚝 값을 보여줘")
     assert out["status"] == "form" and out["form"]["missing"] == [] and out["form"]["message"] != __import__("app.chat", fromlist=["x"]).FORM_CHOOSE
+
+
+def test_vague_report_form_starts_from_the_last_target(pgdb, orch_on):
+    """12-07 결정: '리포트 요약해줘' 앞에 본 대상이 있으면 그 대상을 범위 기본값으로(바꿀 수 있게 열어 둔다)."""
+    hist = [{"q": "가나에너지 1번 지금 값", "tool": "value", "args": {"scope": "stack_selected", "target": "S1:1", "period": "latest"}, "result": "[ok]"}]
+    bd = OrchBedrock()
+    out = run(pgdb, bd, "리포트 요약해줘", history=hist)
+    f = out["form"]
+    assert bd.calls == [] and f["missing"] == ["kind", "scope", "name"] and f["args"] == {"scope": "stack_named", "name": "가나에너지(주) 굴뚝 1"}
+    out2 = run(pgdb, OrchBedrock(), "리포트 요약해줘")
+    assert out2["form"]["args"] == {}  # 앞에 본 대상이 없으면 전국 기본값
+

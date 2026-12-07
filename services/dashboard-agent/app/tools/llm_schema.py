@@ -286,7 +286,8 @@ def validate_call(tool: str, args: dict[str, Any]) -> list[str]:
     spec = {"inputSchema": {"json": schema}}
     schema = spec["inputSchema"]["json"]
     props = schema["properties"]
-    problems = [f"받지 않는 칸: {k}" for k in args if k not in props]
+    code_only = {"prefill"} if tool == "request_form" else set()  # 코드만 넣는 칸(직전 대상 범위 기본값, 12-07). 모델 도구 설명에는 없다
+    problems = [f"받지 않는 칸: {k}" for k in args if k not in props and k not in code_only]
     problems += [f"필수 칸 없음: {k}" for k in schema.get("required", []) if args.get(k) in (None, "")]
     for k, v in args.items():
         p = props.get(k)

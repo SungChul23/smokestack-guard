@@ -262,6 +262,14 @@ def _last_tool(inp: Any) -> str | None:
     return next((str(h["tool"]) for h in reversed(inp.history or []) if isinstance(h, dict) and h.get("tool")), None)
 
 
+def _last_target(inp: Any, db: Any) -> tuple[str, str] | None:
+    """직전 대상(대상 id, name 칸에 쓸 이름): 서버 기록의 [직전 대상], 없으면 직전 턴들의 호출 대상(가장 최근). 막연한 리포트 폼의 범위 기본값(12-07)."""
+    tid = str(inp.prev_target[0]) if inp.prev_target else next(
+        (str((h.get("args") or {}).get("target")) for h in reversed(inp.history or []) if isinstance(h, dict) and (h.get("args") or {}).get("target")), "")
+    name = targets.name_of(db, tid) if tid and db is not None else None
+    return (tid, name) if name else None
+
+
 def _pick_plan(plan: dict[str, Any] | None) -> dict[str, Any] | None:
     """후보를 고르면 화면이 target만 넣어 /agent/card로 다시 보내는 계획. 질문(모델 도구)에서 나온 계획이라는 표시(via=ask)를 단다:
     카드 실행부는 이 계획을 카드 목록 검사 대신 모델 도구 그대로 실행한다(card_runner._run_asked).
@@ -542,7 +550,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
 
         orch = Orchestrator(bedrock=bedrock, model_id=model_id, question=g.text, prev_domain=inp.prev_domain or _domain_of_history(inp.history), now=now, led=led, tr=tr, converse=_converse,
                             recent=_recent_line(inp), name_plan=name_only_plan(g.text, db),
-                            has_history=_last_tool(inp) not in (None, "search_law"))  # 직전 답이 데이터·판정 답일 때만 '무슨 기준이야'를 기준 문장으로
+                            has_history=_last_tool(inp) not in (None, "search_law"), last_target=_last_target(inp, db))  # 직전 답이 데이터·판정 답일 때만 '무슨 기준이야'를 기준 문장으로
     while model_calls < MAX_MODEL_CALLS:
         if model_calls and time.perf_counter() - t0 > time_budget_s():  # 새 호출 전에 남은 시간을 본다(답이 ALB·화면 한도에 걸리지 않게)
             model_down = f"시간 상한 {time_budget_s():g}초"
@@ -916,7 +924,10 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
         if not missing and not is_tool:  # 빈 칸 없는 기능 카드 폼(12-07 운영 '리포트 요약해줘'): 화면에 고를 칸이 없어 기본값(전국 일일)으로만 나갔다. 도구 폼은 대상이 빈 칸이라 그대로
             missing = _choice_slots(card, _known_args(args.get("known"), [], card))
             msg = FORM_CHOOSE if missing else msg
-        out["form"] = {"card": card, "args": _known_args(args.get("known"), missing, card), "missing": missing, "message": msg}
+        # prefill: 미리 골라 두되 열어 두는 값(직전 대상 범위 등, 코드만 넣는다). known은 사용자가 말한 값이라 잠긴다
+        prefill = _known_args(args.get("prefill"), [], card)
+        missing += [k for k in prefill if k not in missing]  # 미리 골라 둔 칸도 열어 둔다(범위를 바꾸면 이름도 바꿀 수 있게)
+        out["form"] = {"card": card, "args": {**prefill, **_known_args(args.get("known"), missing, card)}, "missing": missing, "message": msg}
         return None
     if tool == "search_law":
         return _search_law(args, tr, docs, guardrail, question)
