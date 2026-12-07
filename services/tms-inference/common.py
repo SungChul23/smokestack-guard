@@ -26,7 +26,19 @@ STAGES = ["정상", "주의", "경고", "위험", "초과"]  # 순서 있는 단
 HOLD = "판단 보류"                                  # 순서 없음 — 비교하지 않는다
 ALL_STAGES = [*STAGES, HOLD]
 ITEMS = ("nox", "sox")
-SLOTS = {"nox_clf": "nox", "sox_clf": "sox", "nox_reg": "nox", "sox_reg": "sox"}
+# 슬롯 → 물질. 이름이 _clf로 끝나면 분류, _reg로 끝나면 회귀(현황판 뷰도 이 끝말로 나눈다).
+# {item}_reg는 직접 회귀(판정 행의 pred_ratio_60m), {item}_delta_reg는 변화량 회귀(2026-12-04 추가, 예측 기록·채점만).
+SLOTS = {"nox_clf": "nox", "sox_clf": "sox", "nox_reg": "nox", "sox_reg": "sox",
+         "nox_delta_reg": "nox", "sox_delta_reg": "sox"}
+
+
+def slot_kind(slot: str) -> str:
+    """슬롯 이름 → clf | reg (가운데 말이 있어도 끝말로 정한다)."""
+    if slot.endswith("_clf"):
+        return "clf"
+    if slot.endswith("_reg"):
+        return "reg"
+    raise ValueError(f"슬롯 종류를 알 수 없다: {slot}")
 
 # 엔드포인트로 보내는 피처 22개 (계약 inference-endpoint.md §2, PR #61 결과의 칸 이름 그대로)
 FEATURE_COLUMNS = [

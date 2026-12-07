@@ -41,7 +41,17 @@ def load_rules(path: Path | str = RULES_PATH) -> dict:
                 raise ValueError(f"조건 값의 형이 맞지 않다: {name} {k}={v!r}")
     if rules["rules"][-1]["when"]:
         raise ValueError("마지막 규칙은 when이 비어 있어야 한다(어떤 행도 판정 없이 남지 않게)")
+    for item, slot in (rules.get("primary_reg") or {}).items():
+        if common.SLOTS.get(slot) != item or common.slot_kind(slot) != "reg":
+            raise ValueError(f"primary_reg는 같은 물질의 회귀 슬롯이어야 한다: {item} → {slot!r}")
     return rules
+
+
+def primary_reg_slots(rules: dict) -> dict[str, str]:
+    """물질별 주 회귀 슬롯(판정 행 pred_ratio_60m에 쓰는 슬롯). 규칙 파일 primary_reg가 없으면 직접 회귀 {item}_reg.
+    운영은 물질별 분류 1개 + 회귀 1개다. 직접·변화량 중 선정된 회귀를 설정으로 고른다(#106 E 리뷰, 2026-12-07)."""
+    items = sorted(set(common.SLOTS.values()))
+    return {it: (rules.get("primary_reg") or {}).get(it, f"{it}_reg") for it in items}
 
 
 def _cmp(value, op: str, limit) -> bool:
@@ -74,23 +84,29 @@ def judge(rules: dict, row: dict) -> tuple[str, str]:
     raise AssertionError("마지막 규칙이 항상 맞으므로 오지 않는다")
 
 
-def model_values(predictions: dict[str, dict]) -> dict[tuple, dict]:
+def model_values(predictions: dict[str, dict], primary_reg: dict[str, str] | None = None) -> dict[tuple, dict]:
     """슬롯별 응답 → {(stack_key, item, measured_at): {entry_prob_60m, pred_ratio_60m, model_ids}}.
     분류 슬롯은 확률만, 회귀 슬롯은 예측값만 쓴다. 그 밖의 칸(단계 등)은 보지 않는다."""
+    primary_reg = primary_reg or {}
     out: dict[tuple, dict] = {}
     for slot, body in predictions.items():
-        kind = slot.split("_")[1]
+        kind = common.slot_kind(slot)
+        item = common.SLOTS[slot]
         field = "entry_prob_60m" if kind == "clf" else "pred_ratio_60m"
+        # 판정 행에는 물질마다 값이 하나다: 분류는 {item}_clf, 회귀는 주 회귀 슬롯(primary_reg, 기본 직접 회귀 {item}_reg)만.
+        # 다른 회귀 슬롯은 예측 기록(ml.prediction)과 채점에만 쓴다.
+        primary = slot == (f"{item}_clf" if kind == "clf" else primary_reg.get(item, f"{item}_reg"))
         for p in body.get("predictions", []):
             key = (p["stack_key"], p["item"], p["measured_at"])
             v = out.setdefault(key, {"entry_prob_60m": None, "pred_ratio_60m": None, "model_ids": {}})
-            v[field] = common.num(p.get(field))
+            if primary:
+                v[field] = common.num(p.get(field))
             v["model_ids"][slot] = body.get("model_id")
     return out
 
 
 def decide_rows(rules: dict, targets: list[dict], predictions: dict[str, dict]) -> list[dict]:
-    values = model_values(predictions)
+    values = model_values(predictions, primary_reg_slots(rules))
     out = []
     for t in targets:
         m = values.get((t["stack_key"], t["item"], t["measured_at"]), {})

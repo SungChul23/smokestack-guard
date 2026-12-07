@@ -71,21 +71,30 @@ variable "model_slots" {
     sox_clf = string
     nox_reg = string
     sox_reg = string
+    # 2026-12-04 추가: 변화량 회귀(예측 기록·채점만, 판정에 쓰지 않음). 이름이 _reg로 끝나야 현황판이 회귀로 센다
+    nox_delta_reg = string
+    sox_delta_reg = string
   })
   # 2026-12-01 첫 엔드포인트 시험: sox_clf = S3-C (버전 3, partial-history-tw-v2 — SOx 부분 이력 지원),
-  #                                nox_clf = N4.1-C (V4, K-TMS 실측만 학습, 6칸 완전 이력, 임계 0.389). 운영 채택은 E와 정함
+  #                                nox_clf = N4.1-C (V4, K-TMS 실측만 학습, 6칸 완전 이력, 임계 0.389)
+  # 2026-12-02 nox_clf 교체: N5.1-C (V5.1 CatBoost, K-TMS 실측만 학습, 임계 0.499). 추론 코드 v2(CatBoost 지원)·이미지 cb 필요. 운영 채택은 E와 정함
+  # 2026-12-04 6슬롯(E 선정): 분류 N5.2-C·S5.1-C(CatBoost, S5.1-C는 sox-partial-v2 부분 이력), 직접 회귀 N6.3-R·S6.3-R(CatBoost),
+  #                       변화량 회귀 N6.2-R·S6.2-R(LightGBM, 출력 + ratio_pct). 회귀 4개는 시험용. 추론 코드 v3·이미지 lgbm 필요
   default = {
-    nox_clf = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-4/ktms-only/N4.1-C/bc34ad82731c/e-ml-v4-n4-1-c-bc34ad82731c-2026-12-01-04-51-30-378/output/model.tar.gz"
-    sox_clf = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-3/S3-C/s3-c/20261123-090439-770c0034/e-ml-s3-c-partial-v2-20261123-090439-77-2026-11-23-09-04-51-115/output/model.tar.gz"
-    nox_reg = ""
-    sox_reg = ""
+    nox_clf       = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-5/CatBoost/N5.2-C/98197efd0fe2/e-ml-v5-2-n5-2-c-98197efd0fe2-2026-12-02-05-52-09-122/output/model.tar.gz"
+    sox_clf       = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-5/CatBoost/S5.1-C/02cca9e1d019/e-ml-v5-1-s5-1-c-02cca9e1d019-2026-12-02-04-40-38-312/output/model.tar.gz"
+    nox_reg       = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-6/N6.3-R/output/633227301491/e-ml-reg-cat-n6-3-r-633227301491-2026-12-04-02-06-10-855/output/model.tar.gz"
+    sox_reg       = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-6/S6.3-R/output/68599bfc6997/e-ml-reg-cat-s6-3-r-68599bfc6997-2026-12-04-02-07-49-847/output/model.tar.gz"
+    nox_delta_reg = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-6/N6.2-R/output/81555470b594/e-ml-reg-lgbm-n6-2-r-81555470b594-2026-12-04-01-40-43-420/output/model.tar.gz"
+    sox_delta_reg = "s3://sagemaker-ap-northeast-2-952900391026/e-ml-training-6/S6.2-R/output/27adb43f6c6d/e-ml-reg-lgbm-s6-2-r-27adb43f6c6d-2026-12-04-01-41-39-740/output/model.tar.gz"
   }
 }
+
 
 variable "inference_code_uri" {
   description = "추론 코드 묶음 S3 경로(s3://<결과 버킷>/code/<버전>/sourcedir.tar.gz). E가 작성한다. 비면 SageMaker 자원을 하나도 만들지 않는다(엔드포인트는 추론 코드 없이 시작하지 못함). 고칠 때는 새 버전 경로로 바꾼다"
   type        = string
-  default     = "s3://smokestack-tms-inference-952900391026/code/v1/sourcedir.tar.gz" # v1 = E PR #100(52622b6) inference.py + requirements xgboost만
+  default     = "s3://smokestack-tms-inference-952900391026/code/v3/sourcedir.tar.gz" # v3 = v2 + 변화량 변환(prediction_transform)·LightGBM·sox-partial-v2 판정(A가 2026-12-04, E 요청), requirements +lightgbm. 이전 메모: v2 = v1 + CatBoost 지원(model_fn 검사·SHAP, A가 2026-12-02 추가, E 확인 필요), requirements xgboost·catboost
 
   validation {
     condition     = var.inference_code_uri == "" || can(regex("^s3://[^/]+/code/[^/]+/sourcedir\\.tar\\.gz$", var.inference_code_uri))
@@ -94,9 +103,9 @@ variable "inference_code_uri" {
 }
 
 variable "sklearn_image_uri" {
-  description = "추론 컨테이너 이미지. AWS sklearn 1.9-0(학습과 같음)에 xgboost 3.4.1을 미리 넣은 우리 이미지(ecr.tf, serving-image/Dockerfile). 서버리스는 켜질 때 설치할 수 없다 (research R16)"
+  description = "추론 컨테이너 이미지. AWS sklearn 1.9-0(학습과 같음)에 xgboost 3.4.1·catboost 1.2.10을 미리 넣은 우리 이미지(ecr.tf, serving-image/Dockerfile). 서버리스는 켜질 때 설치할 수 없다 (research R16)"
   type        = string
-  default     = "952900391026.dkr.ecr.ap-northeast-2.amazonaws.com/tms-inference-serving:sklearn-1.9-0-xgb-3.4.1-r2"
+  default     = "952900391026.dkr.ecr.ap-northeast-2.amazonaws.com/tms-inference-serving:sklearn-1.9-0-xgb-3.4.1-cb-1.2.10-lgbm-4.6.0" # 2026-12-04 LightGBM 추가(사람이 빌드·푸시)
 }
 
 variable "serverless_memory_mb" {
@@ -112,7 +121,7 @@ variable "serverless_max_concurrency" {
 }
 
 variable "schedule_enabled" {
-  description = "30분 예약(:20·:50) 실행 여부. 추론 코드·슬롯을 채우고 수동 실행으로 확인한 뒤 켠다 (quickstart §6)"
+  description = "30분 예약(:20·:50) 실행 여부. 추론 코드·슬롯을 채우고 수동 실행으로 확인한 뒤 켠다 (quickstart §6). 2026-12-02 분류 2개(N5.1-C·S3-C)로 켬"
   type        = bool
-  default     = false
+  default     = true
 }

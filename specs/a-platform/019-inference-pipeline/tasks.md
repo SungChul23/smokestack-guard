@@ -88,10 +88,11 @@
 - [X] T047 사람: `migrate`(010) → `tms-inference` plan·apply(Lambda 코드) → 수동 실행으로 변화 없음 확인(슬롯 비어 있음, 12-01 09:30 칸 `cc63da7f`)
 - [X] T048 같이: E 코드(#100 `52622b6`)를 `code/v1/sourcedir.tar.gz`(requirements xgboost만)로 올림 → 슬롯 `sox_clf` = S3-C(부분 이력까지 시험) → AWS 이미지는 켜질 때 설치 불가로 실패 → xgboost를 넣은 ECR 이미지(`serving-image/`, `ecr.tf`)로 교체 → 직접 호출(콜드 스타트 22초) → 수동 실행 `45f22617`로 `ml.prediction` 725행·SHAP 저장, 채점 뷰 확인 (research R16)
 - [ ] T049 #100 리뷰 댓글(사용자 말투 초안, 승인 뒤 게시)
-- [ ] T050 슬롯 4개를 채울 때 호출을 Step Functions Map(슬롯별 병렬)으로: invoke Lambda는 슬롯 하나만 처리, 슬롯별 재시도·시간 제한, 결과를 모아 decide에 넘김. 2026-12-01 측정 콜드 스타트 약 22초(6분 유휴 뒤) → 순차 4개면 약 90초, 병렬이면 가장 느린 것 하나
+- [X] T050 (2026-12-04, Map 대신 invoke Lambda 안의 스레드 병렬로 대체 — 슬롯별 실패 분리는 그대로, 상태 머신 변경 없음. 6슬롯이 가장 느린 콜드 스타트 하나만 기다림) 원안: 슬롯 4개를 채울 때 호출을 Step Functions Map(슬롯별 병렬)으로: invoke Lambda는 슬롯 하나만 처리, 슬롯별 재시도·시간 제한, 결과를 모아 decide에 넘김. 2026-12-01 측정 콜드 스타트 약 22초(6분 유휴 뒤) → 순차 4개면 약 90초, 병렬이면 가장 느린 것 하나
 - [ ] T051 화면용 굴뚝별 최신 예측 뷰(마이그레이션 011): 현재 비율·단계·진입 확률·임계·예상 비율·이력 6칸·SHAP 상위 3·직전 예측 채점. D의 UI 데이터 형태(StackForecast)에 맞춤. 예측이 없으면 null이라 슬롯을 채우면 화면 수정 없이 값이 나타난다
 - [ ] T052 #100 머지 뒤: 손으로 올린 `code/v1/` 대신 Terraform이 `services/ml-inference/`를 묶어 `code/<내용 해시>/`에 올리고 `inference_code_uri`를 자동으로 채움(requirements는 xgboost만)
 - [ ] T053 RDS가 꺼져 Save를 건너뛴 회차를 S3 gold(decisions·predictions)로 다시 채우는 사람 명령(지난 run_id의 경로로 save를 다시 부름, 알림은 보내지 않음)
+- [X] T054 (2026-12-04) 6슬롯: 분류 N5.2-C·S5.1-C 교체 + 회귀 4개 시험(직접 `{item}_reg` = N6.3-R·S6.3-R CatBoost, 변화량 `{item}_delta_reg` = N6.2-R·S6.2-R LightGBM, 출력 + ratio_pct). 슬롯 종류는 이름 끝말(`_clf`·`_reg`)로 정함(`common.slot_kind`). 판정 행의 `pred_ratio_60m`은 직접 회귀만, 변화량은 `ml.prediction`·채점에만. 추론 코드 v3(LightGBM·`prediction_transform`·`sox-partial-v2`), 이미지 `…-lgbm-4.6.0`. 마이그레이션 013: `ml.prediction.slot` CHECK 6개 + `v_ops_model_score` 회귀 칸(RMSE·편향·기준선·회귀 진입 채점), 현황판 E 탭 회귀 표
 
 ## Phase 10: Polish
 

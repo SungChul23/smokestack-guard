@@ -17,9 +17,9 @@ variable "db_multi_az" {
 }
 
 variable "db_instance_class" {
-  description = "RDS 인스턴스 클래스"
+  description = "RDS 인스턴스 클래스. 2026-12-04 micro(1GB)에서 small(2GB)로: 남은 메모리 58~127MB, 스왑 최대 526MB였다(추론 데이터·현황판 집계 증가)"
   type        = string
-  default     = "db.t4g.micro"
+  default     = "db.t4g.small"
 }
 
 variable "db_engine_version" {

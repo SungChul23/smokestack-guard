@@ -182,3 +182,18 @@ code/<버전>/sourcedir.tar.gz                       추론 코드 (E 작성, �
 - 15:30에 90% 미만이던 NOx 중 60분 안 실제 진입 23건의 절반(12)은 모델이 볼 수 없었다: 상태 이상 10(직후 140~247% 고농도, 한 사업장 굴뚝 4개 동시), 6칸 이력 부족 2. 모델 밖 규칙("상태 이상 → 정상 복귀 직후" 표시)과 NOx 부분 이력이 개선 여지다.
 - 확률을 알림에 그대로 쓰면 NOx만 회차당 헛경보 약 20건(하루 수백 건, E 측정 약 330건/일과 맞음). 사전 경고는 화면 표시 위주나 연속 조건으로 설계한다.
 - RDS가 꺼져 Save를 건너뛴 회차는 S3 gold에만 남는다. gold → RDS 다시 채우기 명령은 아직 없다(T053).
+
+## R18. NOx 분류를 CatBoost N5.1-C로 교체 (2026-12-02)
+
+- 모델: `e-ml-training-5/CatBoost/N5.1-C`(V5.1, CatBoostClassifier, K-TMS 실측만 학습, 임계 0.4989, `catboost_version` 1.2.10).
+- E 추론 코드(#100, XGBoost 기준)는 CatBoost를 거부했다. CatBoost는 sklearn 속성(`n_features_in_` = 0, `feature_names_in_` 없음)을 채우지 않아 `model_fn`이 "모델 Feature 수 불일치"로 막았다.
+- E가 바빠 **A가 `services/ml-inference/inference.py`에 CatBoost 지원만 더했다(E 확인 필요)**.
+  - `model_fn`: CatBoost면 `feature_names_`로 22개 순서, 학습·서빙 `catboost_version` 일치, 분류는 `Logloss`를 확인한다.
+  - `_shap_top3`: CatBoost는 `get_feature_importance(type="ShapValues")`로 계산하고 응답 모양은 XGBoost와 같게 했다(출발점 + 22개, log-odds, 상위 3개).
+  - 회귀 `prediction_transform`은 넣지 않았다(회귀는 다시 학습 중).
+- 서빙 이미지에 `catboost==1.2.10`을 더해 태그 `sklearn-1.9-0-xgb-3.4.1-cb-1.2.10`(1.1GB)로 올렸다. 추론 코드 묶음은 `code/v2/`(requirements xgboost·catboost)다.
+- 검증:
+  - 로컬: 기존 XGBoost 모델(S3-C 완전·부분 이력, N4.1-C, N4.1-R)은 원본 코드와 응답이 완전히 같다. N5.1-C는 500행 통과, SHAP `available`, raw_margin의 시그모이드가 확률과 같다.
+  - 실가동(실행 `20261202T1330-5d76c08a`, 13:30 칸, 2분 9초): `nox_clf` N5.1-C 1,558행(19초), `sox_clf` S3-C 666행 + 부분 이력 222행(27초), 예측 2,446행.
+  - 같은 피처로 엔드포인트 응답과 로컬 계산을 비교했다. S3-C(원본 코드) 888행, N5.1-C 1,558행 모두 확률 차이 0, 진입 예측이 일치한다. 이미지·코드 교체가 기존 모델 결과를 바꾸지 않았다.
+- 채점은 답지(14:00·14:30)가 RDS에 들어온 뒤 `ml.v_ops_model_score`로 한다(N4.1-C 12-01: 재현율 45%·정밀도 19%).

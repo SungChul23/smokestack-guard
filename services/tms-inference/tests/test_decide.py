@@ -139,3 +139,44 @@ def test_partial_history_row_with_model_result_is_not_held():
     rows = decide.decide_rows(rules, [partial, no_model], p)
     assert (rows[0]["stage"], rows[0]["rule"], rows[0]["entry_prob_60m"]) == ("정상", "normal", 0.7)  # v1: 모델 결과가 있으면 보류 아님
     assert (rows[1]["stage"], rows[1]["rule"]) == ("판단 보류", "insufficient_history")           # 모델 결과 없으면 그대로 보류
+
+
+def test_delta_slot_is_recorded_but_does_not_set_pred():
+    """변화량 회귀(nox_delta_reg)는 model_ids에만 남고, 판정 행의 pred_ratio_60m은 직접 회귀(nox_reg) 값이다."""
+    p = {**preds("nox_reg", "N6.3-R", **{"1": 85.0}), **preds("nox_delta_reg", "N6.2-R", **{"1": 95.0})}
+    v = decide.model_values(p)[("서울|공장|1", "nox", T)]
+    assert v["pred_ratio_60m"] == 85.0
+    assert v["model_ids"] == {"nox_reg": "N6.3-R", "nox_delta_reg": "N6.2-R"}
+    only_delta = decide.model_values(preds("nox_delta_reg", "N6.2-R", **{"1": 95.0}))[("서울|공장|1", "nox", T)]
+    assert only_delta["pred_ratio_60m"] is None
+
+
+def test_slot_kind_uses_suffix():
+    assert common.slot_kind("nox_clf") == "clf"
+    assert common.slot_kind("sox_delta_reg") == "reg" and common.slot_kind("nox_reg") == "reg"
+    with pytest.raises(ValueError):
+        common.slot_kind("nox_delta")
+
+
+def test_primary_reg_selects_delta_slot():
+    """rules.json primary_reg로 주 회귀를 변화량 슬롯으로 바꾸면 판정 행 pred_ratio_60m이 그 값이 된다(#106 E 리뷰)."""
+    p = {**preds("nox_reg", "N6.3-R", **{"1": 85.0}), **preds("nox_delta_reg", "N6.2-R", **{"1": 95.0})}
+    v = decide.model_values(p, {"nox": "nox_delta_reg"})[("서울|공장|1", "nox", T)]
+    assert v["pred_ratio_60m"] == 95.0
+    assert v["model_ids"] == {"nox_reg": "N6.3-R", "nox_delta_reg": "N6.2-R"}
+    rules = {**decide.load_rules(), "primary_reg": {"nox": "nox_delta_reg"}}
+    assert decide.primary_reg_slots(rules) == {"nox": "nox_delta_reg", "sox": "sox_reg"}
+    rows = decide.decide_rows(rules, [target("1", ratio=60)], p)
+    assert rows[0]["pred_ratio_60m"] == 95.0
+
+
+def test_rules_file_primary_reg_defaults_to_direct():
+    assert decide.primary_reg_slots(decide.load_rules()) == {"nox": "nox_reg", "sox": "sox_reg"}
+
+
+@pytest.mark.parametrize("bad", [{"nox": "sox_reg"}, {"nox": "nox_clf"}, {"nox": "nox_lstm"}])
+def test_primary_reg_must_be_same_item_regression(tmp_path, bad):
+    path = tmp_path / "rules.json"
+    path.write_text(json.dumps({**decide.load_rules(), "primary_reg": bad}), encoding="utf-8")
+    with pytest.raises(ValueError):
+        decide.load_rules(path)
