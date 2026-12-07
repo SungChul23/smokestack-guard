@@ -77,7 +77,16 @@ REPORT_ASK = re.compile(r"^\s*(?P<when>어제|오늘|이번\s*주|주간|지난\
 _REPORT_KIND = {"어제": "daily", "오늘": "today", "이번주": "weekly", "주간": "weekly", "지난7일": "weekly", "이번달": "monthly", "월간": "monthly", "지난달": "last_month"}
 
 
+# '○○ 굴뚝 N … 왜 (지금) 초과·높게·경고…'(12-07 결정): 판단 근거를 모델 없이(queries_why). 굴뚝 번호가 있어야 한다
+WHY_ASK = re.compile(r"^(?P<name>.+?)\s*(?P<poll>nox|sox|질소\s*산화물|황\s*산화물)?\s*(?:는|은|이|가)?\s*왜\s*(?:지금\s*)?(?:초과|높|넘|근접)", re.I)
+_HAS_STACK = re.compile(r"굴뚝\s*\d|\d{1,3}(?:-\d{1,2})?\s*번")
+
+
 def fixed_plan(question: str) -> list[dict] | None:
+    m = WHY_ASK.search(question.strip())
+    if m and _HAS_STACK.search(m.group("name")):
+        poll = (m.group("poll") or "").lower().replace(" ", "")
+        return [{"tool": "why_now", "args": {"scope": "stack_named", "name": m.group("name").strip(), "pollutant": "sox" if poll in ("sox", "황산화물") else "nox"}}]
     if WHOLE.search(question) or TROUBLE.search(question):
         return [dict(c, args=dict(c["args"])) for c in WHOLE_PLAN]
     m = REPORT_ASK.search(question)

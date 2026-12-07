@@ -677,3 +677,36 @@ def test_tms_definition_is_a_fixed_answer(text, want):
     from app.guard import check_input
 
     assert check_input(text).reason == want  # 12-07 측정: 법령 Agent가 넘겨 '이해하지 못했습니다'
+
+
+# ── '왜 지금 초과로 나와?'(12-07 결정 틀) ─────────────────────────
+def test_why_now_explains_with_facts_after_a_stop(pgdb, orch_on):
+    key = stack_key("S1", "1")
+    c = pgdb.conn
+    c.execute("UPDATE obs.measurement_30m SET value=NULL, limit_value=NULL, ratio_pct=NULL, status_code=1 WHERE stack_key=%s AND item='nox' AND measured_at >= '2026-11-12 08:30' AND measured_at <= '2026-11-12 10:30'", (key,))
+    c.execute("UPDATE obs.measurement_30m SET value=60, limit_value=50, ratio_pct=120 WHERE stack_key=%s AND item='nox' AND measured_at >= '2026-11-12 11:00'", (key,))
+    try:
+        bd = OrchBedrock()
+        out = run(pgdb, bd, "가나에너지(주) 굴뚝 1 NOx 왜 지금 초과로 나와?")  # 12-07 재시험: 빈 칸 현황·대상 묻는 폼으로 답함
+        text = out["text"]
+        assert bd.calls == [] and out["status"] == "ok"
+        assert "가장 최근에 받은 2026-11-12 11:30 측정값(30분 평균)이 60.00 ppm으로 허용기준 50.00 ppm의 120.0%라 초과로 안내했습니다." in text
+        assert "2026-11-12 11:00부터 넘은 상태가 이어지고 있습니다." in text
+        assert "그 전 2.5시간은 가동중지 상태로 값이 없었고, 2026-11-12 11:00 값은 그 뒤 처음 들어온 값입니다." in text
+        assert "설비 원인은 이 자료로 알 수 없습니다." in text
+    finally:
+        c.execute("UPDATE obs.measurement_30m SET value=20, limit_value=50, ratio_pct=40, status_code=0 WHERE stack_key=%s AND item='nox' AND measured_at >= '2026-11-12 08:30'", (key,))
+
+
+def test_why_now_when_not_exceeding_or_no_data(pgdb):
+    r = _tool(pgdb, "why_now", {"scope": "stack_named", "name": "가나에너지(주) 굴뚝 2", "pollutant": "nox"})
+    assert "92.0%로 초과는 아니며, 기준의 90% 이상이라 근접입니다." in render(r)
+    r = _tool(pgdb, "why_now", {"scope": "stack_named", "name": "사아정유 굴뚝 1", "pollutant": "nox"})
+    assert "최근 3시간 동안 정상 측정값이 없어 지금 상태를 판단할 수 없습니다." in render(r)
+
+
+@pytest.mark.parametrize("text", ["왜 지금 초과야?", "가나에너지 왜 초과야", "초과하면 왜 처벌받아?"])
+def test_why_without_a_stack_goes_on(text):
+    from app.orch.route import fixed_plan
+
+    assert fixed_plan(text) is None or fixed_plan(text)[0]["tool"] != "why_now"

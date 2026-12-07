@@ -351,6 +351,13 @@ def _card_empty_cells(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     return empty_cells(ctx.db, scope, _item(a), _period(ctx, a, "today"), str(a.get("focus") or "empty"), _asof(ctx), top_n=a.get("top_n"))
 
 
+def _card_why_now(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    """'왜 지금 초과로 나와?'(12-07): 판단 근거(최근 값·기준·언제부터·직전 빈 구간). 고정 계획에서만 부른다."""
+    from app.tools.queries_why import why_now
+
+    return why_now(ctx.db, scope, _item(a), ctx.now, _asof(ctx))
+
+
 def _card_surge(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     """급등(12-07): 최근 N시간(기본 3, 최대 24)."""
     from app.tools.queries_surge import surge
@@ -584,10 +591,11 @@ CARD_ONLY: dict[str, Handler] = {
     "report": _h(_card_report, "any", "kind", "date", "date_from", "date_to", "time_from", "time_to"),
     "month_card": _h(_card_month_card, "any", "pollutant", "period"),
     "complaint": _h(_card_complaint, "site", "pollutant", "period", "date"),
+    "why_now": _h(_card_why_now, "stack", "pollutant"),  # 고정 계획 전용(route.WHY_ASK), 모델 도구 아님
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}
-AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status", "surge"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
+AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status", "surge", "why_now"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
 
 
 FILTERABLE = frozenset({"attention", "rank", "reception", "site_view", "signal", "exceed_history"})

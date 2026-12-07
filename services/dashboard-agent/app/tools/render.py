@@ -450,6 +450,25 @@ def render(r: ToolResult) -> str:
         if r.status == "ok":
             ok = f", 처음 정상 값은 {_t(s['first_ok'])}" if s.get("first_ok") else ", 정상 값은 아직 없습니다"
             lines.append(f"이 굴뚝 자료는 {_t(s['first_row'])}부터 있습니다{ok}. (모두 {s['n_rows']}칸)")
+    elif r.tool == "why_now":  # '왜 지금 초과로 나와?'(12-07 결정 틀): 판단 근거만, 원인은 추정하지 않는다
+        if r.status != "ok":
+            last = f" 마지막 정상 값은 {_t(s['last_ok'])}입니다." if s.get("last_ok") else ""
+            lines.append(f"최근 {s['hours']}시간 동안 정상 측정값이 없어 지금 상태를 판단할 수 없습니다.{last}")
+        else:
+            head = f"가장 최근에 받은 {_t(s['at'])} 측정값(30분 평균)이 {_n(s['value'])} ppm으로 허용기준 {_n(s['limit_value'])} ppm의 {_n(s['ratio_pct'], 1)}%"
+            if s["state"] == "초과":
+                text = head + "라 초과로 안내했습니다."
+                if s.get("since") and s["since"] != s["at"]:
+                    text += f" {_t(s['since'])}부터 넘은 상태가 이어지고 있습니다."
+            elif s["state"] == "근접":
+                text = head + "로 초과는 아니며, 기준의 90% 이상이라 근접입니다."
+            else:
+                text = head + "로 지금은 초과가 아닙니다."
+            if s.get("gap_hours"):
+                text += f" 그 전 {_n(s['gap_hours'], 1)}시간은 {s['gap_reason']} 상태로 값이 없었고, {_t(s.get('since') or s['at'])} 값은 그 뒤 처음 들어온 값입니다."
+            if s.get("extreme"):
+                text += " 기준의 200%를 넘는 값이라 측정기 이상일 수 있어 확인해 주십시오."
+            lines.append(text + " 측정값은 한국환경공단 공개 자료(CleanSYS)를 받은 것이며, 설비 원인은 이 자료로 알 수 없습니다.")
     elif r.tool == "surge":
         when = r.meta.period_label or "최근"
         tail = f"(굴뚝 {s['n_stacks']}곳 중 30분·1시간 전 값이 없어 계산할 수 없던 곳 {s['n_uncomputed']}곳)" if s.get("n_uncomputed") else f"(굴뚝 {s['n_stacks']}곳)"
