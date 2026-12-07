@@ -74,6 +74,7 @@ TROUBLE = re.compile(r"^\s*(?:지금|오늘|전국|혹시)?\s*(?:문제\s*(?:있
 # 운영 요약 보고(12-07 재시험: 화면 입력칸 예시 '어제 운영 요약 보고'가 사과로 끝남. report는 모델 도구 목록에 없다)
 REPORT_ASK = re.compile(r"^\s*(?P<when>어제|오늘|이번\s*주|주간|지난\s*7일|이번\s*달|월간|지난\s*달|지난달)?\s*(?:의\s*)?(?:운영\s*)?(?:요약\s*)?(?:보고서?|리포트)"
                         r"\s*(?:좀|를|을)?\s*(?:보여\s*줘|만들어\s*줘|줘|주세요|알려\s*줘)?\s*[.?？!]*\s*$")
+REPORT_VAGUE = re.compile(r"^\s*(?:운영\s*)?(?:요약\s*)?(?:리포트|보고서)\s*(?:좀|를|을)?\s*(?:요약\s*)?(?:해\s*줘|해\s*주세요|보여\s*줘|만들어\s*줘|뽑아\s*줘|줘|주세요)?\s*[.?？!]*\s*$")
 _REPORT_KIND = {"어제": "daily", "오늘": "today", "이번주": "weekly", "주간": "weekly", "지난7일": "weekly", "이번달": "monthly", "월간": "monthly", "지난달": "last_month"}
 
 
@@ -93,6 +94,8 @@ def fixed_plan(question: str) -> list[dict] | None:
     if m and re.search(r"보고|리포트", question) and (m.group("when") or re.search(r"운영|요약", question)):  # '보고서'만은 막연해 모델에게
         kind = _REPORT_KIND.get(re.sub(r"\s", "", m.group("when") or ""), "daily")
         return [{"tool": "report", "args": {"scope": "national", "kind": kind}}]
+    if REPORT_VAGUE.search(question):  # 기간·범위 말 없는 '리포트 요약해줘'(12-07 운영): 종류·범위를 고르는 폼(모델 없이)
+        return [{"tool": "request_form", "args": {"card": "report", "missing": []}}]
     return None
 
 

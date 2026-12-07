@@ -198,12 +198,12 @@ def test_pass_pointing_elsewhere_reroutes_once(pgdb, orch_on):
 
 def test_form_for_an_unknown_target_apologizes_but_a_feature_form_does_not(pgdb, orch_on):
     """12-06 결정: 부를 수 있는 도구인데 폼을 열면(대상을 모름) 사과, 모델 도구에 없는 기능 카드 폼은 안내만."""
-    from app.chat import FORM_FILL, FORM_SORRY
+    from app.chat import FORM_CHOOSE, FORM_SORRY
 
     out = run(pgdb, OrchBedrock(route=[[tu("route", d=["data"])]], data=[[tu("request_form", card="site_view")]]), "1~10까지의 굴뚝을 보여줘")
     assert out["form"]["message"] == FORM_SORRY and out["text"].startswith("죄송합니다.")
     out2 = run(pgdb, OrchBedrock(route=[[tu("route", d=["data"])]], data=[[tu("request_form", card="report")]]), "보고서 하나 뽑아 줘 봐")
-    assert out2["form"]["message"] == FORM_FILL
+    assert out2["form"]["message"] == FORM_CHOOSE and out2["form"]["missing"] == ["kind", "scope"]  # 12-07: 빈 칸 없는 폼은 고를 칸을 연다
 
 
 def test_pass_together_with_a_real_call_keeps_the_call(pgdb, orch_on):

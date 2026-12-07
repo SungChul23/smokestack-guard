@@ -285,7 +285,7 @@ class Orchestrator:
         plan = whole or (None if open_mode() else self.name_plan)
         if plan:
             self.by, self.domains = "fixed", ["fixed"]
-            what = ({"report": "운영 요약 보고", "why_now": "왜 지금 그 상태인가 → 판단 근거"}.get(plan[0]["tool"], "막연한 전체 상태 → 전국 초과·근접·미수신")
+            what = ({"report": "운영 요약 보고", "why_now": "왜 지금 그 상태인가 → 판단 근거", "request_form": "막연한 리포트 → 종류·범위 고르는 폼"}.get(plan[0]["tool"], "막연한 전체 상태 → 전국 초과·근접·미수신")
                     if whole else f"이름만 입력 → {plan[0]['tool']}")
             self.tr.add("code", "고정 계획", f"{what}(모델 호출 없음)")
             parts = [{"toolUse": {"toolUseId": f"fixed{i}", "name": c["tool"], "input": c["args"]}} for i, c in enumerate(plan)]

@@ -710,3 +710,26 @@ def test_why_without_a_stack_goes_on(text):
     from app.orch.route import fixed_plan
 
     assert fixed_plan(text) is None or fixed_plan(text)[0]["tool"] != "why_now"
+
+
+# ── 12-07 운영: '리포트 요약해줘' → 빈 칸 없는 리포트 폼이라 화면에 고를 칸이 없어 전국 일일로만 나갔다 ──
+@pytest.mark.parametrize("text", ["리포트 요약해줘", "보고서 보여줘", "리포트 만들어줘"])
+def test_vague_report_opens_kind_and_scope_without_the_model(pgdb, orch_on, text):
+    from app.chat import FORM_CHOOSE
+
+    bd = OrchBedrock()
+    out = run(pgdb, bd, text)
+    assert bd.calls == [] and out["status"] == "form" and out["form"]["card"] == "report"
+    assert out["form"]["missing"] == ["kind", "scope"] and out["form"]["message"] == FORM_CHOOSE
+
+
+def test_model_report_form_without_blanks_opens_what_was_not_said(pgdb, orch_on):
+    bd = OrchBedrock(route=[[tu("route", d=["data"])]], data=[[tu("request_form", card="report", known={"kind": "weekly"})]])
+    out = run(pgdb, bd, "보고서 하나 뽑아 줘 봐")
+    assert out["form"]["missing"] == ["scope"] and out["form"]["args"] == {"kind": "weekly"}
+
+
+def test_a_form_with_a_blank_target_stays_as_before(pgdb, orch_on):
+    bd = OrchBedrock(data=[[tu("request_form", card="value")]])
+    out = run(pgdb, bd, "1~10까지의 굴뚝 값을 보여줘")
+    assert out["status"] == "form" and out["form"]["missing"] == [] and out["form"]["message"] != __import__("app.chat", fromlist=["x"]).FORM_CHOOSE

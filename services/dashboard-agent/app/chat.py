@@ -69,6 +69,7 @@ CHAIN_FAIL = "죄송합니다. 앞 결과에서 이어 볼 대상을 찾지 못�
 # 폼(12-06 결정): 대상을 몰라서 연 폼은 사과를 붙이고, 모델 도구에 없는 기능의 카드 폼은 안내만 한다
 FORM_SORRY = "죄송합니다. 어느 굴뚝·사업장인지 이해하지 못했습니다. 이름을 알려 주시거나 아래 폼에서 대상을 골라 주십시오."
 FORM_FILL = "아래 폼에서 빈 칸을 채워 주십시오."
+FORM_CHOOSE = "아래 폼에서 볼 내용을 골라 주십시오. 기본값 그대로 [보기]를 눌러도 됩니다."
 # 답할 수 없을 때의 문장(모델 cannot의 이유별). 모델 글은 사용자에게 보이지 않는다(2026-12-04 운영 분석: 검사 피드백·내부 규칙이 답으로 샘)
 CANNOT_TEXT = {
     "out_of_scope": "굴뚝 측정값·AI 판정·대기 법령만 답할 수 있습니다.",
@@ -860,6 +861,19 @@ def _known_args(known: Any, missing: list[str], card: str = "") -> dict[str, Any
     return {k: v for k, v in known.items() if k in allowed and k not in missing and isinstance(v, (str, int, float)) and not isinstance(v, bool) and v != ""}
 
 
+def _choice_slots(card: str, known: dict[str, Any]) -> list[str]:
+    """빈 칸 없이 폼을 열 때 고르게 할 칸: 말하지 않은 필수 선택 칸(기본값이 미리 골라진 채 열린다). 다른 칸에 딸린 칸(visibleWhen)은 뺀다."""
+    from app.tools.catalog import load
+
+    c = load().cards.get(card)
+    if not c:
+        return []
+    top = [s for s in c["slots"] if s.get("required") and not s.get("visibleWhen") and s["slot"] not in known]
+    if any("default" not in s for s in top):  # 기본값 없는 필수 칸이 있으면 화면이 그 칸을 연다(지금과 같게)
+        return []
+    return [s["slot"] for s in top]
+
+
 def _card_slots(card: str) -> set[str]:
     """카드 전용 카드(비교·밤사이 등)의 칸 이름. 모델 도구 칸(ARG_SPECS)에 없는 칸(compare_by·since 등)도 폼에 고정으로 넘길 수 있게 한다."""
     from app.tools.catalog import load
@@ -898,7 +912,11 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
                 if res is not None:  # 기록에는 폼 요청이 아니라 실제로 실행한 도구(다음 턴 이어 받기가 본다)
                     out["plan"] = _to_plan(card, (getattr(res, "_plan", None) or {}).get("args") or run)
                 return res
-        out["form"] = {"card": card, "args": _known_args(args.get("known"), missing, card), "missing": missing, "message": FORM_SORRY if is_tool else FORM_FILL}
+        msg = FORM_SORRY if is_tool else FORM_FILL
+        if not missing and not is_tool:  # 빈 칸 없는 기능 카드 폼(12-07 운영 '리포트 요약해줘'): 화면에 고를 칸이 없어 기본값(전국 일일)으로만 나갔다. 도구 폼은 대상이 빈 칸이라 그대로
+            missing = _choice_slots(card, _known_args(args.get("known"), [], card))
+            msg = FORM_CHOOSE if missing else msg
+        out["form"] = {"card": card, "args": _known_args(args.get("known"), missing, card), "missing": missing, "message": msg}
         return None
     if tool == "search_law":
         return _search_law(args, tr, docs, guardrail, question)
