@@ -545,3 +545,33 @@ def test_name_only_with_beon_is_the_stack_summary(pgdb, orch_on):
     bd = OrchBedrock()
     out = run(pgdb, bd, "가나에너지(주) 2번 굴뚝")
     assert bd.calls == [] and out["status"] == "ok" and out["plan"]["card"] == "stack_summary" and "굴뚝 2" in out["text"]
+
+
+# ── 범위 말 없는 목록·개수는 전국(12-07 결정 4) ──────────────────
+@pytest.mark.parametrize(("question", "want_scope"), [
+    ("지금 초과된 굴뚝이 몇개 있어?", "national"),  # 12-07 운영: 직전 대상 ㈜천일에너지로 좁혀 답함
+    ("이 사업장 초과된 굴뚝 몇 개?", "site_named"),  # 가리키는 말
+    ("거기 지금 초과된 굴뚝 몇 개", "site_named"),
+    ("천일에너지 지금 초과 굴뚝 몇 개", "site_named"),  # 이름을 말함
+    ("어제는?", "site_named"),  # 이어 묻는 말
+])
+def test_list_question_without_scope_words_is_national(question, want_scope):
+    from app.orch.fixups import fix_calls
+
+    call = {"id": "x", "tool": "limit_status", "args": {"scope": "site_named", "name": "㈜천일에너지", "look": "now"}}
+    (got,), _ = fix_calls(question, [call], {"[직전 대상] ㈜천일에너지(사업장)", "㈜천일에너지"})
+    assert got["args"]["scope"] == want_scope and (("name" in got["args"]) == (want_scope != "national"))
+
+
+def test_one_stack_tool_keeps_the_previous_target():
+    from app.orch.fixups import fix_calls
+
+    call = {"id": "x", "tool": "value", "args": {"scope": "stack_named", "name": "㈜천일에너지 굴뚝 1"}}
+    (got,), _ = fix_calls("지금 값은?", [call], {"㈜천일에너지 굴뚝 1"})
+    assert got["args"]["name"] == "㈜천일에너지 굴뚝 1"  # 굴뚝 하나를 묻는 도구는 직전 대상을 이어 받는다
+
+
+def test_law_answer_prompt_asks_for_formal_endings():
+    from app.docs_search import ANSWER_PROMPT
+
+    assert "합쇼체" in ANSWER_PROMPT and "확인되지 않는다" not in ANSWER_PROMPT  # 12-07 운영: '아니다. …아니다.'

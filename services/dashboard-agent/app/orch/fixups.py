@@ -25,6 +25,31 @@ _CORP = re.compile(r"㈜|\(주\)|주식회사|\(사업장\)")
 _STACK_CODE = re.compile(r"\d{1,3}(?:-\d{1,2})?\s*(?:번|호기?)\s*(?:굴뚝)?|굴뚝\s*\d{1,3}(?!\d|\s*(?:개|곳|기|대|군데))")  # '굴뚝 5개'는 개수(12-07)
 
 
+# 직전 답을 이어 받는 꼴('그럼 …'·'어제는?'·'SOx로 바꿔'). route.FOLLOW는 '지금·어제'로 시작하기만 해도 걸려 여기서는 쓰지 않는다
+_CONTINUES = re.compile(r"^\s*(?:그럼|그러면|그건|그거|그게|그중|그\s*중|이\s*중|거기서|여기서|방금|아까|다시)|[은는도]\s*요?\s*[?？]?\s*$|(?:으로|로)\s*(?:바꿔|바꾸|변경|다시)")
+# 질문이 대상을 가리키는 말('이 사업장'·'거기'·'그 공장')
+_REFER = re.compile(r"(?:이|그|저|해당|같은)\s*(?:사업장|굴뚝|곳|공장|회사|데)|여기|거기|저기|이곳|그곳")
+
+
+def _carried_name(tool: str, a: dict, question: str, context: set[str]) -> bool:
+    """범위 도구(목록·개수·순위)에 모델이 넣은 이름이 질문에는 없고 맥락(직전 대상 등)에서만 왔나.
+    12-07 운영: '지금 초과된 굴뚝이 몇개 있어?'를 직전 대상(㈜천일에너지)으로 좁혀 답함(사용자는 전국을 물음).
+    프롬프트의 '대상: 질문 속 이름 > [직전 대상]'은 굴뚝 하나를 묻는 도구의 규칙이다. 가리키는 말이나 이어 묻는 말('어제는?')이면 이어 받는다."""
+    from app.tools.plan_call import TOOLS
+
+    h = TOOLS.get(tool)
+    if not h or h.want != "any" or a.get("scope") not in ("site_named", "stack_named", "sites_named"):
+        return False
+    name = str(a["name"])
+    if not any(name in c for c in context):  # 맥락에 없는 이름은 질문에서 왔거나 지어낸 것(_short_name이 다룬다)
+        return False
+    if _REFER.search(question) or _CONTINUES.search(question):
+        return False
+    q = norm_name(question)
+    parts = [norm_name(p) for p in re.split(r"\s+", _CORP.sub(" ", name)) if len(norm_name(p)) >= 2]
+    return not any(p in q or q in p for p in parts if p)  # 질문에 이름 조각이 하나도 없다
+
+
 def _strip_region(r: str) -> str:
     r = r.strip()
     return re.sub(r"권$", "", r) if len(r) > 2 else r
@@ -135,6 +160,9 @@ def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | No
             a["region"] = _strip_region(str(a["region"]))
             if a.get("scope") in (None, "", "national") and "region" in slots:  # 지역이 있는데 범위가 전국이면 지역으로(12-05 측정: '그중 경기도만'에 울산이 섞임)
                 a["scope"] = "region"
+        if a.get("name") and _carried_name(tool, a, question, context):  # 목록·개수에 직전 대상만 이어 붙였다: 전국으로(12-07)
+            a.pop("name")
+            a["scope"] = "national"
         if a.get("name"):
             short = _short_name(str(a["name"]), question, context)
             if short != a["name"]:
