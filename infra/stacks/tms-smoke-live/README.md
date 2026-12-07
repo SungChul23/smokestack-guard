@@ -1,0 +1,35 @@
+# tms-smoke-live — 연기 라이브 시연 인프라 (spec 022)
+
+B의 연기 라이브 시연([spec 105](../../../specs/b-collection/105-smoke-live-relay/))에 필요한 AWS 자원을 만드는 **독립 스택**이다. 설계와 근거는 [specs/a-platform/022-smoke-live-infra/](../../../specs/a-platform/022-smoke-live-infra/)에 있다.
+
+## 왜 독립 스택인가
+
+API 서버를 만든 `tms-app`은 화면 배포 설정의 최신본이 아직 머지되지 않은 브랜치(#106)에만 있다. main 기준으로 `tms-app`을 적용하면 화면 배포 권한이 옛 저장소로 되돌아간다. 그래서 기존 스택을 고치지 않고, 이 스택이 기존 역할 `tms-app-server`에 **자기 정책만 따로** 붙인다(016 `tms-rag`와 같은 방식).
+
+## 만드는 것
+
+| 파일 | 자원 |
+|---|---|
+| `channel.tf` | IVS 채널 `tms-smoke-live`(BASIC·LOW·비공개 재생·녹화 없음), 재생 공개 키 |
+| `bucket.tf` | 기록 버킷 `smokestack-vision-live-<계정>`(공개 차단·SSE-S3·버전 관리 없음), 수명 주기(사진 30일·시청 신호 1일) |
+| `worker.tf` | 작업자 사용자 `tms-smoke-live-worker` + 정책(4개 경로 쓰기·viewers 읽기·송출 키 읽기, 지우기 없음) |
+| `api_access.tf` | `tms-app-server`에 붙이는 정책 `tms-smoke-live-api`(기록 읽기·viewers 쓰기·재생 비밀 키 읽기) |
+| `config.tf` | SSM String `/tms/app/config/smoke-live-*` 5개 → API 배포 때 환경 변수 `SMOKE_LIVE_*` |
+| `budget.tf` | IVS 월 예산 `tms-smoke-live-ivs` $50, 80%·100% 메일 |
+
+**만들지 않는 것(사람이)**: 재생 키 쌍, SSM SecureString `/tms/smoke-live/ivs-stream-key`·`/tms/smoke-live/playback-private-key`, 작업자 접근 키. 송출 키는 데이터 소스로 읽지 않아 상태 파일에도 없다.
+
+## 사람 작업 순서
+
+자세한 명령은 [quickstart.md](../../../specs/a-platform/022-smoke-live-infra/quickstart.md).
+
+1. 재생 키 쌍 만들기(openssl, 저장소 밖)
+2. PowerShell: `$env:TF_VAR_alert_email`, `$env:TF_VAR_playback_public_key` 설정 → `terraform init` → `plan`(추가만, `0 to change, 0 to destroy`) → `apply`
+3. SSM 비밀값 2개 등록(값을 화면에 띄우지 않고), 비밀 키 파일 삭제
+4. 작업자 접근 키 발급 → B에게 따로 전달(90일 교체)
+5. 작업자 권한 시험, 시험 송출·비공개 재생 확인
+6. B에게 `channel_arn`·`ingest_url`·`bucket` 전달
+
+## B에게 주는 약속
+
+[contracts/smoke-live-infra-interface.md](../../../specs/a-platform/022-smoke-live-infra/contracts/smoke-live-infra-interface.md). 경로를 바꾸면 이 스택의 권한 범위도 같이 바꾼다.
