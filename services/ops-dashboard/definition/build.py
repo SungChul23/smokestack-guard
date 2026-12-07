@@ -556,7 +556,7 @@ def e_model() -> dict:
         name = it.upper().replace("X", "x")  # NOx·SOx
         return [
             (kpi(f"e-k-rec-{it}", f"{name} 재현율", num(f"e-k-rec-{it}-v", s, f"recall_{it}", fmt="pct", places=1),
-                 sub="입력 가능 행 기준 · 잡음 / 실제 진입 · 목표(안) ≥ 70%"), 8),
+                 sub="입력 가능 행 기준 · 잡음 / 실제 진입 · 목표(안) ≥ 60%"), 8),
             (kpi(f"e-k-pre-{it}", f"{name} 정밀도",
                  num(f"e-k-pre-{it}-v", s, f"precision_{it}", fmt="pct", places=1),
                  sub="잡음 / 경고 · 목표(안) ≥ 20%"), 7),
@@ -620,7 +620,7 @@ def e_model() -> dict:
     )
     trend = line("e-trend", "날짜별 재현율", dim("e-tr-date", s, "measured_date", date="DAY"),
                  [num("e-tr-recall", s, "recall", fmt="pct", places=0)], color=dim("e-tr-item", s, "item"),
-                 target=(0.7, "목표(안) 70%"))
+                 target=(0.6, "목표(안) 60%"))
     coverage = bar(
         "e-coverage", "실제 진입 중 모델이 본 것", dim("e-cov-reason", "coverage", "reason"),
         [num("e-cov-n", "coverage", "n_entered")], color=dim("e-cov-item", "coverage", "item"), horizontal=True,
@@ -642,7 +642,7 @@ def e_model() -> dict:
         "E", "판정·AI 경고·MLOps",
         "판정 규칙과 예측 모델(60분 안에 배출 허용 기준 90% 진입)을 만들고 학습·배포한다. 최종 판정은 규칙 파일이 한다",
         "규칙과 모델을 같은 조건에서 정직하게 비교한다",
-        [("재현율", "실제로 60분 안에 진입한 굴뚝 중 미리 경고한 비율 (+30·+60분 칸 중 하나라도 ≥ 90%)", "(안) ≥ 70%"),
+        [("재현율", "실제로 60분 안에 진입한 굴뚝 중 미리 경고한 비율 (+30·+60분 칸 중 하나라도 ≥ 90%)", "(안) ≥ 60%"),
          ("정밀도", "경고 중 실제로 진입한 비율", "(안) ≥ 20%"),
          ("회차당 헛경보", "30분 회차 하나에 울린 틀린 경고 수", "(안) ≤ 20")],
         note="(안)은 E가 확정하기 전 제안값. 답지(+30·+60분 값)가 아직 없는 행은 채점 불가로 따로 센다. KPI 카드는 윗줄 NOx, 아랫줄 SOx. SOx는 진입이 드물어 한두 건에도 크게 흔들린다.",
