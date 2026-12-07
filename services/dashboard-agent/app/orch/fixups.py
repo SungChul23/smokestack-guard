@@ -26,6 +26,7 @@ _STACK_CODE = re.compile(r"\d{1,3}(?:-\d{1,2})?\s*(?:번|호기?)\s*(?:굴뚝)?|
 
 
 # 이름 끝에 하이픈으로 붙인 굴뚝 번호('가나에너지-1'·'포스코-15-2'). 실제 사업장 이름 910곳에 '-숫자'로 끝나는 이름은 없다(12-07 확인)
+_AT_LEAST_PCT = re.compile(r"(\d{2,3})\s*%\s*\)?\s*(?:이상|넘|초과|보다\s*높)")
 _DASH_CODE = re.compile(r"(?<=[가-힣)\]])\s*-\s*(\d{1,3}(?:-\d{1,2})?)\s*$")
 # 직전 답을 이어 받는 꼴('그럼 …'·'어제는?'·'SOx로 바꿔'). route.FOLLOW는 '지금·어제'로 시작하기만 해도 걸려 여기서는 쓰지 않는다
 _CONTINUES = re.compile(r"^\s*(?:그럼|그러면|그건|그거|그게|그중|그\s*중|이\s*중|거기서|여기서|방금|아까|다시)|[은는도]\s*요?\s*[?？]?\s*$|(?:으로|로)\s*(?:바꿔|바꾸|변경|다시)")
@@ -141,6 +142,16 @@ def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | No
             continue
         if tool == "forecast" and a.get("scope") in ("stack_named", "stack_selected"):  # 굴뚝 하나의 '1시간 뒤 넘을까'는 판정 상태다(도구 설명과 같은 약속, 12-07 감중: forecast가 굴뚝 범위를 받지 않아 사과)
             tool, a = "decision_status", {k: v for k, v in a.items() if k in ("scope", "name", "target", "pollutant")}
+        pct = _AT_LEAST_PCT.search(question or "")
+        if tool in ("forecast", "decision_status") and pct and not (a.get("name") or a.get("target")):
+            # 'N% 이상 몇 곳'은 측정값 기준 대비 개수다(12-07 측정: '지금 경고 단계(80%) 이상 전국 몇 곳' → forecast '주의 이상 100곳·확률 50% 이상 19곳').
+            # 숫자 %를 말했을 때만. 단계 말만 있으면 그대로 AI 판정 목록
+            n = min(max(int(pct.group(1)), 50), 100)
+            keep = {k: v for k, v in a.items() if k in ("scope", "region", "pollutant")}
+            tool, a = "limit_status", {**keep, "look": "now", "period": "latest", **({"condition": "exceed"} if n >= 100 else {"condition": "near", "threshold": n, "at_least": True})}
+        if tool == "decision_status" and not (a.get("name") or a.get("target")) and a.get("scope") in (None, "", "stack_named", "site_named", "stack_selected", "site_selected"):
+            # 대상 없는 판정 = 여러 곳 목록(12-07 측정: '곧 넘을 것 같은 굴뚝 top 5' → decision_status 굴뚝 이름 폼). 같은 뜻의 다른 질문은 forecast 전국으로 갔다
+            tool, a = "forecast", {k: v for k, v in a.items() if k in ("pollutant", "top_n")} | {"scope": "national"}
         if tool == "decision_status" and a.get("scope") in ("national", "region", "favorites", "sites_named"):  # 여러 곳의 판정(12-07 재시험: '경고 단계 이상 전국 몇 곳' → 사과)
             tool, a = "forecast", {k: v for k, v in a.items() if k in ("scope", "region", "name", "pollutant")}
         if tool == "site_view" and a.get("scope") == "favorites":  # 즐겨찾기 사업장 상태(12-07 측정: site_view는 즐겨찾기를 받지 않아 사과)

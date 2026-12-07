@@ -143,7 +143,7 @@ TOOL_DOCS: dict[str, str] = {
 _REQUIRED: dict[str, list[str]] = {name: (["scope"] if h.want and "scope" not in DEFAULTS.get(name, {}) else []) for name, h in HANDLERS.items()}
 _REQUIRED["find"] = ["query"]
 
-LLM_ONLY_ARGS = {"target"}  # 시스템이 넣는 칸. LLM에게 보이지 않는다
+LLM_ONLY_ARGS = {"target", "at_least"}  # 시스템(코드)이 넣는 칸. LLM에게 보이지 않는다(at_least: 'N% 이상' 초과 포함, 12-07)
 
 # 이어 보기(then): 목록 도구의 결과에서 N번째 굴뚝을 골라 굴뚝 하나 도구로 이어서 본다('제일 높은 곳의 추이').
 # 모델 호출을 늘리지 않으려고 모델은 첫 응답에 then 칸만 채우고, 행을 고르고 대상을 넘기는 일은 코드가 한다(chat._run_then).
@@ -286,7 +286,7 @@ def validate_call(tool: str, args: dict[str, Any]) -> list[str]:
     spec = {"inputSchema": {"json": schema}}
     schema = spec["inputSchema"]["json"]
     props = schema["properties"]
-    code_only = {"prefill"} if tool == "request_form" else set()  # 코드만 넣는 칸(직전 대상 범위 기본값, 12-07). 모델 도구 설명에는 없다
+    code_only = {"request_form": {"prefill"}, "limit_status": {"at_least"}}.get(tool, set())  # 코드만 넣는 칸(직전 대상 범위 기본값, 12-07). 모델 도구 설명에는 없다
     problems = [f"받지 않는 칸: {k}" for k in args if k not in props and k not in code_only]
     problems += [f"필수 칸 없음: {k}" for k in schema.get("required", []) if args.get(k) in (None, "")]
     for k, v in args.items():

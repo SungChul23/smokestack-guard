@@ -344,7 +344,7 @@ def _card_limit_status(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     cond = str(a.get("condition") or "exceed")
     if cond not in ("exceed", "near"):
         raise PlanError("이 목록은 측정값 기준(초과·근접)만 봅니다. 주의·경고 같은 판정 단계는 '곧 넘을 곳(AI 판정)'에서 볼 수 있습니다.")
-    return limit_status(ctx.db, scope, _item(a), period, look, cond, float(a["threshold"]) if a.get("threshold") else None, as_of)
+    return limit_status(ctx.db, scope, _item(a), period, look, cond, float(a["threshold"]) if a.get("threshold") else None, as_of, at_least=bool(a.get("at_least")))
 
 
 def _card_empty_cells(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -564,7 +564,7 @@ HANDLERS: dict[str, Handler] = {
     "reception": _h(_card_reception, "any", "pollutant", "period", "view", "date_from", "date_to", "time_from", "time_to"),
     "trend": _h(_card_trend, "stack", "pollutant", "period", "date", "grain", "date_from", "date_to", "time_from", "time_to"),
     "last_ok": _h(_card_last_ok, "stack", "pollutant", "view"),
-    "limit_status": _h(_card_limit_status, "any", "pollutant", "period", "date", "look", "condition", "threshold", "since", "date_from", "date_to", "time_from", "time_to"),
+    "limit_status": _h(_card_limit_status, "any", "pollutant", "period", "date", "look", "condition", "threshold", "since", "date_from", "date_to", "time_from", "time_to", "at_least"),
     "empty_cells": _h(_card_empty_cells, "any", "pollutant", "period", "date", "focus", "top_n", "date_from", "date_to", "time_from", "time_to"),
     "surge": _h(_card_surge, "any", "pollutant", "hours"),
     "hour_pattern": _h(_card_hour_pattern, "any", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to"),

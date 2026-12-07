@@ -60,7 +60,9 @@ def _by_site(res: ToolResult, matched: list[dict], focus: str) -> None:
         res.notices.append(f"해당하는 사업장 {len(rows)}곳 중 {MAX_ROWS}곳만 보여 드립니다.")
 
 
-def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | None, condition: str, threshold: float | None, as_of: datetime | None) -> ToolResult:
+def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | None, condition: str, threshold: float | None, as_of: datetime | None,
+                 at_least: bool = False) -> ToolResult:
+    """at_least: 'N% 이상'(초과 포함) 한 목록(12-07: '경고 단계(80%) 이상 몇 곳'). near는 N% 이상 100% 미만."""
     _check_item(item)
     focus = focus or ("now" if period.id == "latest" else "any")
     if focus not in FOCUS:
@@ -135,7 +137,7 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
             "before_ratio_pct": _round(r["before_ratio"], 1), "state": state, "extreme": int(r["n_extreme"] or 0) > 0, "n_valid": int(r["n_valid"] or 0),
         }
         out.append(x)
-    low, high = (100.0, None) if condition == "exceed" else (near, 100.0)
+    low, high = (100.0, None) if condition == "exceed" else ((near, None) if at_least else (near, 100.0))
 
     def hit(v: float | None) -> bool:
         return v is not None and v >= low and (high is None or v < high)
@@ -161,7 +163,7 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
         "new": [col("subject", "굴뚝"), col("before_ratio_pct", "직전 기준 대비", "%"), col("first_exceed_at", "처음 넘은 시각"), col("max_ratio_pct", "창 최대 기준 대비", "%"),
                 col("latest_ratio_pct", "가장 최근 기준 대비", "%")],
     }
-    what = "허용기준 초과" if condition == "exceed" else f"기준 {int(near)}% 이상 근접"
+    what = "허용기준 초과" if condition == "exceed" else (f"기준 {int(near)}% 이상" if at_least else f"기준 {int(near)}% 이상 근접")
     title = {"now": f"{scope.label} {ITEM_LABEL[item]} 지금 {what} 굴뚝", "any": f"{scope.label} {ITEM_LABEL[item]} {what} 굴뚝",
              "count": f"{scope.label} {ITEM_LABEL[item]} 초과 횟수", "duration": f"{scope.label} {ITEM_LABEL[item]} 초과 지속 시간",
              "new": f"{scope.label} {ITEM_LABEL[item]} 새로 기준을 넘은 굴뚝"}[focus]
@@ -169,7 +171,7 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
         title = f"{scope.label} {ITEM_LABEL[item]} 기준 대비 현황"
     counts = {k: sum(1 for x in out if x["state"] == k) for k in ("초과", "근접", "정상", "자료 없음")}
     n_rep = sum(1 for x in out if x["n_valid"])
-    summary = {"focus": focus, "condition": condition, "threshold": low, "basis": "latest" if latest_basis else "max", "n_stacks": len(out), "n_reporting": n_rep,
+    summary = {"focus": focus, "condition": condition, "threshold": low, "at_least": at_least and condition == "near", "basis": "latest" if latest_basis else "max", "n_stacks": len(out), "n_reporting": n_rep,
                "n_matched": len(matched), "n_listed": len(listed), "counts": counts, "total_events": sum(x["n_events"] for x in out), "one_stack": scope.kind == "stack"}
     res = ToolResult("limit_status", "ok" if n_rep else "empty", title, cols_by[focus], listed, summary, _meta(item, period, as_of))
     if not n_rep:

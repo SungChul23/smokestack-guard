@@ -609,8 +609,31 @@ def test_yesterday_with_a_time_uses_yesterdays_date(pgdb):
 def test_decision_status_for_many_places_becomes_forecast():
     from app.orch.fixups import fix_calls
 
-    (got,), _ = fix_calls("지금 경고 단계(80%) 이상인 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "decision_status", "args": {"scope": "national", "view": "status"}}], set())
-    assert got["tool"] == "forecast" and got["args"] == {"scope": "national"}
+    (got,), _ = fix_calls("지금 경고 단계 이상인 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "decision_status", "args": {"scope": "national", "view": "status"}}], set())
+    assert got["tool"] == "forecast" and got["args"] == {"scope": "national"}  # 단계 말만: AI 판정 목록
+
+
+def test_a_stated_percent_counts_measured_ratio_not_ai_stages(pgdb):
+    """12-07 측정: '지금 경고 단계(80%) 이상 전국 몇 곳' → forecast(주의 이상 100곳·확률 50% 이상 19곳). 숫자 %를 말하면 측정값 기준 대비 N% 이상(초과 포함)."""
+    from app.orch.fixups import fix_calls
+
+    for tool in ("forecast", "decision_status"):
+        (got,), _ = fix_calls("지금 경고 단계(80%) 이상인 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": tool, "args": {"scope": "national", "top_n": 10}}], set())
+        assert got["tool"] == "limit_status" and got["args"] == {"scope": "national", "look": "now", "period": "latest", "condition": "near", "threshold": 80, "at_least": True}
+    (got,), _ = fix_calls("지금 100% 넘은 곳 몇 곳", [{"id": "x", "tool": "forecast", "args": {"scope": "national"}}], set())
+    assert got["args"]["condition"] == "exceed" and "at_least" not in got["args"]
+    r = _tool(pgdb, "limit_status", {"scope": "national", "look": "now", "period": "latest", "condition": "near", "threshold": 80, "at_least": True})
+    assert r.summary["at_least"] and render(r).splitlines()[1].startswith("지금 기준의 80% 이상인(초과 포함) 굴뚝은 1곳입니다.")
+
+
+def test_a_judgment_without_a_target_is_the_national_forecast():
+    """12-07 측정: '곧 넘을 것 같은 굴뚝 top 5' → decision_status(stack_named, 이름 없음) → 굴뚝 이름 폼. 같은 뜻의 다른 질문은 forecast 전국."""
+    from app.orch.fixups import fix_calls
+
+    (got,), _ = fix_calls("곧 넘을 것 같은 굴뚝 top 5", [{"id": "x", "tool": "decision_status", "args": {"scope": "stack_named", "pollutant": "nox", "top_n": 5}}], set())
+    assert got["tool"] == "forecast" and got["args"] == {"scope": "national", "pollutant": "nox", "top_n": 5}
+    (kept,), _ = fix_calls("가나에너지 1번 판정 어때", [{"id": "x", "tool": "decision_status", "args": {"scope": "stack_named", "name": "가나에너지 1번"}}], {"가나에너지 1번"})
+    assert kept["tool"] == "decision_status"
 
 
 def test_limit_now_ignores_a_day_period(pgdb):
