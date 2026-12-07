@@ -77,6 +77,9 @@ CANNOT_TEXT = {
     "video": "영상 판정은 아직 준비 중입니다.",
     "sum": "합계는 지원하지 않습니다(농도를 더한 값은 의미가 없습니다).",
 }
+# 배출량(농도 × 유량)은 유량 자료가 없어 볼 수 없다. 모델이 농도 도구로 답하면 바꿔 답했다고 한 줄 붙인다(12-07 감중: 배출량 질문에 농도 순위로 말없이 답함)
+EMISSION_NOTE = "배출량은 유량 자료가 없어 볼 수 없어 농도(ppm)로 답했습니다."
+_EMISSION = re.compile(r"배출\s*량|배출\s*총량|총\s*배출")
 _OUT_OF_SCOPE_TEXT = re.compile(r"범위\s*(밖|를\s*벗어)|지원하지\s*않|답(변)?할\s*수\s*없|관련(이)?\s*없|무관|만\s*(도와|답|안내)|물어(볼|보실)\s*수\s*있")
 
 
@@ -234,6 +237,25 @@ def _result_for_model(r: ToolResult) -> str:
 def _to_plan(tool: str, args: dict[str, Any]) -> dict[str, Any]:
     """모델의 호출을 실행 계획으로. 비운 칸은 스키마가 약속한 기본값으로 채운다(범위 전국, 기간·물질 등)."""
     return {"card": tool, "args": effective_args(tool, {k: v for k, v in args.items() if k != "then"})}  # 이어 보기(then)는 실행 계획(카드)의 칸이 아니다
+
+
+def _pick_plan(plan: dict[str, Any] | None) -> dict[str, Any] | None:
+    """후보를 고르면 화면이 target만 넣어 그대로 카드로 실행하는 계획. 모델 도구는 값·추이·빈 구간을 사업장 이름 범위(site_named)로도 받지만
+    카드는 굴뚝 범위만 받는다: 카드가 받지 않는 범위면 그 카드가 받는 이름 범위로 바꾼다(12-07: '포스코' 사업장 후보를 고르면 '받지 않는 칸: name').
+    고른 사업장은 카드가 다시 굴뚝을 묻는다."""
+    from app.tools.catalog import apply_alias, load
+
+    if not plan:
+        return plan
+    cat = load()
+    args = dict(plan.get("args") or {})
+    card_id, _ = apply_alias(cat, str(plan.get("card") or ""), args)
+    slots = (cat.cards.get(card_id) or {}).get("slots", [])
+    only = next((cs.get("only") for cs in slots if cs["slot"] == "scope"), None)
+    alt = {"site_named": "stack_named", "stack_named": "site_named"}.get(str(args.get("scope")))
+    if only and args.get("scope") not in only and alt in only:
+        args["scope"] = alt
+    return {**plan, "args": args}
 
 
 
@@ -665,6 +687,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         np_ = getattr(needs, "_plan", None)  # 후보를 물은 그 도구의 계획(12-04 운영: 찾기→값 조회에서 찾기 계획을 보내 고르면 오류)
         if np_:
             out["plan"] = _to_plan(np_["tool"], np_["args"])
+        out["plan"] = _pick_plan(out["plan"])
         out["status"], out["pick"] = "needs_input", {"plan": out["plan"], "message": needs.needs["message"], "options": needs.needs["options"]}
     elif model_down and not done:
         out["status"] = "unavailable"
@@ -696,6 +719,8 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         out["status"], texts = "apology", [CHAIN_FAIL]
     elif chain_failed:
         part_notes.append(CHAIN_FAIL)
+    if done and _EMISSION.search(g.text) and any(r.tool not in ("search_law", "decision_status", "forecast") for r in done.values()):
+        part_notes.append(EMISSION_NOTE)  # 배출량을 물었는데 농도로 답했다: 바꿔 답한 것을 말한다(12-07 감중)
     texts = _one_footer(_no_repeated_title(texts))  # 같은 제목(NOx·SOx 두 결과)은 한 번, 기준 시각이 같으면 끝에 한 번만
     if done and part_notes and out["status"] in ("ok", "partial"):
         notes = list(dict.fromkeys(part_notes))

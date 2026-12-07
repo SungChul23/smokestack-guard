@@ -278,7 +278,11 @@ def _card_attention(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_value(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
-    return q.stack_value(ctx.db, scope, _item(a), _period(ctx, a, "latest"), str(a.get("measure") or "last"), _asof(ctx))
+    measure = str(a.get("measure") or "last")
+    period = _period(ctx, a, "latest")
+    if period.id == "latest" and measure != "last":  # '최근 값'의 창(24시간)에서 최댓값·평균: 기간 이름을 '최근 24시간'으로(12-07 감중: 최댓값을 '가장 최근 값'이라 말함)
+        period = resolve_period("h24", ctx.now, _asof(ctx))
+    return q.stack_value(ctx.db, scope, _item(a), period, measure, _asof(ctx))
 
 
 def _card_rank(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:

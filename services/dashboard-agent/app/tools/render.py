@@ -77,7 +77,8 @@ def _value_lines(r: ToolResult) -> list[str]:
         why = ", ".join(f"{x['reason']} {x['n']}칸" for x in s.get("excluded_reasons", []))
         from app.tools.catalog import josa
 
-        return [f"{item}의 {period}{josa(period, '은는')} 정상 숫자 관측이 없어 값을 계산하지 못했습니다." + (f" (상태: {why})" if why else "")]  # '하루는'(12-05)
+        what = "값" if measure in (None, "last") else {**_WORD, "ratio": "기준 대비 비율", "peak_time": "가장 높았던 시각"}.get(measure, "값")  # 물은 값을 말한다(12-07 감중)
+        return [f"{item}의 {period}{josa(period, '은는')} 정상 숫자 관측이 없어 {what}{josa(what, '을를')} 계산하지 못했습니다." + (f" (상태: {why})" if why else "")]  # '하루는'(12-05)
     if measure == "last":
         return [f"{item}의 가장 최근 정상 값은 {_n(s['value'])} ppm{_standard(s)}입니다.{_at(r, s.get('at'))}"]
     if measure == "ratio":

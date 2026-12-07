@@ -81,15 +81,23 @@ def _slots(tool: str) -> set[str]:
     return set(h.args) if h else set()
 
 
-def _scope_ok(tool: str, scope: str) -> bool:
+_ONE_TARGET = {"stack_named", "site_named", "stack_selected", "site_selected"}
+
+
+def _scope_enum(tool: str) -> list | None:
     from app.tools.llm_schema import tool_schema
 
-    enum = ((tool_schema(tool) or {}).get("properties", {}).get("scope") or {}).get("enum")
+    return ((tool_schema(tool) or {}).get("properties", {}).get("scope") or {}).get("enum")
+
+
+def _scope_ok(tool: str, scope: str) -> bool:
+    enum = _scope_enum(tool)
     return not enum or scope in enum
 
 
 def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | None = None, prev: dict | None = None) -> tuple[list[dict[str, Any]], list[str]]:
-    """(정합성을 맞춘 호출, 안내). 도구와 모델이 고른 값은 바꾸지 않는다(12-05: 도구 바꾸기·목록 다시 감싸기·폼→도구는 없앴다).
+    """(정합성을 맞춘 호출, 안내). 질문 문구로 도구와 모델이 고른 값을 바꾸지 않는다(12-05: 도구 바꾸기·목록 다시 감싸기·폼→도구는 없앴다).
+    예외는 그 도구가 받을 수 없는 범위뿐이다(12-07): forecast에 굴뚝 하나 → 판정 상태(decision_status), 굴뚝·사업장 하나를 받는 도구에 지역·전국·범위 없음 → 이름이 있으면 이름 범위, 없으면 폼.
     맞추는 것: 칸끼리의 정합성(지역이 있으면 범위=지역, 굴뚝 번호가 있으면 굴뚝 범위, 받지 않는 기간 칸 빼기)과
     질문·맥락에 없는 이름(모델이 여러 곳 중 하나를 지어 고른 것)을 사용자 말로 줄이기. 허용 값이 아닌 값은 형식 검사가 다시 고르게 한다."""
     context = context or set()
@@ -103,6 +111,19 @@ def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | No
             a["known"] = known
             out.append({**c, "args": a})
             continue
+        if tool == "forecast" and a.get("scope") in ("stack_named", "stack_selected"):  # 굴뚝 하나의 '1시간 뒤 넘을까'는 판정 상태다(도구 설명과 같은 약속, 12-07 감중: forecast가 굴뚝 범위를 받지 않아 사과)
+            tool, a = "decision_status", {k: v for k, v in a.items() if k in ("scope", "name", "target", "pollutant")}
+        enum = _scope_enum(tool)
+        if (enum and set(enum) <= _ONE_TARGET and a.get("scope") not in enum and not a.get("target")
+                and not (a.get("scope") == "stack_selected" and "stack_named" in enum)):  # 굴뚝·사업장 하나를 받는 도구에 지역·전국·범위 없음(12-07 감중: '[하동군 시설] 12시 NOx'가 사과)
+            from app.orch.prompts import FORM_CARDS
+
+            if a.get("name"):  # 이름이 있으면 이름 범위(후보는 plan_call이 묻는다)
+                a["scope"] = "stack_named" if "stack_named" in enum else enum[0]
+            elif tool in FORM_CARDS:  # 이름도 없으면 사과 대신 대상을 폼으로 묻는다
+                known = {k: v for k, v in a.items() if k not in ("scope", "region", "region_not", "name", "then")}
+                out.append({**c, "tool": "request_form", "args": {"card": tool, "missing": ["name"], "reason": "대상 굴뚝을 모름", "known": _known_ok(known)}})
+                continue
         slots = _slots(tool)
         if "period" in a and slots and "period" not in slots:
             a.pop("period")
