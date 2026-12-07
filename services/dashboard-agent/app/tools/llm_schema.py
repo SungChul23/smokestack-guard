@@ -14,7 +14,7 @@ import re
 from typing import Any
 
 from app.tools import catalog as _cat
-from app.tools.core import PERIOD_IDS
+from app.tools.core import PERIOD_IDS, WEEK_PERIODS
 from app.tools.plan_call import FILTERABLE, HANDLERS
 
 # 조회할 수 있는 물질 7종(자료가 있는 것은 nox·sox만, 나머지는 도구가 '준비 중'으로 돌려준다)
@@ -51,7 +51,7 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
     "name": {"type": "string", "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다. 같은 번호가 겹치는 굴뚝은 '1-2번'처럼 '-'까지 그대로 적는다. '2번은?', '1-2번 오늘'처럼 번호만 말하면 직전 대상과 같은 사업장의 그 번호다(사업장 이름 + 번호)."},
     "region": {"type": "string", "description": "지역 이름(scope=region일 때). 예: 경기, 화성, 충북"},
     "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "물질. nox 질소산화물, sox 황산화물, dust 먼지(TSP), hcl 염화수소, hf 불화수소, nh3 암모니아, co 일산화탄소. 말하지 않으면 비운다."},
-    "period": {"type": "string", "enum": [*PERIOD_IDS, "week"], "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요)."},
+    "period": {"type": "string", "enum": [*PERIOD_IDS, *WEEK_PERIODS], "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요)."},
     "date": {"type": "string", "description": "period=date일 때의 날짜 YYYY-MM-DD. 사용자가 말한 날짜만 넣는다(연도를 말하지 않았으면 [현재 시각]의 연도). '그저께'·'지난주 화요일'·'3일 전'처럼 상대 날짜는 계산하지 말고 맥락의 [날짜표]에서 그 날을 골라 넣는다(표보다 먼 날은 표의 날짜에서 센다). 오늘·어제는 date가 아니라 period=today·yesterday."},
     "measure": {"type": "string", "enum": ["last", "mean", "max", "min"], "description": "집계: last 최신 값, mean 평균, max 최댓값, min 최솟값."},
     "direction": {"type": "string", "enum": ["high", "low"], "description": "high 높은 순, low 낮은 순."},
@@ -154,7 +154,7 @@ THEN_SPEC: dict[str, Any] = {
     "properties": {
         "tool": {"type": "string", "enum": list(CHAIN_TO), "description": "이어서 부를 굴뚝 하나 도구."},
         "pick": {"type": "integer", "minimum": 1, "maximum": 10, "description": "목록의 몇 번째 굴뚝(1위면 1). [비우면 기본값 1]"},
-        "period": {"type": "string", "enum": [*PERIOD_IDS, "week"], "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일."},
+        "period": {"type": "string", "enum": [*PERIOD_IDS, *WEEK_PERIODS], "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일, this_week 이번 주, last_week 지난주."},
         "measure": {"type": "string", "enum": ["last", "mean", "max", "min", "median", "stddev", "ratio", "peak_time"], "description": "value일 때의 집계(비우면 기본값)."},
         "view": {"type": "string", "enum": ["status", "cause"], "description": "decision_status일 때: status 판정 상태, cause 판정 근거('1위 굴뚝 왜 경고야'). [비우면 기본값 status]"},
         "pollutant": {"type": "string", "enum": list(POLLUTANTS), "description": "이어서 볼 물질이 목록과 다를 때만('1위 굴뚝 SOx 추이'). [비우면 목록과 같다]"},

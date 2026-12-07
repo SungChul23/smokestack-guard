@@ -12,7 +12,7 @@ from typing import Any
 from app import law_docs
 from app.tools.catalog import load as _load_catalog
 from app.tools.catalog import waiting_titles
-from app.tools.core import PERIOD_IDS
+from app.tools.core import PERIOD_IDS, WEEK_PERIODS
 from app.tools.llm_schema import CHAIN_TO, POLLUTANTS, SCOPES, build_tools
 
 DOMAINS = ("data", "decision", "law", "video")
@@ -58,12 +58,12 @@ def _tool(name: str, desc: str, props: dict, req: list[str] | None = None) -> di
 
 SPECS = {t["toolSpec"]["name"]: t["toolSpec"]["inputSchema"]["json"] for t in build_tools()}
 FORM_CARDS = SPECS["request_form"]["properties"]["card"]["enum"]
-PER = [*PERIOD_IDS, "week"]
+PER = [*PERIOD_IDS, *WEEK_PERIODS]
 COMMON = {
     "scope": _st(SCOPES),
     "name": _st(d="쓴 이름 그대로+굴뚝 번호(겹치면 '1-2')"),
     "region": _st(),
-    "period": _st(PER, "latest=지금, h72=최근 2~3일, week=지난 7일(일주일), month=이번 달, last_month=지난달."),
+    "period": _st(PER, "latest=지금, h72=최근 2~3일, week=지난 7일(일주일), this_week=이번 주(월~지금), last_week=지난주(월~일), month=이번 달, last_month=지난달."),
     "date": _st(d="YYYY-MM-DD, [날짜표]에서"),
     "date_from": _st(d="범위를 말할 때만"), "date_to": _st(), "time_from": _st(d="HH:MM"), "time_to": _st(), "days": {"type": "integer", "description": "'최근 N일'의 N"},
     "pollutant": _st(POLLUTANTS, "말하거나 이어 받을 때만"),

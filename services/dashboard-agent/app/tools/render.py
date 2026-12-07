@@ -50,6 +50,8 @@ def _footer(r: ToolResult) -> str:
         return ""
     if r.tool in ("decision_status", "forecast"):  # AI 판정은 최신 측정보다 늦을 수 있어 '측정분'과 구분한다(spec 324)
         return f"{_t(r.meta.as_of)} 판정 기준(측정값 조회와 시각이 다를 수 있음)"
+    if r.tool not in ("month_card", "complaint") and r.meta.end is not None and r.meta.end <= r.meta.as_of:  # 끝난 기간(리포트·민원 자료는 기준 시각을 늘 적는다, spec 322 FR-3)(어제·날짜·지난주·지난달): 본문에 기간이 있고, 오늘 시각이 붙으면 '어제 값인데 오늘?'으로 읽힌다(12-07 운영)
+        return ""
     return f"{_t(r.meta.as_of)} 측정분 기준"
 
 
@@ -437,9 +439,9 @@ def render(r: ToolResult) -> str:
     elif r.tool == "signal_groups":
         if r.status == "ok":
             c = s["counts"]
-            word = {"site": "사업장", "sido": "시도"}.get(s["group_by"], "시군구")
+            word = {"site": "사업장", "stack": "사업장", "sido": "시도"}.get(s["group_by"], "시군구")
             basis = "가장 최근 정상 값" if s["basis"] == "latest" else "기간 중 최대 비율"
-            groups = f"사업장 {s['n_sites']}곳" if s["group_by"] == "site" else f"사업장 {s['n_sites']}곳, {word} {s['n_groups']}곳"  # 사업장별이면 한 번만(12-07 운영: '사업장 29곳, 사업장 29곳')
+            groups = f"사업장 {s['n_sites']}곳" if s["group_by"] in ("site", "stack") else f"사업장 {s['n_sites']}곳, {word} {s['n_groups']}곳"  # 사업장별이면 한 번만(12-07 운영: '사업장 29곳, 사업장 29곳')
             lines.append(f"굴뚝 {s['n_stacks']}곳({groups}) 중 "
                          f"초과 {c['초과']}곳 · 근접 {c['근접']}곳 · 정상 {c['정상']}곳 · 자료 없음 {c['자료 없음']}곳입니다. ({basis} 기준)")
     elif r.tool == "exceed_history":

@@ -186,7 +186,9 @@ class TestRender:
         r = run(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "nox", "period": "yesterday", "measure": "mean"})
         text = render(r)
         assert "NOx의 2026-11-11(수) 하루 평균은 21.74 ppm으로 기준 50.00 ppm의 43.5%(기준 이내)입니다. (사용 43건 · 상태 제외 3건 · 행 없음 2건)" in text
-        assert text.endswith("2026-11-12 11:30 측정분 기준") and text.count("니다") == 1  # 한 문장, 시각 줄은 끝맺음 없이(12-05)
+        assert text.count("니다") == 1 and "측정분 기준" not in text  # 한 문장. 끝난 기간(어제)은 기준 시각 줄을 붙이지 않는다(12-07 운영: '어제 값인데 오늘 날짜')
+        now = render(run(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "nox", "period": "today", "measure": "mean"}))
+        assert now.endswith("2026-11-12 11:30 측정분 기준")  # 지금이 들어간 기간은 그대로(시각 줄은 끝맺음 없이, 12-05)
 
     def test_over_limit_sentence(self, pgdb):
         r = run(pgdb, "value", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "nox", "period": "yesterday", "measure": "peak_time"})

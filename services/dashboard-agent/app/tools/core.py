@@ -39,7 +39,10 @@ class PsycopgDb:
 # ── 기간 ──────────────────────────────────────────────────────
 PERIOD_IDS = ("latest", "yesterday", "today", "h24", "h72", "month", "last_month", "date")
 # 카드 경로에서만 쓰는 기간. 모델이 고르는 도구 스키마(llm_schema)는 PERIOD_IDS에서 만들어지므로 여기에 넣지 않는다(넣으면 캐시된 프롬프트와 도구 선택이 바뀐다).
-CARD_ONLY_PERIODS = ("week",)
+CARD_ONLY_PERIODS = ("week", "this_week", "last_week")
+# 모델 도구에도 따로 넣는 주 단위 기간(llm_schema·prompts가 PERIOD_IDS 뒤에 붙인다). 이번 주·지난주는 달력 주(월~일): 모델이 날짜를 세지 않게 코드가 정한다(12-07 결정,
+# 운영: '이번주 경기도 초과'를 지난 7일로 답함)
+WEEK_PERIODS = ("week", "this_week", "last_week")
 
 
 @dataclass(frozen=True)
@@ -96,6 +99,13 @@ def resolve_period(period_id: str, now: datetime, as_of: datetime | None, day: d
     elif period_id == "week":  # 지난 7일: 완결된 날 기준(어제까지 7일)
         start, end = today0 - timedelta(days=7), today0
         label = f"{start.date()} ~ {(today0 - timedelta(days=1)).date()} 지난 7일"
+    elif period_id == "this_week":  # 이번 주: 월요일 0시 ~ 지금
+        start, end = today0 - timedelta(days=today0.weekday()), cap
+        label = f"이번 주({_day(start.date())} ~ 현재)"
+    elif period_id == "last_week":  # 지난주: 지난 월요일 0시 ~ 이번 월요일 0시
+        end = today0 - timedelta(days=today0.weekday())
+        start = end - timedelta(days=7)
+        label = f"지난주({_day(start.date())} ~ {_day((end - timedelta(days=1)).date())})"
     elif period_id == "h24":
         start, end, label = cap - timedelta(hours=24), cap, "최근 24시간"
     elif period_id == "h72":

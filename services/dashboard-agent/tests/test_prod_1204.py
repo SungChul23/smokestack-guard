@@ -616,6 +616,16 @@ def test_one_bad_call_among_independent_ones_keeps_the_good_answer(pgdb):
     bd = FakeBedrock(use(("attention", ATT), ("rank", {"scope": "national", "measure": "loudest"})))
     out = run1(pgdb, bd, "어제 초과한 곳이랑 시끄러운 순위")
     assert out["status"] == "ok" and len(out["results"]) == 1 and PART_FAIL in out["text"] and len(bd.calls) == 1
+    assert out["text"].rstrip().endswith(PART_FAIL)  # 사과 줄은 답 뒤(어제 답이라 기준 시각 줄은 없다, 12-07)
+
+
+def test_part_note_goes_before_the_footer(pgdb):
+    from app.chat import PART_FAIL
+    from tests.test_chat import FakeBedrock, use
+    from tests.test_chat import run as run1
+
+    bd = FakeBedrock(use(("attention", {**ATT, "period": "today"}), ("rank", {"scope": "national", "measure": "loudest"})))
+    out = run1(pgdb, bd, "오늘 초과한 곳이랑 시끄러운 순위")
     assert out["text"].index(PART_FAIL) < out["text"].index("측정분 기준")  # 사과 줄은 답 뒤, 기준 시각 줄 앞
 
 

@@ -17,10 +17,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.tools.core import PERIOD_IDS, norm_name
+from app.tools.core import PERIOD_IDS, WEEK_PERIODS, norm_name
 from app.tools.llm_schema import ARG_SPECS
 
-WEEK_IDS = (*PERIOD_IDS, "week")
+WEEK_IDS = (*PERIOD_IDS, *WEEK_PERIODS)
 _CORP = re.compile(r"㈜|\(주\)|주식회사|\(사업장\)")
 _STACK_CODE = re.compile(r"\d{1,3}(?:-\d{1,2})?\s*(?:번|호기?)\s*(?:굴뚝)?|굴뚝\s*\d{1,3}")
 
@@ -186,5 +186,5 @@ def basis_text(history: list[dict] | None) -> str:
 
 
 _PERIOD_LABEL = {"latest": "지금(가장 최근 값)", "today": "오늘 현재까지", "yesterday": "어제 하루", "h24": "최근 24시간", "h72": "최근 3일",
-                 "week": "지난 7일", "month": "이번 달", "last_month": "지난달"}
+                 "week": "지난 7일", "this_week": "이번 주", "last_week": "지난주", "month": "이번 달", "last_month": "지난달"}
 

@@ -177,3 +177,59 @@ def test_again_after_a_picked_stack_keeps_the_stack(pgdb, orch_on):
     out = run(pgdb, OrchBedrock(data=[[c], [c]]), "3일전꺼 줘볼래", history=hist)  # 12-07 운영: '받지 않는 칸: target'으로 사과
     assert out["status"] == "ok", out["text"]
     assert "가나에너지(주) 굴뚝 1" in out["text"] and "2026-11-10" in out["text"]
+
+
+# ── 12-07 결정 ─────────────────────────────────────────────
+def test_stack_list_is_grouped_by_site_with_every_stack(pgdb):
+    r = _tool(pgdb, "signal", {"scope": "region", "region": "경기", "group_by": "stack"})
+    assert r.status == "ok" and r.title.endswith("사업장별 굴뚝 목록")  # 12-07 운영: '이천시 굴뚝들 리스트'가 '묶는 기준은 …'으로 3번 실패
+    by_site = {x["group"]: x["stacks"] for x in r.rows}
+    assert by_site["가나에너지(주)"].startswith("1(") and "2(근접 92.0%)" in by_site["가나에너지(주)"]
+    assert by_site["사아정유"] == "1(자료 없음)"
+    assert "(사업장 2곳) 중" in render(r)
+
+
+def test_form_for_a_scope_tool_without_target_asks_the_target(pgdb, orch_on):
+    c = tu("request_form", card="rank", missing=[], known={"metric": "ratio", "pollutant": "nox"})
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[c], [c]]), "nox 비율알려줄래")
+    assert out["status"] == "form" and out["form"]["card"] == "value" and out["form"]["missing"] == ["name"]  # 12-07 운영: 대상 칸 없는 순위 폼
+    assert out["form"]["args"] == {"pollutant": "nox"}
+
+
+def test_form_for_a_scope_tool_with_region_stays(pgdb, orch_on):
+    c = tu("request_form", card="rank", missing=[], known={"region": "경기"})
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[c], [c]]), "경기 순위")
+    assert out["status"] == "form" and out["form"]["card"] == "rank"  # 지역을 안다: 대상을 몰라 연 폼이 아니다
+
+
+@pytest.mark.parametrize(("text", "tool"), [("가나에너지(주) 굴뚝 1", "stack_summary"), ("가나에너지 2번", "stack_summary"), ("가나에너지(주)", "site_view")])
+def test_name_only_is_answered_without_the_model(pgdb, orch_on, text, tool):
+    bd = OrchBedrock()
+    out = run(pgdb, bd, text)
+    assert bd.calls == [] and out["status"] == "ok" and out["plan"]["card"] == tool, out["text"]  # 12-07 운영: 굴뚝 이름만 보냈는데 '대상 모름' 폼
+
+
+@pytest.mark.parametrize("text", ["가나", "가나에너지 굴뚝 1 어제", "가나에너지 상태"])
+def test_name_with_other_words_or_ambiguous_goes_to_the_model(pgdb, orch_on, text):
+    from app.orch.route import name_only_plan
+
+    assert name_only_plan(text, PsycopgDb(pgdb.conn)) is None
+
+
+def test_this_week_and_last_week_are_calendar_weeks():
+    from datetime import datetime
+
+    from app.tools.core import resolve_period
+
+    now, as_of = datetime(2026, 11, 12, 11, 40), datetime(2026, 11, 12, 11, 30)  # 목요일
+    tw = resolve_period("this_week", now, as_of)
+    assert (tw.start, tw.end) == (datetime(2026, 11, 9), datetime(2026, 11, 12, 12, 0)) and tw.label.startswith("이번 주(2026-11-09(월)")
+    lw = resolve_period("last_week", now, as_of)
+    assert (lw.start, lw.end) == (datetime(2026, 11, 2), datetime(2026, 11, 9)) and lw.label == "지난주(2026-11-02(월) ~ 2026-11-08(일))"
+    mon = resolve_period("this_week", datetime(2026, 11, 9, 9, 0), datetime(2026, 11, 9, 7, 30))  # 월요일엔 오늘 0시부터
+    assert mon.start == datetime(2026, 11, 9)
+
+
+def test_limit_status_this_week(pgdb):
+    r = _tool(pgdb, "limit_status", {"scope": "national", "condition": "exceed", "period": "this_week"})
+    assert r.status == "ok" and r.meta.period_label.startswith("이번 주")

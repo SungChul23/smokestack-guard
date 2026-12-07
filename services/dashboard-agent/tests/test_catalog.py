@@ -157,6 +157,7 @@ def test_llm_tool_list_unchanged():
     # 2026-12-06 갱신: limit_status(기준 대비 현황 — 넘은·가까운 곳·횟수·이어진 시간·새로 넘음을 한 조회로)와 look 칸, 이어 보기 출발에 limit_status·empty_cells.
     # 2026-12-06 갱신: empty_cells(빈 칸 현황 — 끊김·공백·미수신·가동중지·점검·왜 비었나·언제부터를 한 조회로)와 focus 칸.
     # 2026-12-06 갱신: site_view scope에 sites_named(여러 사업장 굴뚝들을 한 표로, 계획 측정 94문항에서 모델이 이미 그렇게 부름).
+    # 2026-12-07 갱신: period에 this_week(이번 주 월~지금)·last_week(지난주 월~일)를 더했다(운영: '이번주 경기도 초과'를 지난 7일로 답함).
     # 도구 선택 정확도는 생성 문항으로 다시 재지 않는다 — 운영 질의 기록(spec 323)의 반응 신호로 본다.
     now = json.loads(json.dumps(build_tools(), ensure_ascii=False, sort_keys=True))
     before = json.loads((FIX / "llm_tools_snapshot.json").read_text(encoding="utf-8"))

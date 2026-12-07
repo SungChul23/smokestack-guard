@@ -31,6 +31,7 @@ from app.guard_result import BLOCKED_OUTPUT
 from app.guardrail import Guardrail, guard_log
 from app.orch import coverage
 from app.orch.fixups import basis_text, fix_calls
+from app.orch.route import name_only_plan
 from app.pricing import cost_usd_est
 from app.prompt import SYSTEM
 from app.tools.core import ToolResult, col, date_table, target_of
@@ -514,7 +515,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         from app.orch.graph import Orchestrator
 
         orch = Orchestrator(bedrock=bedrock, model_id=model_id, question=g.text, prev_domain=inp.prev_domain or _domain_of_history(inp.history), now=now, led=led, tr=tr, converse=_converse,
-                            recent=_recent_line(inp))
+                            recent=_recent_line(inp), name_plan=name_only_plan(g.text, db))
     while model_calls < MAX_MODEL_CALLS:
         if model_calls and time.perf_counter() - t0 > time_budget_s():  # 새 호출 전에 남은 시간을 본다(답이 ALB·화면 한도에 걸리지 않게)
             model_down = f"시간 상한 {time_budget_s():g}초"
@@ -831,6 +832,13 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
         from app.orch.prompts import TOOL_DOMAIN
 
         is_tool = str(args.get("card") or "") in TOOL_DOMAIN  # 부를 수 있는 도구인데 폼을 열었다 = 대상을 몰랐다
+        known = args.get("known") if isinstance(args.get("known"), dict) else {}
+        h = TOOLS.get(card)
+        if is_tool and h is not None and h.want == "any" and not (known.get("name") or known.get("region")):
+            # 대상 없이도 되는 범위 도구(순위·목록)의 폼 = 굴뚝을 몰라 물은 것: 대상 칸이 있는 값 조회 폼으로(12-07 운영: 'nox 비율알려줄래'에 대상 칸 없는 순위 폼)
+            tr.add("code", "폼 바꿈", f"{card} → value(대상을 묻는 폼)")
+            card, missing = "value", ["name"]
+            args = {**args, "known": {k: v for k, v in known.items() if k in ("pollutant", "period", "date")}}
         out["form"] = {"card": card, "args": _known_args(args.get("known"), missing, card), "missing": missing, "message": FORM_SORRY if is_tool else FORM_FILL}
         return None
     if tool == "search_law":

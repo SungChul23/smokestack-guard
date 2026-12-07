@@ -62,7 +62,7 @@
        "type": "string"
       },
       "period": {
-       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 today]",
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 today]",
        "enum": [
         "latest",
         "yesterday",
@@ -72,7 +72,9 @@
         "month",
         "last_month",
         "date",
-        "week"
+        "week",
+        "this_week",
+        "last_week"
        ],
        "type": "string"
       },
@@ -123,7 +125,7 @@
          "type": "string"
         },
         "period": {
-         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일.",
+         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일, this_week 이번 주, last_week 지난주.",
          "enum": [
           "latest",
           "yesterday",
@@ -133,7 +135,9 @@
           "month",
           "last_month",
           "date",
-          "week"
+          "week",
+          "this_week",
+          "last_week"
          ],
          "type": "string"
         },
@@ -241,7 +245,7 @@
        "type": "string"
       },
       "period": {
-       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 latest]",
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 latest]",
        "enum": [
         "latest",
         "yesterday",
@@ -251,7 +255,9 @@
         "month",
         "last_month",
         "date",
-        "week"
+        "week",
+        "this_week",
+        "last_week"
        ],
        "type": "string"
       },
@@ -378,7 +384,7 @@
        "type": "string"
       },
       "period": {
-       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 yesterday]",
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 yesterday]",
        "enum": [
         "latest",
         "yesterday",
@@ -388,7 +394,9 @@
         "month",
         "last_month",
         "date",
-        "week"
+        "week",
+        "this_week",
+        "last_week"
        ],
        "type": "string"
       },
@@ -439,7 +447,7 @@
          "type": "string"
         },
         "period": {
-         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일.",
+         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일, this_week 이번 주, last_week 지난주.",
          "enum": [
           "latest",
           "yesterday",
@@ -449,7 +457,9 @@
           "month",
           "last_month",
           "date",
-          "week"
+          "week",
+          "this_week",
+          "last_week"
          ],
          "type": "string"
         },
@@ -579,7 +589,7 @@
        "type": "string"
       },
       "period": {
-       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 yesterday]",
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 yesterday]",
        "enum": [
         "latest",
         "yesterday",
@@ -589,7 +599,9 @@
         "month",
         "last_month",
         "date",
-        "week"
+        "week",
+        "this_week",
+        "last_week"
        ],
        "type": "string"
       },
@@ -652,7 +664,7 @@
        "type": "string"
       },
       "period": {
-       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 yesterday]",
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 yesterday]",
        "enum": [
         "latest",
         "yesterday",
@@ -662,7 +674,9 @@
         "month",
         "last_month",
         "date",
-        "week"
+        "week",
+        "this_week",
+        "last_week"
        ],
        "type": "string"
       },
@@ -752,7 +766,7 @@
        "type": "string"
       },
       "period": {
-       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 today]",
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 today]",
        "enum": [
         "latest",
         "yesterday",
@@ -762,7 +776,9 @@
         "month",
         "last_month",
         "date",
-        "week"
+        "week",
+        "this_week",
+        "last_week"
        ],
        "type": "string"
       },
@@ -813,7 +829,7 @@
          "type": "string"
         },
         "period": {
-         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일.",
+         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일, this_week 이번 주, last_week 지난주.",
          "enum": [
           "latest",
           "yesterday",
@@ -823,7 +839,9 @@
           "month",
           "last_month",
           "date",
-          "week"
+          "week",
+          "this_week",
+          "last_week"
          ],
          "type": "string"
         },
@@ -928,7 +946,7 @@
        "type": "string"
       },
       "period": {
-       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 h24]",
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 h24]",
        "enum": [
         "latest",
         "yesterday",
@@ -938,7 +956,9 @@
         "month",
         "last_month",
         "date",
-        "week"
+        "week",
+        "this_week",
+        "last_week"
        ],
        "type": "string"
       },
@@ -1082,7 +1102,7 @@
        "type": "string"
       },
       "period": {
-       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 today]",
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 today]",
        "enum": [
         "latest",
         "yesterday",
@@ -1092,7 +1112,9 @@
         "month",
         "last_month",
         "date",
-        "week"
+        "week",
+        "this_week",
+        "last_week"
        ],
        "type": "string"
       },
@@ -1153,7 +1175,7 @@
          "type": "string"
         },
         "period": {
-         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일.",
+         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일, this_week 이번 주, last_week 지난주.",
          "enum": [
           "latest",
           "yesterday",
@@ -1163,7 +1185,9 @@
           "month",
           "last_month",
           "date",
-          "week"
+          "week",
+          "this_week",
+          "last_week"
          ],
          "type": "string"
         },
@@ -1272,7 +1296,7 @@
        "type": "string"
       },
       "period": {
-       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 today]",
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 today]",
        "enum": [
         "latest",
         "yesterday",
@@ -1282,7 +1306,9 @@
         "month",
         "last_month",
         "date",
-        "week"
+        "week",
+        "this_week",
+        "last_week"
        ],
        "type": "string"
       },
@@ -1334,7 +1360,7 @@
          "type": "string"
         },
         "period": {
-         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일.",
+         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일, this_week 이번 주, last_week 지난주.",
          "enum": [
           "latest",
           "yesterday",
@@ -1344,7 +1370,9 @@
           "month",
           "last_month",
           "date",
-          "week"
+          "week",
+          "this_week",
+          "last_week"
          ],
          "type": "string"
         },
@@ -1432,7 +1460,7 @@
        "type": "string"
       },
       "period": {
-       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 week]",
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 week]",
        "enum": [
         "latest",
         "yesterday",
@@ -1442,7 +1470,9 @@
         "month",
         "last_month",
         "date",
-        "week"
+        "week",
+        "this_week",
+        "last_week"
        ],
        "type": "string"
       },
@@ -1502,7 +1532,7 @@
        "type": "string"
       },
       "period": {
-       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 latest]",
+       "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 latest]",
        "enum": [
         "latest",
         "yesterday",
@@ -1512,7 +1542,9 @@
         "month",
         "last_month",
         "date",
-        "week"
+        "week",
+        "this_week",
+        "last_week"
        ],
        "type": "string"
       },
@@ -1775,7 +1807,7 @@
          "type": "string"
         },
         "period": {
-         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일.",
+         "description": "이어서 볼 기간(비우면 그 도구의 기본값). week 지난 7일, this_week 이번 주, last_week 지난주.",
          "enum": [
           "latest",
           "yesterday",
@@ -1785,7 +1817,9 @@
           "month",
           "last_month",
           "date",
-          "week"
+          "week",
+          "this_week",
+          "last_week"
          ],
          "type": "string"
         },

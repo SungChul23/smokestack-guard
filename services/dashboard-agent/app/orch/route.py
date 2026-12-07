@@ -48,6 +48,30 @@ def fixed_plan(question: str) -> list[dict] | None:
     return [dict(c, args=dict(c["args"])) for c in WHOLE_PLAN] if WHOLE.search(question) else None
 
 
+_NAME_STACK = re.compile(r"^(.+?)\s*(?:굴뚝\s*\d{1,3}(?:-\d{1,2})?|\d{1,3}(?:-\d{1,2})?\s*(?:번|호기?)\s*(?:굴뚝)?)$")
+
+
+def name_only_plan(question: str, db: object) -> list[dict] | None:
+    """입력 전체가 사업장 이름 하나(또는 '사업장 + 굴뚝 번호')면 모델 없이: 굴뚝은 한 장 요약, 사업장은 사업장 요약(12-07 결정).
+    화면이 고른 대상의 이름을 입력칸에 미리 써 주므로(12-04) 그대로 보내면 이름만 온다. 12-07 운영: '대한유화㈜ 온산공장 굴뚝 65'에 모델이 대상 모름 폼.
+    이름이 사업장 목록의 한 곳과 정확히 같을 때만(포스코처럼 여러 곳이면 모델이 후보를 묻게 둔다). 다른 말이 붙으면 모델이 정한다."""
+    from app.tools.core import NORM_SQL, norm_name
+
+    q = question.strip()
+    if not q or len(q) > 60 or db is None:
+        return None
+    m = _NAME_STACK.match(q)
+    site = (m.group(1) if m else q).strip()
+    if not norm_name(site):
+        return None
+    hits = db.query(f"SELECT site_id FROM ref.site WHERE {NORM_SQL.format(col='display_name')} = %s LIMIT 2", [norm_name(site)])
+    if len(hits) != 1:
+        return None
+    if m:
+        return [{"tool": "stack_summary", "args": {"scope": "stack_named", "name": q}}]
+    return [{"tool": "site_view", "args": {"scope": "site_named", "name": q}}]
+
+
 def code_route(question: str, prev_domain: str | None) -> tuple[list[str], str]:
     """(분야 목록, 방식). 방식: code(분야 말) · follow(이어지는 질문) · ''(모름 → 모델 분류)."""
     q = _PRED_VALUE.sub("예측", question)  # '예측값·예상값'의 '값'은 측정값이 아니다(12-04 운영: 판정+데이터로 나뉨)
