@@ -168,8 +168,10 @@ def _turns(inp: AskInput) -> list[dict]:
     return [h for h in inp.history if isinstance(h, dict)][-MAX_HISTORY_TURNS:]
 
 
-def _again(c: dict[str, Any], turns: list[dict]) -> dict[str, Any]:
+def _again(c: dict[str, Any], turns: list[dict], db: Any = None) -> dict[str, Any]:
     """again{set} → 직전 턴의 도구·칸에 바뀐 칸만 덮어쓴 호출. 거르기(filter)는 더한다. 이름(name)을 바꾸면 직전 대상 id(target)는 버린다.
+    직전 호출이 화면 대상(stack_selected + target)이면 모델 도구 형식(이름 범위 + 이름)으로 바꾼다: 모델 도구는 target을 받지 않는다
+    (12-07 운영: 굴뚝을 고른 뒤 '3일전꺼 줘볼래'가 '받지 않는 칸: target'으로 사과). 이름은 대상 짝(Known)으로 같은 굴뚝에 붙는다.
     직전 호출이 없으면 그대로 둔다(형식 검사가 '없는 도구'로 다시 고르게 한다)."""
     prev = next((h for h in reversed(turns) if h.get("tool") and h.get("tool") in TOOLS), None)
     if not prev:
@@ -177,6 +179,8 @@ def _again(c: dict[str, Any], turns: list[dict]) -> dict[str, Any]:
     a = c.get("args") or {}
     new = dict(a.get("set") if isinstance(a.get("set"), dict) else {k: v for k, v in a.items() if k != "set"})
     args = {k: v for k, v in (prev.get("args") or {}).items()}
+    if db is not None and args.get("target") and str(args.get("scope") or "").endswith("_selected"):
+        args = targets.named_args(db, args)
     if isinstance(new.get("filter"), dict) and isinstance(args.get("filter"), dict):
         new["filter"] = {**args["filter"], **new["filter"]}
     if new.get("name") or new.get("region"):
@@ -534,7 +538,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             out["basis"] = basis_text(inp.history) or "직전 답이 없어 기준을 말씀드릴 수 없습니다."
         calls = [c for c in calls if c["tool"] not in ("cannot", "last_basis")]
         if any(c["tool"] == "again" for c in calls):  # 이어지는 질문: 직전 호출 + 바뀐 칸(12-05)
-            calls = [_again(c, _turns(inp)) if c["tool"] == "again" else c for c in calls]
+            calls = [_again(c, _turns(inp), db) if c["tool"] == "again" else c for c in calls]
             tr.add("code", "이어 받기", "직전 호출에 바뀐 칸만 덮음: " + "; ".join(f"{c['tool']}({', '.join(f'{k}={v}' for k, v in c['args'].items())})" for c in calls)[:300])
         if calls and _open():  # 진단 모드: 코드 보정 없이 모델의 호출 그대로
             pass

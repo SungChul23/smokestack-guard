@@ -169,3 +169,11 @@ def test_limit_list_and_counts_use_the_same_ratio(pgdb):
         assert all(x["stack_key"] != key for x in r.rows)
     finally:
         pgdb.conn.execute("UPDATE obs.measurement_30m SET value=46, ratio_pct=92 WHERE stack_key=%s AND item='nox' AND measured_at='2026-11-11 10:00'", (key,))
+
+
+def test_again_after_a_picked_stack_keeps_the_stack(pgdb, orch_on):
+    hist = [{"q": "가나에너지 굴뚝 1 어제는 어떤데", "tool": "value", "args": {"scope": "stack_selected", "target": "S1:1", "measure": "ratio", "period": "yesterday", "pollutant": "nox"}, "result": "-"}]
+    c = tu("again", set={"period": "date", "date": "2026-11-10"})
+    out = run(pgdb, OrchBedrock(data=[[c], [c]]), "3일전꺼 줘볼래", history=hist)  # 12-07 운영: '받지 않는 칸: target'으로 사과
+    assert out["status"] == "ok", out["text"]
+    assert "가나에너지(주) 굴뚝 1" in out["text"] and "2026-11-10" in out["text"]
