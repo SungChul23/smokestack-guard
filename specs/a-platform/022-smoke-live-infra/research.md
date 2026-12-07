@@ -56,4 +56,4 @@
 
 ## R9. 화면(후속, 이 spec 밖)
 
-- v3 CCTV 탭은 IVS 웹 플레이어를 쓴다. 화면 작업 때 CloudFront 응답 헤더에 CSP가 있으면 IVS 재생 도메인(`*.live-video.net`)과 플레이어의 wasm·worker를 허용해야 한다. 2026-12-07 `tms-serving`에 CSP 설정은 없다(grep). 이 spec에서는 바꾸지 않는다.
+- v3 CCTV 탭의 재생기는 **IVS 공식 웹 플레이어(amazon-ivs-player)로 정한다(2026-12-07).** 채널을 LOW로 만든 저지연(약 2~5초)은 공식 플레이어에서 나오고, hls.js 같은 일반 HLS 재생기는 약 6~15초 늦어 경보 표시와 영상이 어긋난다. 패키지·Vite 설정 없이 IVS 스크립트를 실행 중에 불러오며 버전은 정확히 고정한다. 화면 작업 때 CloudFront 응답 헤더에 CSP가 있으면 IVS 재생 도메인(`*.live-video.net`)과 플레이어의 wasm·worker를 허용해야 한다. 2026-12-07 `tms-serving`에 CSP 설정은 없다(grep). 이 spec에서는 바꾸지 않는다.
