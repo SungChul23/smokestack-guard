@@ -25,7 +25,8 @@ def _clean_ml(request):
 
 
 def payload():
-    return {"target": "가나에너지(주)", "period_label": "2026-11-11(수) 하루", "as_of": "2026-11-12 11:30",
+    return {"target": "가나에너지(주)", "period_label": "2026-11-11(수) 하루", "as_of": "2026-11-12T11:30:00",
+            "period_start": "2026-11-11T00:00:00", "period_end": "2026-11-12T00:00:00",
             "reception": {"nox": 94.8, "sox": 100.0}, "change": {"nox": {"exceed_now": 2, "exceed_prev": 0}},
             "rows": [{"stack_key": stack_key("S1", "1"), "subject": "가나에너지(주) 굴뚝 1", "nox_max": 60.0, "nox_limit": 50.0, "nox_exceed": 2, "nox_rate": 89.6,
                       "sox_max": 5.0, "sox_limit": 100.0, "sox_exceed": 0, "sox_rate": 100.0}]}
@@ -49,7 +50,7 @@ def test_facts_precompute_ratio_diff_and_probability(pgdb):
 
     dec = latest_decisions(pgdb, [stack_key("S1", "1")])
     f = facts(payload(), dec)
-    assert "허용기준의 120%" in f and "전날보다 2칸 많음" in f and "60분 안 진입 확률 64%" in f and "AI 판정 경고" in f
+    assert "허용기준의 120%" in f and "직전 기간보다 2칸 많음" in f and "60분 안 진입 확률 64%" in f and "AI 판정 경고(11-12 11:00 판정" in f
 
 
 def test_unknown_numbers_catch_invented_values():
@@ -105,3 +106,46 @@ def test_route_returns_the_pdf_shape(pgdb):
         assert b["status"] == "ok" and set(b) >= {"summary", "forecasts", "model", "generated_at", "target", "error"} and not any(k.startswith("_") for k in b)
     finally:
         app.dependency_overrides.clear()
+
+
+def test_facts_add_flow_gaps_and_prior_from_obs(pgdb):
+    """12-07 운영: AI 요약이 카드 숫자만 되읽었다 → 기간이 오면 서버가 흐름·끊김·직전 비교를 계산해 넣는다(비율은 내림)."""
+    _seed(pgdb, at=T)
+    m = Model(json.dumps({"summary": "NOx는 12:30~13:00에 초과가 몰렸습니다."}, ensure_ascii=False))
+    out = summarize(payload(), pgdb, m, "m", NOW)
+    src = m.calls[0]["messages"][0]["content"][0]["text"]
+    assert "[흐름] NOx 구간별 최고(기준 대비): 00:00~04:00 40% → 04:00~08:00 40% → 08:00~12:00 40% → 12:00~16:00 120% → 16:00~20:00 40% → 20:00~24:00 40% (4번째 구간만 높음)" in src
+    assert "[흐름] NOx 초과 2칸(초과 시각 12:30~13:00), 근접(90~100%) 0칸" in src
+    assert "[끊김] NOx 값 없는 칸 5칸(2.5시간), 끊김 2번, 가장 긴 끊김 1.5시간 · 직전 기간 값 없는 시간 0시간" in src
+    assert "[비교] NOx 직전 기간 최고(기준 대비) 40%, 이번 기간 120%" in src
+    assert "[흐름] SOx 기준 대비 범위 5%로 같음, 마지막 값 23:30 5% (기간 최고와 같음)" in src
+    assert "카드만 보고는 알기 어려운" in m.calls[0]["system"][0]["text"] and out["status"] == "ok"
+
+
+def test_ratio_and_reception_are_floored_like_the_card():
+    p = payload()
+    p["rows"][0].update(nox_max=76.2, nox_limit=110.5, nox_rate=89.58)
+    f = facts(p, {})
+    assert "허용기준의 68%" in f and "수신률 89.5%" in f and "68.9" not in f and "89.6" not in f
+
+
+def test_held_judgment_hides_prediction_and_shows_its_time(pgdb):
+    """12-07 운영: '판단 불가'와 '예상 최고 117%'가 함께 나왔다 → 판단 보류면 확률·예상 최고를 비우고, 판정 시각을 적는다."""
+    _seed(pgdb, at=T)
+    k = stack_key("S1", "1")
+    pgdb.conn.execute("UPDATE ml.decision SET stage = '판단 보류', rule = 'insufficient_history', pred_ratio_60m = 117 WHERE stack_key = %s", [k])
+    out = summarize(payload(), pgdb, Model(error=TimeoutError("x")), "m", NOW)
+    f = out["forecasts"][k]
+    assert f["prob"] is None and f["peak_pct"] is None and "11-12 11:00 판정" in f["reason"]
+    assert out["target"] == "다음 60분(11-12 11:00 AI 판정 기준)"
+    src = facts(payload(), __import__("app.report_ai", fromlist=["x"]).latest_decisions(pgdb, [k]))
+    assert "AI 판정 판단 보류(11-12 11:00 판정, 리포트 기간 뒤의 판정, 이유: 판정에 필요한 이력이 부족함, 예측값 없음)" in src and "진입 확률" not in src
+
+
+def test_without_period_it_falls_back_to_card_numbers(pgdb):
+    p = payload()
+    del p["period_start"], p["period_end"]
+    m = Model(json.dumps({"summary": "초과 2칸입니다."}, ensure_ascii=False))
+    summarize(p, pgdb, m, "m", NOW)
+    assert "[흐름]" not in m.calls[0]["messages"][0]["content"][0]["text"]
+

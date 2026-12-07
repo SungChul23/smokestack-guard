@@ -1,7 +1,11 @@
-"""운영 요약 리포트 PDF의 'AI 요약' 상자(spec 322 AI 자리, 2026-12-04).
+"""운영 요약 리포트 PDF의 'AI 요약' 상자(spec 322 AI 자리, 2026-12-04, 12-07 보강).
 
 - 화면이 이미 받은 리포트 숫자를 보내면, 코드가 사실 목록(비율·차이·확률 %까지 미리 계산)을 만들고 모델은 요약 문장만 쓴다.
+- 12-07: 카드 숫자를 되읽기만 하던 문제 → 기간(period_start·period_end)이 오면 서버가 흐름(구간별 최고의 오름·내림),
+  마지막 값, 근접 칸, 끊김(횟수·길이, 직전 기간과 비교), 직전 기간 최고를 계산해 넣고, 모델은 카드에 없는 점을 쓴다.
+  기준 대비·수신률은 카드처럼 내림한다(68.9 → 68%, 89.58 → 89.5%).
 - 굴뚝별 예측(진입 확률·단계·예측 비율)은 모델이 아니라 AI 판정 표(ml.decision)에서 코드가 채운다(위험 등급도 화면 코드가 확률로 정함).
+  판단 보류면 확률·예상 최고를 비운다. 판정 시각을 예측 대상 글에 적는다(리포트 기간과 다른 때일 수 있다).
 - 모델 응답은 10초 안에 와야 하고, 요약의 숫자가 사실 목록에 없으면 버린다(실패 → PDF는 한 줄 상자). 실측(12-04): 1.6~3.6초.
 - 숫자·표·그래프는 항상 코드 값이다. AI 상자 안의 글만 모델이 쓴다(spec 322 FR-1 예외).
 """
@@ -10,21 +14,30 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import math
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app.tools.core import SLOT
 from app.tools.ml_labels import rule_ko
 
 TIMEOUT_S = 10.0
 MAX_STACKS = 40
+FLOW_STACKS = 5  # 흐름을 계산해 넣는 굴뚝 수(기준 대비 최고가 높은 순)
+HOLD = "판단 보류"
+KST = timezone(timedelta(hours=9))
 ITEMS = {"nox": "NOx", "sox": "SOx"}
 SYSTEM = """당신은 굴뚝 TMS 운영 리포트 PDF의 'AI 요약' 상자를 쓴다. 아래 [사실]만 근거로 쓴다.
-- 출력은 JSON 한 개만: {"summary": "3문장 이내, 230자 이내, 합쇼체"}
-- 숫자·이름·날짜는 [사실]에 적힌 그대로만 쓴다. 더하거나 빼거나 비율을 새로 계산하지 않는다.
+이 상자 둘레의 카드·표에는 초과 시간, 최고값과 기준 대비 %, 수신률, 직전 기간 대비가 이미 숫자로 있다. 그 숫자를 다시 읽어 주지 말고, 카드만 보고는 알기 어려운 흐름·변화·볼 점을 쓴다.
+- 출력은 JSON 한 개만: {"summary": "3문장 이내, 260자 이내, 합쇼체"}
+- 숫자·이름·시각은 [사실]에 적힌 그대로만 쓴다. 더하거나 빼거나 반올림하거나 비율을 새로 계산하지 않는다.
+- 첫 문장(110자 안, 본문 상자에는 첫 문장만 보인다): 기간 동안 값의 흐름(오름·내림·평탄·오르내림, 기준 대비 범위, 마지막 값). 초과·근접이 있으면 언제 몰렸는지.
+- 둘째 문장: 끊김·수신 변화(직전 기간과 비교)나 직전 기간 최고와의 차이 중 더 눈에 띄는 것.
+- 셋째 문장: AI 판정. 판정 시각을 함께 쓰고, 판단 보류면 그 이유와 예측을 참고하기 어렵다는 것만 쓴다.
+- 굴뚝이 여럿이면 [흐름]이 있는 굴뚝 가운데 가장 주의할 곳의 이름을 들어 쓴다. [흐름]이 없으면 기간 전체의 초과·수신률을 짧게 쓴다.
 - 용어: 허용기준(한계값 아님), 수신률(수신율 아님), 기준 대비 %, AI 판정 단계(정상·주의·경고·위험·초과), 60분 안 진입 확률.
-- 첫 문장은 기간 전체(초과·수신률), 둘째 문장은 가장 주의할 굴뚝(AI 단계·진입 확률·초과가 큰 곳), 셋째 문장은 전날과의 차이.
-- 법적 위반을 단정하지 않는다. 마크다운·목록 기호를 쓰지 않는다."""
+- 법적 위반을 단정하지 않는다. 원인(가동·설비)을 짐작하지 않는다. 마크다운·목록 기호를 쓰지 않는다."""
 
 
 def _n(v: Any) -> str | None:
@@ -36,6 +49,35 @@ def _n(v: Any) -> str | None:
     except (TypeError, ValueError):
         return None
     return f"{f:.1f}".rstrip("0").rstrip(".") if f != int(f) else str(int(f))
+
+
+def _pct(v: Any) -> str | None:
+    """기준 대비 %: 카드처럼 정수로 내림(68.9 → 68)."""
+    return None if v is None else str(math.floor(float(v)))
+
+
+def _rate(v: Any) -> str | None:
+    """수신률: 카드처럼 소수 한 자리로 내림(89.58 → 89.5)."""
+    return None if v is None else _n(math.floor(float(v) * 10) / 10)
+
+
+def _hm(t: datetime) -> str:
+    return f"{t:%H:%M}"
+
+
+def _md_hm(t: datetime) -> str:
+    return f"{t:%m-%d %H:%M}"
+
+
+def _dt(v: Any) -> datetime | None:
+    """ISO 글자 → KST 시각(시간대 없음, obs와 같은 모양). 못 읽으면 None."""
+    if not v:
+        return None
+    try:
+        d = v if isinstance(v, datetime) else datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d.astimezone(KST).replace(tzinfo=None) if d.tzinfo else d
 
 
 def latest_decisions(db: Any, keys: list[str]) -> dict[str, dict]:
@@ -59,43 +101,175 @@ def latest_decisions(db: Any, keys: list[str]) -> dict[str, dict]:
 
 
 def forecasts(decisions: dict[str, dict]) -> dict[str, dict]:
-    """PDF 굴뚝 행의 예측 한 줄(화면 normalizeAi 모양). 확률·예측 비율은 판정 표 그대로."""
+    """PDF 굴뚝 행의 예측 한 줄(화면 normalizeAi 모양). 확률·예측 비율은 판정 표 그대로.
+    판단 보류면 확률·예상 최고를 비운다(12-07: '판단 불가'와 '예상 최고 117%'가 함께 나와 오해를 샀다)."""
     out = {}
     for key, d in decisions.items():
-        out[key] = {"prob": d.get("entry_prob_60m"), "peak_pct": d.get("pred_ratio_60m") if d.get("pred_ratio_60m") is not None else d.get("ratio_pct"),
-                    "window": "다음 60분", "reason": f"AI 판정 {d.get('stage')} — {rule_ko(d.get('rule'))}({ITEMS.get(d.get('item'), d.get('item'))})"}
+        hold = d.get("stage") == HOLD
+        peak = None if hold else (d.get("pred_ratio_60m") if d.get("pred_ratio_60m") is not None else d.get("ratio_pct"))
+        at = f" · {_md_hm(d['measured_at'])} 판정" if d.get("measured_at") else ""
+        out[key] = {"prob": None if hold else d.get("entry_prob_60m"), "peak_pct": peak, "window": "다음 60분",
+                    "reason": f"AI 판정 {d.get('stage')} — {rule_ko(d.get('rule'))}({ITEMS.get(d.get('item'), d.get('item'))}){at}"}
     return out
 
 
-def facts(payload: dict, decisions: dict[str, dict]) -> str:
-    """모델에게 줄 사실 목록. 계산은 여기서 끝낸다(모델이 계산하지 않게)."""
+def _blocks(start: datetime, end: datetime) -> tuple[timedelta, str]:
+    """흐름을 볼 구간 길이와 이름 모양: 하루 이하 4시간, 7일 이하 하루, 그 밖 7일."""
+    span = end - start
+    if span <= timedelta(days=1):
+        return timedelta(hours=4), "hm"
+    return (timedelta(days=1), "md") if span <= timedelta(days=7) else (timedelta(days=7), "md")
+
+
+def _gaps(ok: set[datetime], start: datetime, cap: datetime) -> tuple[int, int, int]:
+    """[start, cap)에서 정상 값이 없는 칸 수, 끊김 횟수, 가장 긴 끊김 칸 수."""
+    empty = runs = longest = cur = 0
+    t = start
+    while t < cap:
+        if t in ok:
+            cur = 0
+        else:
+            empty += 1
+            cur += 1
+            runs += cur == 1
+            longest = max(longest, cur)
+        t += SLOT
+    return empty, runs, longest
+
+
+def flow(db: Any, keys: list[str], start: datetime, end: datetime, as_of: datetime | None) -> dict[tuple[str, str], dict]:
+    """굴뚝·물질별 흐름 사실(코드 계산). 기간 [start, end), 끝은 최신 칸 다음을 넘지 않는다. 직전 기간은 바로 앞의 같은 길이."""
+    if not keys or end <= start:
+        return {}
+    cap = min(end, as_of + SLOT) if as_of else end
+    pstart = start - (end - start)
+    rows = db.query(
+        """SELECT stack_key, item, measured_at, value, ratio_pct FROM obs.measurement_30m
+           WHERE stack_key = ANY(%s) AND measured_at >= %s AND measured_at < %s AND status_code = 0 AND value IS NOT NULL
+           ORDER BY stack_key, item, measured_at""",
+        [keys, pstart, cap],
+    )
+    step, fmt = _blocks(start, end)
+    out: dict[tuple[str, str], dict] = {}
+    for key in keys:
+        for it in ITEMS:
+            cur = [r for r in rows if r["stack_key"] == key and r["item"] == it and r["measured_at"] >= start]
+            prev = [r for r in rows if r["stack_key"] == key and r["item"] == it and r["measured_at"] < start]
+            if not cur:
+                continue
+            blocks = []
+            b = start
+            while b < end:
+                inb = [r for r in cur if b <= r["measured_at"] < b + step and r["ratio_pct"] is not None]
+                if inb:
+                    top = max(inb, key=lambda r: r["ratio_pct"])
+                    name = f"{_hm(b)}~{_hm(b + step) if (b + step).time() != datetime.min.time() else '24:00'}" if fmt == "hm" else f"{b:%m-%d}"
+                    blocks.append((name, math.floor(float(top["ratio_pct"]))))
+                b += step
+            pcts = [math.floor(float(r["ratio_pct"])) for r in cur if r["ratio_pct"] is not None]
+            last = cur[-1]
+            empty, runs, longest = _gaps({r["measured_at"] for r in cur}, start, cap)
+            p_empty = _gaps({r["measured_at"] for r in prev}, pstart, start)[0]
+            out[(key, it)] = {
+                "blocks": blocks, "kind": _kind([p for _, p in blocks]),
+                "lo": min(pcts) if pcts else None, "hi": max(pcts) if pcts else None,
+                "last_at": last["measured_at"], "last_pct": None if last["ratio_pct"] is None else math.floor(float(last["ratio_pct"])),
+                "near": sum(1 for p in pcts if 90 <= p < 100), "exceed": sum(1 for p in pcts if p >= 100),
+                "exceed_at": [r["measured_at"] for r in cur if r["ratio_pct"] is not None and float(r["ratio_pct"]) >= 100],
+                "empty": empty, "runs": runs, "longest": longest, "prev_empty": p_empty if prev else None,
+                "prev_hi": max((math.floor(float(r["ratio_pct"])) for r in prev if r["ratio_pct"] is not None), default=None),
+            }
+    return out
+
+
+def _kind(seq: list[int]) -> str:
+    """구간별 최고(기준 대비 %)의 모양. 3구간 미만은 말하지 않는다."""
+    if len(seq) < 3:
+        return ""
+    if max(seq) - min(seq) <= 3:
+        return "평탄"
+    mid = sorted(seq)[len(seq) // 2]
+    high = [i for i, p in enumerate(seq) if p - mid >= 10]
+    if len(high) == 1 and all(abs(p - mid) <= 3 for i, p in enumerate(seq) if i != high[0]):
+        return f"{high[0] + 1}번째 구간만 높음"
+    up = all(b >= a for a, b in zip(seq, seq[1:], strict=False))
+    down = all(b <= a for a, b in zip(seq, seq[1:], strict=False))
+    if up and seq[-1] - seq[0] >= 3:
+        return "조금씩 오름"
+    if down and seq[0] - seq[-1] >= 3:
+        return "조금씩 내림"
+    return "오르내림"
+
+
+def _flow_lines(lab: str, f: dict) -> list[str]:
+    seq = " → ".join(f"{n} {p}%" for n, p in f["blocks"])
+    lines = [f"  [흐름] {lab} 구간별 최고(기준 대비): {seq}" + (f" ({f['kind']})" if f["kind"] else "")]
+    tail = " (기간 최고와 같음)" if f["last_pct"] is not None and f["last_pct"] == f["hi"] else ""
+    rng = f"{f['lo']}~{f['hi']}%" if f["lo"] != f["hi"] else f"{f['hi']}%로 같음"
+    lines.append(f"  [흐름] {lab} 기준 대비 범위 {rng}, 마지막 값 {_hm(f['last_at'])} {f['last_pct']}%{tail}")
+    ex = f"(초과 시각 {_hm(f['exceed_at'][0])}~{_hm(f['exceed_at'][-1])})" if f["exceed_at"] else ""
+    lines.append(f"  [흐름] {lab} 초과 {f['exceed']}칸{ex}, 근접(90~100%) {f['near']}칸")
+    gap = f"  [끊김] {lab} 값 없는 칸 {f['empty']}칸({_n(f['empty'] * 0.5)}시간)"
+    if f["empty"]:
+        gap += f", 끊김 {f['runs']}번, 가장 긴 끊김 {_n(f['longest'] * 0.5)}시간"
+    if f["prev_empty"] is not None:
+        gap += f" · 직전 기간 값 없는 시간 {_n(f['prev_empty'] * 0.5)}시간"
+    lines.append(gap)
+    if f["prev_hi"] is not None:
+        lines.append(f"  [비교] {lab} 직전 기간 최고(기준 대비) {f['prev_hi']}%, 이번 기간 {f['hi']}%")
+    return lines
+
+
+def facts(payload: dict, decisions: dict[str, dict], flows: dict[tuple[str, str], dict] | None = None) -> str:
+    """모델에게 줄 사실 목록. 계산은 여기서 끝낸다(모델이 계산하지 않게). 비율·수신률은 카드처럼 내림."""
+    flows = flows or {}
+    end = _dt(payload.get("period_end"))
     lines = [f"대상: {payload.get('target') or '-'} · 기간: {payload.get('period_label') or '-'} · 기준 시각: {payload.get('as_of') or '-'}"]
     rates = payload.get("reception") or {}
     for it, lab in ITEMS.items():
-        if _n(rates.get(it)) is not None:
-            lines.append(f"{lab} 수신률 {_n(rates.get(it))}%")
+        if _rate(rates.get(it)) is not None:
+            lines.append(f"{lab} 수신률 {_rate(rates.get(it))}%")
     for it, lab in ITEMS.items():
         c = (payload.get("change") or {}).get(it) or {}
         now, prev = c.get("exceed_now"), c.get("exceed_prev")
         if now is not None and prev is not None:
             diff = int(now) - int(prev)
             how = f"{abs(diff)}칸 많음" if diff > 0 else (f"{abs(diff)}칸 적음" if diff < 0 else "같음")
-            lines.append(f"{lab} 초과 {int(now)}칸 (전날 {int(prev)}칸, 전날보다 {how})")
+            lines.append(f"{lab} 초과 {int(now)}칸 (직전 기간 {int(prev)}칸, 직전 기간보다 {how})")
     for r in (payload.get("rows") or [])[:MAX_STACKS]:
+        key = str(r.get("stack_key"))
         name = str(r.get("subject") or r.get("stack_key") or "")[:60]
         parts = []
         for it, lab in ITEMS.items():
             mx, lim = r.get(f"{it}_max"), r.get(f"{it}_limit")
             if mx is None:
+                parts.append(f"{lab} 기간 안 정상 값 없음")
                 continue
-            pct = f"(허용기준의 {_n(float(mx) / float(lim) * 100)}%)" if lim else ""
-            parts.append(f"{lab} 최고 {_n(mx)} ppm{pct}, 초과 {int(r.get(f'{it}_exceed') or 0)}칸, 수신률 {_n(r.get(f'{it}_rate'))}%")
-        d = decisions.get(str(r.get("stack_key")))
+            pct = f"(허용기준의 {_pct(float(mx) / float(lim) * 100)}%)" if lim else ""
+            parts.append(f"{lab} 최고 {_n(mx)} ppm{pct}, 초과 {int(r.get(f'{it}_exceed') or 0)}칸, 수신률 {_rate(r.get(f'{it}_rate'))}%")
+        d = decisions.get(key)
         if d:
-            prob = d.get("entry_prob_60m")
-            parts.append(f"AI 판정 {d.get('stage')}" + (f", 60분 안 진입 확률 {round(prob * 100)}%" if prob is not None else ""))
+            at = d.get("measured_at")
+            when = f"{_md_hm(at)} 판정" + (", 리포트 기간 뒤의 판정" if at and end and at >= end else "") if at else "판정 시각 모름"
+            if d.get("stage") == HOLD:
+                parts.append(f"AI 판정 {HOLD}({when}, 이유: {rule_ko(d.get('rule'))}, 예측값 없음)")
+            else:
+                prob = d.get("entry_prob_60m")
+                parts.append(f"AI 판정 {d.get('stage')}({when})" + (f", 60분 안 진입 확률 {round(prob * 100)}%" if prob is not None else ""))
         lines.append(f"- {name}: " + " / ".join(parts))
+        for it, lab in ITEMS.items():
+            if (key, it) in flows:
+                lines.extend(_flow_lines(lab, flows[(key, it)]))
     return "\n".join(lines)
+
+
+def _flow_keys(payload: dict) -> list[str]:
+    """흐름을 계산할 굴뚝: 기준 대비 최고가 높은 순 FLOW_STACKS개."""
+    def worst(r: dict) -> float:
+        return max((float(r[f"{i}_max"]) / float(r[f"{i}_limit"]) for i in ITEMS if r.get(f"{i}_max") is not None and r.get(f"{i}_limit")), default=-1.0)
+
+    rows = [r for r in (payload.get("rows") or [])[:MAX_STACKS] if r.get("stack_key")]
+    return [str(r["stack_key"]) for r in sorted(rows, key=worst, reverse=True)[:FLOW_STACKS]]
 
 
 _NUM = re.compile(r"\d+(?:\.\d+)?")
@@ -118,10 +292,18 @@ def summarize(payload: dict, db: Any, bedrock: Any, model_id: str, now: datetime
     """PDF의 summary.ai 한 덩어리. 실패해도 예측(판정 표)은 채운다."""
     keys = [str(r.get("stack_key")) for r in (payload.get("rows") or []) if r.get("stack_key")]
     dec = latest_decisions(db, keys)
-    src = facts(payload, dec)
+    start, end = _dt(payload.get("period_start")), _dt(payload.get("period_end"))
+    flows: dict = {}
+    if start and end:
+        try:
+            flows = flow(db, _flow_keys(payload), start, end, _dt(payload.get("as_of")))
+        except Exception:  # noqa: BLE001 흐름 계산 실패: 카드 숫자만으로 요약(지금까지와 같음)
+            flows = {}
+    src = facts(payload, dec, flows)
     basis = max((d["measured_at"] for d in dec.values() if d.get("measured_at")), default=None)
+    target = f"다음 60분({_md_hm(basis)} AI 판정 기준)" if basis else "다음 60분(AI 판정 기준)"
     base = {"forecasts": forecasts(dec), "model": model_id.split(".")[-1][:40] if model_id else "", "generated_at": now.isoformat(timespec="minutes"),
-            "basis_at": basis.isoformat(timespec="minutes") if basis else None, "target": "다음 60분(AI 판정 기준)", "_facts_chars": len(src)}
+            "basis_at": basis.isoformat(timespec="minutes") if basis else None, "target": target, "_facts_chars": len(src), "_flows": len(flows)}
 
     def call() -> dict:
         return bedrock.converse(modelId=model_id, system=[{"text": SYSTEM}], messages=[{"role": "user", "content": [{"text": "[사실]\n" + src}]}],

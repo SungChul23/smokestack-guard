@@ -272,7 +272,7 @@ def assemble(db: Db, scope: Scope, period: Period, agg: dict[str, dict], expecte
     since = _data_since(db)
     in_progress = period.id in IN_PROGRESS or (as_of is not None and period.end > as_of)
     sections = {
-        "overview": {"target": scope.label, "single": scope.kind == "stack", "period_label": period.label, "as_of": as_of, "in_progress": in_progress, "n_stacks": len(stacks), "n_listed": len(rows),
+        "overview": {"target": scope.label, "single": scope.kind == "stack", "period_label": period.label, "period_start": period.start, "period_end": period.end, "as_of": as_of, "in_progress": in_progress, "n_stacks": len(stacks), "n_listed": len(rows),
                      "expected_slots": expected, "used_slots": {i: per_item[i]["n_ok"] for i in ITEMS}, "data_since": since,
                      "n_exceed_stacks": len(exceeding), "exceed_top": [{"subject": s["subject"], **{i: _item_of(s, i)["exceed"] for i in ITEMS}} for s in exceeding[:3]]},
         "reception": {"rate": {i: per_item[i]["rate"] for i in ITEMS}, "rate_raw": {i: per_item[i]["rate_raw"] for i in ITEMS}, "n_no_valid": len(no_valid), "no_valid": no_valid[:10]},
