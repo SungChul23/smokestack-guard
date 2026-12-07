@@ -245,7 +245,7 @@ def test_model_score_counts_unscored_and_mae_on_same_rows(ops_seed):
 
 
 def test_prediction_slot_check_rejects_unknown(ops_seed):
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match="prediction_slot_check"):
         ops_seed.run(
             "INSERT INTO ml.prediction (measured_at, stack_key, item, slot, run_id, \"values\", written_at)"
             " VALUES (CAST(:t AS timestamp), 's|A|1', 'nox', 'nox_other', :r, '{}', now())", t=T, r=RUN)
