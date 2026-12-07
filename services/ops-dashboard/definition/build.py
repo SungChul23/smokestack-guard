@@ -159,6 +159,12 @@ CALCS: list[tuple[str, str, str]] = [
         # 전체 관측 진입 대비 탐지율: 상태 이상·이력 부족으로 모델이 못 본 진입까지 분모에 넣는다(재현율과 따로 유지)
         ("coverage", f"caught_all_{it}",
          f"sumIf({{n_caught}}, {{item}} = '{it}') / nullIf(sumIf({{n_entered}}, {{item}} = '{it}'), 0)"),
+        # 판정 규칙 v2(#123): 실제 판정에 나간 AI 사전 경고(rule = model_entry). 사례 뷰에는 채점된 행(잡음·헛경보)만 있다
+        ("cases", f"ai_alerts_{it}",
+         f"countIf({{stack_key}}, {{rule}} = 'model_entry' AND {{item}} = '{it}')"),
+        ("cases", f"ai_hit_{it}",
+         (f"countIf({{stack_key}}, {{rule}} = 'model_entry' AND {{case_type}} = '잡음' AND {{item}} = '{it}') "
+          f"/ nullIf(countIf({{stack_key}}, {{rule}} = 'model_entry' AND {{item}} = '{it}'), 0)")),
     )],
 ]
 CALC_EXPR = {name: expr for _, name, expr in CALCS}
@@ -573,6 +579,20 @@ def e_model() -> dict:
                  sub="참고 · 모델이 못 본 진입까지 분모 · 모델 필터와 무관"), 7),
         ]
 
+    def ai_cards() -> list[tuple[dict, int]]:
+        out = []
+        for it in ITEMS:
+            name = it.upper().replace("X", "x")
+            out += [
+                (kpi(f"e-k-ai-{it}", f"{name} AI 사전 경고 (채점됨)",
+                     num(f"e-k-ai-{it}-v", "cases", f"ai_alerts_{it}"),
+                     sub="판정에 나간 AI 경고(규칙 model_entry) · 규칙 v2부터"), 9),
+                (kpi(f"e-k-aihit-{it}", f"{name} AI 사전 경고 적중률",
+                     num(f"e-k-aihit-{it}-v", "cases", f"ai_hit_{it}", fmt="pct", places=1),
+                     sub="그중 60분 안에 실제 90% 진입 · 모델 필터와 무관"), 9),
+            ]
+        return out
+
     summary = table(
         "e-summary", "항목별 채점 (기간 합계)",
         [dim("e-sum-item", s, "item"), dim("e-sum-model", s, "model_id")],
@@ -648,11 +668,11 @@ def e_model() -> dict:
         [("재현율", "실제로 60분 안에 진입한 굴뚝 중 미리 경고한 비율 (+30·+60분 칸 중 하나라도 ≥ 90%)", "(안) ≥ 60%"),
          ("정밀도", "경고 중 실제로 진입한 비율", "(안) ≥ 20%"),
          ("회차당 헛경보", "30분 회차 하나에 울린 틀린 경고 수", "(안) ≤ 20")],
-        note="(안)은 E가 확정하기 전 제안값. 답지(+30·+60분 값)가 아직 없는 행은 채점 불가로 따로 센다. KPI 카드는 윗줄 NOx, 아랫줄 SOx. SOx는 진입이 드물어 한두 건에도 크게 흔들린다.",
+        note="(안)은 E가 확정하기 전 제안값. 답지(+30·+60분 값)가 아직 없는 행은 채점 불가로 따로 센다. KPI 카드는 윗줄 NOx, 아랫줄 SOx, 셋째 줄은 판정 규칙 v2(2026-12-07~)의 AI 사전 경고. SOx는 진입이 드물어 한두 건에도 크게 흔들린다.",
     )
-    layout = [cards("nox"), cards("sox"), [(summary, 36)], [(per_run, 24), (trend, 12)],
+    layout = [cards("nox"), cards("sox"), ai_cards(), [(summary, 36)], [(per_run, 24), (trend, 12)],
               [(reg, 36)], [(coverage, 36)], [(cases, 36)]]
-    out = sheet("e", "E · 모델", head, layout, [4, 4, 6, 10, 7, 7, 12])
+    out = sheet("e", "E · 모델", head, layout, [4, 4, 4, 6, 10, 7, 7, 12])
     # 분류 시각화는 분류 슬롯만, 회귀 표는 회귀 슬롯만 보이고(고정), 모델은 분류·회귀 드롭다운으로 따로 고른다.
     # 모델 교체 전후가 합산되지 않게 골라 보기 위함(#106 E 리뷰). 커버리지·사례는 다른 데이터셋이라 걸지 않는다
     scored = [visual_id(v) for line_items in layout for v, _ in line_items
