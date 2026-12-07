@@ -220,12 +220,28 @@ def test_model_score_regression_extended(ops_seed):
         t=T, r=RUN,
     )
     row = _rows(ops_seed, "SELECT reg_n, reg_abs_err_sum, reg_sq_err_sum, reg_err_sum, reg_naive_abs_err_sum,"
-                " reg_entry_tp, reg_entry_fp, reg_entry_fn, reg_entry_tn FROM ml.v_ops_model_score"
+                " reg_entry_tp, reg_entry_fp, reg_entry_fn, reg_entry_tn,"
+                " reg_lbl_tp, reg_lbl_fp, reg_lbl_fn, reg_lbl_tn FROM ml.v_ops_model_score"
                 " WHERE slot = 'nox_delta_reg'")[0]
-    # A: 92 vs 85 (+7, 기준선 |80−85|=5, 진입 예측·실제 진입 → tp)
-    # B: 70 vs 95 (−25, 기준선 |70−95|=25, 진입 못 봄 → fn)
-    # C: 61 vs 65 (−4, 기준선 |60−65|=5, 둘 다 아님 → tn)
-    assert row == [3, 36.0, 49.0 + 625.0 + 16.0, -22.0, 35.0, 1, 0, 1, 1]
+    # 014: 회귀 진입 정답은 +60분 비율 ≥ 90. 보조(reg_lbl_*)는 분류 라벨(+30 또는 +60분 ≥ 90).
+    # A: 92 vs 85 (+7, 기준선 |80−85|=5). +30분 91에만 진입하고 +60분 85 → 회귀 기준 헛경보, 분류 라벨 기준 잡음
+    # B: 70 vs 95 (−25, 기준선 |70−95|=25). +60분 진입을 못 봄 → 둘 다 놓침
+    # C: 61 vs 65 (−4, 기준선 |60−65|=5). 둘 다 아님 → 둘 다 맞춤
+    assert row == [3, 36.0, 49.0 + 625.0 + 16.0, -22.0, 35.0, 0, 1, 1, 1, 1, 0, 1, 1]
+
+
+def test_model_score_counts_unscored_and_mae_on_same_rows(ops_seed):
+    """014: 채점 불가는 분류 슬롯만 세고, 회귀 MAE 분자는 reg_n과 같은 행(지금 비율·예측·+60분 값이 모두 있음)만 더한다."""
+    ops_seed.run(
+        "INSERT INTO ml.prediction (measured_at, stack_key, item, slot, run_id, model_id, \"values\", written_at)"
+        " VALUES (CAST(:t AS timestamp), 's|E|1', 'nox', 'nox_reg', :r, 'N-R', '{\"pred_ratio_60m\": 40}', now()),"
+        "        (CAST(:t AS timestamp), 's|F|1', 'nox', 'nox_reg', :r, 'N-R', '{\"pred_ratio_60m\": 100}', now()),"
+        "        (CAST(:t AS timestamp), 's|D|1', 'nox', 'nox_reg', :r, 'N-R', '{\"pred_ratio_60m\": 33}', now())",
+        t=T, r=RUN,
+    )
+    row = _rows(ops_seed, "SELECT unscored, reg_n, reg_abs_err_sum FROM ml.v_ops_model_score WHERE slot = 'nox_reg'")[0]
+    # E: +60분 없음 → 회귀 채점 밖이고 분류도 아니라 채점 불가에 안 셈. F: 지금 비율 없음 → MAE에도 안 더함. D: |33−31| = 2
+    assert row == [0, 1, 2.0]
 
 
 def test_prediction_slot_check_rejects_unknown(ops_seed):

@@ -11,6 +11,14 @@ FROM ml.v_ops_model_score
 WHERE measured_at IN ('2026-12-01 12:30', '2026-12-01 15:30') AND slot LIKE '%clf'
 ORDER BY 1, 2;
 
+-- ①-b 회귀 진입 채점 정의(014): 주 정답은 +60분 비율 ≥ 90, 보조(reg_lbl_*)는 분류 라벨(+30 또는 +60분 ≥ 90).
+--   기대: 슬롯마다 reg_entry_tp + reg_entry_fn ≤ reg_lbl_tp + reg_lbl_fn 근처(+30분에만 진입한 행이 주 정답에서 빠진다),
+--         분류 슬롯 행의 reg_* 칸과 회귀 슬롯 행의 tp·fp·fn·tn·unscored는 모두 0
+SELECT slot, model_id, sum(reg_n) AS n, sum(reg_entry_tp) tp, sum(reg_entry_fp) fp, sum(reg_entry_fn) fn,
+       sum(reg_lbl_tp) lbl_tp, sum(reg_lbl_fp) lbl_fp, sum(reg_lbl_fn) lbl_fn,
+       sum(tp + fp + fn + unscored) FILTER (WHERE slot LIKE '%reg') AS clf_cells_on_reg_rows
+FROM ml.v_ops_model_score WHERE measured_at >= '2026-12-04 15:30' GROUP BY 1, 2 ORDER BY 1, 2;
+
 -- ② 커버리지
 --   기대: 15:30 nox → 모델이 봄 11 (n_caught 5) · 상태 이상 10 · 이력 부족 2
 SELECT reason, n_entered, n_caught
