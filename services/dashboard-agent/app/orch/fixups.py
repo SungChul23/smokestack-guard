@@ -143,6 +143,8 @@ def fix_calls(question: str, calls: list[dict[str, Any]], context: set[str] | No
             tool, a = "decision_status", {k: v for k, v in a.items() if k in ("scope", "name", "target", "pollutant")}
         if tool == "decision_status" and a.get("scope") in ("national", "region", "favorites", "sites_named"):  # 여러 곳의 판정(12-07 재시험: '경고 단계 이상 전국 몇 곳' → 사과)
             tool, a = "forecast", {k: v for k, v in a.items() if k in ("scope", "region", "name", "pollutant")}
+        if tool == "site_view" and a.get("scope") == "favorites":  # 즐겨찾기 사업장 상태(12-07 측정: site_view는 즐겨찾기를 받지 않아 사과)
+            tool, a = "signal", {"scope": "favorites", "group_by": "site", **{k: v for k, v in a.items() if k in ("pollutant", "period", "date")}}
         if tool == "site_view" and a.get("region") and not a.get("name"):  # 지역의 사업장 목록('경기 사업장 나열해줘', 12-07 측정: site_view는 지역을 받지 않아 사과)
             tool, a = "signal", {"scope": "region", "region": a["region"], "group_by": "site", **{k: v for k, v in a.items() if k in ("pollutant", "period", "date")}}
         if a.get("name") and _DASH_CODE.search(str(a["name"])):  # '가나에너지-1' → '가나에너지 1번'(12-07 측정: 모델이 굴뚝 번호를 하이픈으로 붙임)

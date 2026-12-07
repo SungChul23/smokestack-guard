@@ -664,3 +664,16 @@ def test_tomorrow_forecast_says_60_minutes(pgdb, orch_on):
     _seed(pgdb)
     out = run(pgdb, OrchBedrock(decision=[[q("forecast", scope="national", pollutant="nox")]]), "내일 NOx 예측해줘")
     assert out["status"] == "ok" and FUTURE_NOTE in out["text"]  # 12-07 재시험: 60분 앞까지만이라는 말이 없음
+
+
+def test_site_view_with_favorites_becomes_favorite_site_groups(pgdb, orch_on):
+    c = q("site_view", scope="favorites")
+    out = run(pgdb, OrchBedrock(data=[[c], [c]]), "내 즐겨찾기 사업장 상태 알려줘")  # 12-07 측정: site_view는 즐겨찾기를 받지 않아 사과
+    assert out["status"] in ("ok", "empty") and out["plan"]["card"] == "signal" and out["plan"]["args"]["scope"] == "favorites"
+
+
+@pytest.mark.parametrize(("text", "want"), [("굴뚝 TMS가 뭐야?", "tms"), ("TMS란?", "tms"), ("TMS 측정값 보여줘", ""), ("가나에너지 TMS 값", "")])
+def test_tms_definition_is_a_fixed_answer(text, want):
+    from app.guard import check_input
+
+    assert check_input(text).reason == want  # 12-07 측정: 법령 Agent가 넘겨 '이해하지 못했습니다'
