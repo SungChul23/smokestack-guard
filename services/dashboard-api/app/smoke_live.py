@@ -1,0 +1,245 @@
+'''
+- 실시간 연기 분석 시연 라우트
+- 계약: specs/b-collection/105-smoke-live-relay/contracts/live-records.md, streaming-control.md
+    - 작업자가 S3 기록 버킷 smoke-live/에 쓴 파일을 회원에게 그대로 넘김
+    - GET  /status          status/latest.json + paused (지금 - at > 30초, 파일이 없으면 true)
+    - GET  /events?limit=20 최근 이벤트 (가장 최근 run_id 우선, 최신순) + 경보 사진 서명 URL
+    - GET  /series?minutes=5 지금 run의 최근 시계열 (그래프용, 마스크 좌표는 shapes=true일 때만)
+    - POST /viewer          시청 신호 -> control/viewers/<id>.json (작업자가 10초마다 읽음)
+    - GET  /playback-token  IVS 재생 주소 + ES384 토큰 (10분). 토큰은 로그에 남기지 않는다
+    - 설정은 환경 변수 SMOKE_LIVE_* (없으면 503 not_configured). 비밀키는 SSM에서 처음 한 번 읽는다
+    - 화면이 1~2초마다 부르므로, 목록은 2초 캐시, 파일 본문은 ETag가 같으면 다시 받지 않는다
+'''
+import json
+import os
+import time
+import uuid
+from datetime import UTC, datetime
+from functools import lru_cache
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
+
+from app.auth import CurrentUser
+
+router = APIRouter(prefix = "/api/smoke-live")
+
+REGION = os.environ.get("AWS_REGION", "ap-northeast-2")
+PAUSED_AFTER_S = 30
+TOKEN_TTL_S = 600
+SNAPSHOT_URL_TTL_S = 600
+LIST_TTL_S = 2.0
+MAX_BODIES = 500
+
+# --------- 설정, S3, SSM ---------
+
+def _now() -> float:
+    return time.time()
+
+def _setting(*names: str) -> dict:
+    '''
+        환경 변수 묶음. 하나라도 없으면 503
+    '''
+    values = {n: os.environ.get(n, "") for n in names}
+    missing = [n for n, v in values.items() if not v]
+    if missing:
+        detail = {"code": "not_configured", "message": f"설정이 없음 ({', '.join(missing)})"}
+        raise HTTPException(status_code = 503, detail = detail)
+    return values
+
+def _bucket() -> tuple[str, str]:
+    '''
+        (버킷, 접두어). 접두어는 없으면 smoke-live/
+    '''
+    bucket = _setting("SMOKE_LIVE_BUCKET")["SMOKE_LIVE_BUCKET"]
+    return bucket, os.environ.get("SMOKE_LIVE_PREFIX", "smoke-live/")
+
+@lru_cache(maxsize = 1)
+def _s3():
+    import boto3
+    return boto3.client("s3", region_name = REGION)
+
+@lru_cache(maxsize = 1)
+def _ssm():
+    import boto3
+    return boto3.client("ssm", region_name = REGION)
+
+@lru_cache(maxsize = 4)
+def _private_key(param: str) -> str:
+    '''
+        재생 토큰 서명 비밀키. 처음 한 번만 SSM에서 읽고 메모리에 둔다
+    '''
+    return _ssm().get_parameter(Name = param, WithDecryption = True)["Parameter"]["Value"]
+
+def iso(t: float) -> str:
+    '''
+        epoch 초 -> "2026-12-07T01:40:00.120Z
+     '''
+    dt = datetime.fromtimestamp(t, UTC)
+    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
+
+def epoch(text: str) -> float:
+    '''
+        "...Z" ISO 문자열 -> epoch 초
+    '''
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+# ---------- S3 읽기 ------------
+
+_lists: dict[str, tuple[float, list[dict]]] = {}
+_bodies: dict[tuple[str, str], bytes] = {}
+
+def _list(bucket: str, prefix: str) -> list[dict]:
+    '''
+        접두어 아래 파일. LIST_TTL_S초 동안 캐시
+    '''
+    hit = _lists.get(prefix)
+    if hit and hit[0] > _now():
+        return hit[1]
+    out, token = [], None
+    while True:
+        kw = {"Bucket": bucket, "Prefix": prefix} | ({"ContinuationToken": token} if token else {})
+        page = _s3().list_objects_v2(**kw)
+        out += [{"Key": o["Key"], "ETag": o["ETag"]} for o in page.get("Contents", [])]
+        token = page.get("NextContinueationToken")
+        if not token:
+            break
+    _lists[prefix] = (_now() + LIST_TTL_S, out)
+    return out
+
+def _body(bucket: str, key: str, etag: str) -> bytes:
+    '''
+        파일 본문. 같은 ETag면 다시 받지 않음
+    '''
+    hit = _bodies.get((key, etag))
+    if hit is not None:
+        return hit
+    data = _s3().get_object(Bucket = bucket, Key = key)["Body"].read()
+    if len(_bodies) >= MAX_BODIES:
+        _bodies.clear()
+    _bodies[(key, etag)] = data
+    return data
+
+def _read_json(bucket: str, key: str) -> dict | None:
+    '''
+        작은 파일 하나. 없으면 none
+    '''
+    s3 = _s3()
+    try:
+        return json.loads(s3.get_object(Bucket = bucket, Key = key)["Body"].read())
+    except s3.exceptions.NoSuchKey:
+        return None
+
+# --------- 순수 함수 -----------
+def event_order(key: str) -> tuple[str, int]:
+    """events/lab-pc-20261207T013353Z_3.json -> ("20261207T013353Z", 3): run 시작 시각, 번호"""
+    stem = key.rsplit("/", 1)[-1].removesuffix(".json")
+    run_id, _, n = stem.rpartition("_")
+    return run_id.rsplit("-", 1)[-1], int(n) if n.isdigit() else -1
+
+
+def with_paused(hb: dict | None, now: float) -> dict:
+    """heartbeat + paused. 파일이 없으면 작업자를 한 번도 켜지 않은 것"""
+    if hb is None:
+        return {"paused": True}
+    return hb | {"paused": now - epoch(hb["at"]) > PAUSED_AFTER_S}
+
+
+def series_window(texts: list[str], minutes: int, shapes: bool) -> list[dict]:
+    """
+        분 파일 본문들 -> 가장 최근 줄 기준 minutes분 안의 줄 (시각순). shapes=False면 좌표를 뺌
+    """
+    lines = [json.loads(s) for text in texts for s in text.splitlines() if s.strip()]
+    if not lines:
+        return []
+    lines.sort(key=lambda d: d["at"])
+    start = epoch(lines[-1]["at"]) - minutes * 60
+    keep = [d for d in lines if epoch(d["at"]) >= start]
+    if not shapes:  # 그래프에는 면적·개수만 필요 (5분이면 좌표가 수 MB)
+        keep = [{k: v for k, v in d.items() if k not in ("boxes", "polys")} for d in keep]
+    return keep
+
+# ---------- 라우트 ----------
+
+@router.get("/status")
+def status(user: CurrentUser) -> dict:
+    """작업자 상태. 화면 표시 규칙(streaming-control.md): paused면 "분석 일시 중지" """
+    bucket, prefix = _bucket()
+    return with_paused(_read_json(bucket, prefix + "status/latest.json"), _now())
+
+
+@router.get("/events")
+def events(user: CurrentUser, limit: int = Query(20, ge=1, le=50)) -> dict:
+    """최근 이벤트 (확정·종료). 경보 사진이 있으면 snapshot_url(10분 서명 URL)을 더한다"""
+    bucket, prefix = _bucket()
+    objs = sorted(_list(bucket, prefix + "events/"), key=lambda o: event_order(o["Key"]))
+    out = []
+    for o in reversed(objs[-limit:]):  # 최신순
+        ev = json.loads(_body(bucket, o["Key"], o["ETag"]))
+        if ev.get("snapshot"):
+            ev["snapshot_url"] = _s3().generate_presigned_url(
+                "get_object",
+                Params={"Bucket": bucket, "Key": prefix + ev["snapshot"]},
+                ExpiresIn=SNAPSHOT_URL_TTL_S,
+            )
+        out.append(ev)
+    return {"events": out}
+
+
+@router.get("/series")
+def series(
+    user: CurrentUser,
+    minutes: int = Query(5, ge=1, le=30),
+    shapes: bool = False,
+) -> dict:
+    """지금 run(heartbeat의 run_id)의 최근 시계열. 작업자를 켠 적이 없으면 빈 목록"""
+    bucket, prefix = _bucket()
+    hb = _read_json(bucket, prefix + "status/latest.json")
+    if hb is None:
+        return {"run_id": None, "lines": []}
+    folder = f"{prefix}runs/{hb['run_id']}/series/"
+    files = sorted(_list(bucket, folder), key=lambda o: o["Key"])[-(minutes + 1) :]  # 분 파일
+    texts = [_body(bucket, o["Key"], o["ETag"]).decode("utf-8") for o in files]
+    return {"run_id": hb["run_id"], "lines": series_window(texts, minutes, shapes)}
+
+
+class ViewerSignal(BaseModel):
+    view_session_id: str
+
+
+@router.post("/viewer")
+def viewer(body: ViewerSignal, user: CurrentUser) -> dict:
+    """시청 신호. 사용자 정보는 넣지 않고 페이지가 만든 무작위 UUID와 서버 시각만 쓴다"""
+    try:
+        vid = str(uuid.UUID(body.view_session_id))  # 표준 모양으로 (경로에 쓰므로 엄격하게)
+    except ValueError:
+        detail = {"code": "bad_view_session_id", "message": "UUID가 아니다"}
+        raise HTTPException(status_code=400, detail=detail) from None
+    bucket, prefix = _bucket()
+    record = {"view_session_id": vid, "at": iso(_now())}
+    _s3().put_object(
+        Bucket=bucket,
+        Key=f"{prefix}control/viewers/{vid}.json",
+        Body=json.dumps(record).encode("utf-8"),
+        ContentType="application/json",
+    )
+    return record
+
+
+@router.get("/playback-token")
+def playback_token(user: CurrentUser) -> dict:
+    """IVS 비공개 채널 재생 주소. 토큰은 재생 시작 때만 검사하므로 10분 뒤에도 보던 영상은 계속"""
+    import jwt
+
+    cfg = _setting(
+        "SMOKE_LIVE_CHANNEL_ARN", "SMOKE_LIVE_PLAYBACK_URL", "SMOKE_LIVE_PLAYBACK_KEY_PARAM"
+    )
+    exp = int(_now()) + TOKEN_TTL_S
+    claims = {
+        "aws:channel-arn": cfg["SMOKE_LIVE_CHANNEL_ARN"],
+        "aws:access-control-allow-origin": os.environ.get("APP_ORIGIN", "http://localhost:5173"),
+        "exp": exp,
+    }
+    key = _private_key(cfg["SMOKE_LIVE_PLAYBACK_KEY_PARAM"])
+    token = jwt.encode(claims, key, algorithm="ES384")  # 로그에 남기지 않음
+    return {"url": f"{cfg['SMOKE_LIVE_PLAYBACK_URL']}?token={token}", "expires_at": iso(exp)}
