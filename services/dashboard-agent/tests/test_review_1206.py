@@ -300,7 +300,8 @@ def _series(*vals):
     ((50, 75), [1]),
     ((30, 80), [1]),  # 앞 값이 낮아도 오른 뒤가 70%를 넘으면 급등
     ((40, 70), []),  # 70%는 '이하'라 빠진다
-    ((0, 90), []),  # 앞 칸 0은 배수를 셀 수 없다
+    ((0, 90), [1]),  # 12-08 E 02: 앞 칸 0에서 70% 넘게 오르면 급등(배수는 계산 불가)
+    ((0, 60), []),  # 0에서 올라도 70% 이하면 아니다
     ((100, 130, 160), [2]),  # 30분씩은 1.3·1.23배, 1시간 전(100)의 1.6배
     ((100, None, 150), [2]),  # 30분 전이 비어도 1시간 전으로
     ((100, 149), []),
@@ -332,7 +333,7 @@ def test_surge_tool_finds_the_jump_and_counts_stacks_it_could_not_compute(pgdb):
         assert r.rows[0]["before_pct"] == 92.0 and r.rows[0]["after_pct"] == 138.0 and r.rows[0]["gap"] == "30분"
         assert r.summary["n_uncomputed"] == 1  # 사아정유: 값이 없다
         text = render(r)
-        assert "급등한 굴뚝은 1곳" in text and "92.0% → 138.0%(1.5배)" in text and "계산할 수 없던 곳 1곳" in text
+        assert "급등한 굴뚝은 1곳" in text and "92.0% → 138.0%(1.5배, +46.0%p)" in text and "계산할 수 없던 곳 1곳" in text
         assert _tool(pgdb, "surge", {"scope": "national", "pollutant": "nox", "hours": 48}).meta.period_label.startswith("최근 24시간")
     finally:
         pgdb.conn.execute("UPDATE obs.measurement_30m SET value=46, ratio_pct=92 WHERE stack_key=%s AND item='nox' AND measured_at='2026-11-12 11:00'", (key,))
@@ -866,3 +867,15 @@ def test_list_scope_rule_lives_in_what_the_model_reads():
 
     assert "범위 말 없는 목록은 전국" in R_DATA and "가리키거나 이어 물을 때만" in R_DATA
 
+
+
+
+def test_surge_from_zero_has_no_multiple_but_a_pp_change():
+    """12-08 E 02: 0 → 200은 급등이고 배수는 '계산 불가', 오른 폭은 %p. 앞 칸 없음(결측)은 0과 다르다."""
+    from app.tools.queries_surge import _jumps
+
+    series, t0 = _series(0, 200)
+    got, _ = _jumps(series, t0)
+    assert len(got) == 1 and got[0]["times"] is None and got[0]["delta_pp"] == 200
+    missing, t1 = _series(None, 200)
+    assert _jumps(missing, t1)[0] == []

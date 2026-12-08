@@ -2,7 +2,8 @@
 
 정의(사용자 결정, 2026-12-07):
 - 칸 n의 기준 대비 %를 30분 전·1시간 전 칸과 비교해 **어느 하나의 1.5배 이상**이면 급등.
-- 그 칸(오른 뒤) 값이 **기준의 70% 이하**면 급등으로 보지 않는다(작은 값의 흔들림: 40 → 60은 정상, 50 → 75는 급등). 앞 칸이 0이면 배수를 셀 수 없어 그 비교는 하지 않는다.
+- 그 칸(오른 뒤) 값이 **기준의 70% 이하**면 급등으로 보지 않는다(작은 값의 흔들림: 40 → 60은 정상, 50 → 75는 급등).
+- 앞 칸이 **0**(정상 측정된 0)이면 배수는 '계산 불가'로 두고, 그 칸이 70%를 넘으면 급등으로 센다(12-08 E 요청 02: 0 → 200이 빠졌다). 앞 칸이 **없음**(미수신·점검·null)과는 다르다. 변화량은 %p로 함께.
 - 1시간 전 비교는 **30분 전 칸이 이미 급등이었으면** 하지 않는다(100 → 150 → 150의 셋째 칸은 앞 칸의 급등이 이어진 것).
   V자(150 → 100 → 150)는 30분 전(100)보다 1.5배라 급등이다.
 - 30분 전·1시간 전 값이 둘 다 없으면(미수신·점검·null) 그 칸은 계산하지 않는다. 창 안 어느 칸도 계산하지 못한 굴뚝은 '계산할 수 없음'으로 센다.
@@ -19,7 +20,7 @@ from app.tools.queries import MAX_ROWS, _check_item, _meta, _round
 RISE = 1.5  # 앞 칸의 몇 배 이상이면 급등
 NOW_MIN = 70.0  # 그 칸이 기준의 몇 % 이하면 급등으로 보지 않는다(12-07 결정)
 HOURS_DEFAULT, HOURS_MAX = 3, 24
-RULE_NOTE = f"급등: 30분 전 또는 1시간 전보다 {RISE}배 이상(그 칸이 기준의 {int(NOW_MIN)}% 이하면 보지 않음, 이미 오른 뒤 이어진 칸은 빼고), 정상 관측만."
+RULE_NOTE = f"급등: 30분 전 또는 1시간 전보다 50% 이상 오름({RISE}배 이상, 앞 칸이 0이면 배수는 계산 불가), 그 칸이 기준의 {int(NOW_MIN)}%를 넘을 때만, 이미 오른 뒤 이어진 칸은 빼고, 정상 관측만."
 
 
 def surge_window(hours: int | None, now: datetime, as_of: datetime | None) -> Period:
@@ -37,15 +38,15 @@ def _jumps(series: dict[datetime, float], window_start: datetime) -> tuple[list[
     for t in sorted(series):
         r, b30, b60 = series[t], series.get(t - half), series.get(t - hour)
         high = r > NOW_MIN
-        c30 = high and b30 is not None and b30 > 0 and r >= RISE * b30
-        c60 = high and not c30 and b60 is not None and b60 > 0 and r >= RISE * b60 and not jumped.get(t - half, False)
+        c30 = high and b30 is not None and (b30 == 0 or r >= RISE * b30)  # 0에서 오른 것도 급등(배수는 계산 불가)
+        c60 = high and not c30 and b60 is not None and (b60 == 0 or r >= RISE * b60) and not jumped.get(t - half, False)
         jumped[t] = c30 or c60
         if t < window_start:
             continue
         computed = computed or b30 is not None or b60 is not None
         if jumped[t]:
             base = b30 if c30 else b60
-            out.append({"at": t, "before_pct": base, "after_pct": r, "gap": "30분" if c30 else "1시간", "times": r / base})
+            out.append({"at": t, "before_pct": base, "after_pct": r, "gap": "30분" if c30 else "1시간", "times": r / base if base else None, "delta_pp": r - base})
     return out, computed
 
 
@@ -80,15 +81,15 @@ def surge(db: Db, scope: Scope, item: str, hours: int | None, now: datetime, as_
             n_uncomputed += 1
         if not jumps:
             continue
-        top = max(jumps, key=lambda j: (j["times"], j["after_pct"]))
+        top = max(jumps, key=lambda j: (j["times"] is None, j["times"] or 0, j["after_pct"]))  # 0에서 오른 것을 가장 큰 급등으로
         r = s["row"]
         hits.append({"subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack_key": key, "site_id": r["site_id"],
                      "region": " ".join(x for x in (r["region_sido"], r["region_sigungu"]) if x), "at": top["at"], "gap": top["gap"],
-                     "before_pct": _round(top["before_pct"], 1), "after_pct": _round(top["after_pct"], 1), "times": _round(top["times"], 2),
+                     "before_pct": _round(top["before_pct"], 1), "after_pct": _round(top["after_pct"], 1), "times": _round(top["times"], 2) if top["times"] is not None else "계산 불가(앞 칸 0)", "delta_pp": _round(top["delta_pp"], 1),
                      "value": _round(s["value"].get(top["at"])), "n_jumps": len(jumps)})
-    hits.sort(key=lambda x: (-(x["times"] or 0), -(x["after_pct"] or 0), x["subject"]))
+    hits.sort(key=lambda x: (not isinstance(x["times"], str), -(x["times"] if isinstance(x["times"], float | int) else 0), -(x["after_pct"] or 0), x["subject"]))
     cols = [col("subject", "굴뚝"), col("at", "급등 시각"), col("gap", "비교"), col("before_pct", "앞 칸 기준 대비", "%"), col("after_pct", "그 칸 기준 대비", "%"),
-            col("times", "배"), col("value", "그 칸 값", "ppm"), col("n_jumps", "창 안 급등 칸"), col("region", "지역")]
+            col("delta_pp", "오른 폭", "%p"), col("times", "배"), col("value", "그 칸 값", "ppm"), col("n_jumps", "창 안 급등 칸"), col("region", "지역")]
     summary = {"n_stacks": len(stacks), "n_matched": len(hits), "n_uncomputed": n_uncomputed, "hours": int(round((period.end - period.start).total_seconds() / 3600)),
                "rise": RISE, "now_min": NOW_MIN}
     status = "ok" if hits else "empty"

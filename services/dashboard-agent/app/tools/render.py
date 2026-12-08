@@ -496,7 +496,7 @@ def render(r: ToolResult) -> str:
         if r.status == "ok":
             x = r.rows[0]
             lines.append(f"{when}에 급등한 굴뚝은 {s['n_matched']}곳입니다. 가장 크게 오른 곳은 {x['subject']}로 {_t(x['at'])}에 {x['gap']} 전 {_n(x['before_pct'], 1)}% → "
-                         f"{_n(x['after_pct'], 1)}%({_n(x['times'], 1)}배)입니다. {tail}")
+                         f"{_n(x['after_pct'], 1)}%(" + (f"{_n(x['times'], 1)}배" if not isinstance(x["times"], str) else "0에서 오름, 배수 계산 불가") + f", +{_n(x.get('delta_pp'), 1)}%p)입니다. {tail}")
         elif s.get("n_stacks") is not None:
             lines.append(f"{when}에 급등한 굴뚝은 없습니다. {tail}")
         lines += [n for n in r.notices if n.startswith("급등:") and n not in lines]
