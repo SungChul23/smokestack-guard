@@ -62,7 +62,7 @@ SPECS = {t["toolSpec"]["name"]: t["toolSpec"]["inputSchema"]["json"] for t in bu
 FORM_CARDS = SPECS["request_form"]["properties"]["card"]["enum"]
 PER = [*PERIOD_IDS, *WEEK_PERIODS]
 COMMON = {
-    "scope": _st(SCOPES),
+    "scope": _st(SCOPES, "favorites는 사용자가 즐겨찾기·내 사업장·관심 굴뚝을 말했을 때만. 범위 말이 없으면 national"),
     "name": _st(d="쓴 이름 그대로+굴뚝 번호(겹치면 '1-2')"),
     "region": _st(),
     "period": _st(PER, "latest=지금, h72=최근 2~3일, week=지난 7일(일주일), this_week=이번 주(월~지금), last_week=지난주(월~일), month=이번 달, last_month=지난달."),
@@ -92,7 +92,7 @@ FORM = _tool("request_form", "대상 굴뚝을 모를 때 폼으로 묻는다. �
 PASS = _tool("pass", "내 분야가 아닐 때", {"to": _st(["data", "decision", "law", "none"], "맞는 분야(decision AI 판정·예측, law 법령·조치), 모르면 none")})
 AGAIN = _tool("again", "직전 호출을 바뀐 칸만 넣어 다시(나머지는 시스템이 그대로 이어 받음)", {"set": {"type": "object", "description": "바뀐 칸만(filter는 더해짐)"}}, ["set"])
 WHY = ("out_of_scope", "unsupported", "unclear", "abuse", "sum")
-BASIS = _tool("last_basis", "직전 답이 어떤 기준(물질·기간·자료 시각)이었는지만 묻는 말('이거 NOx야?'·'며칠 치야?'). 문장은 시스템이 기록으로 쓴다", {})
+BASIS = _tool("last_basis", "직전 답이 어떤 기준(물질·기간·자료 시각)이었는지만 묻는 말('이거 NOx야?'·'며칠 치야?'). 값·순위·목록을 새로 묻는 말에는 쓰지 않는다. 문장은 시스템이 기록으로 쓴다", {})
 CANNOT = _tool("cannot", "도구로 답할 수 없을 때(답 문장은 시스템이 쓴다)", {"why": _st(WHY), "card": _st(d="가장 가까운 request_form card")}, ["why"])
 LAW = _tool("search_law", "법령 문서 검색", {"query": _st(), "pollutant": _st(POLLUTANTS, "기준·농도를 물을 때만"),
                                           "docs": {"type": "array", "items": {"type": "string"}, "description": "[문서 목록]의 id 1~3개"}}, ["query"])

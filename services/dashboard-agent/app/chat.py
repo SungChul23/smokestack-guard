@@ -74,8 +74,6 @@ CHAIN_FAIL = "죄송합니다. 앞 결과에서 이어 볼 대상을 찾지 못�
 FORM_SORRY = "어느 굴뚝·사업장을 볼지 아래 폼에서 골라 주시거나 이름을 알려 주십시오."  # 질문은 알아들었고 대상만 필요하다(12-07: 사과 문구가 '이해 못함'처럼 읽혔다)
 FORM_FILL = "아래 폼에서 빈 칸을 채워 주십시오."
 DISPUTE_NOTE = "어느 부분이 다른지(굴뚝·시각·값) 알려 주시면 그 조건으로 다시 찾아보겠습니다."
-SCOPE_ASK = "전국에서 볼까요, 내 즐겨찾기에서 볼까요?"
-FAV_WORDS = re.compile(r"즐겨\s*찾기|즐찾|관심\s*(?:있는|가는|둔)?\s*(?:굴뚝|사업장)|내\s*(?:굴뚝|사업장|목록)|(?:내가|제가|우리가?)\s*(?:관리|담당|맡은|맡고|보는)|저장(?:한|해\s*둔)")  # 12-08 질의 100선: '내가 관리하는 사업장'·'관심 있는 굴뚝들'
 FORM_CHOOSE = "아래 폼에서 볼 내용을 골라 주십시오. 기본값 그대로 [보기]를 눌러도 됩니다."
 # 답할 수 없을 때의 문장(모델 cannot의 이유별). 모델 글은 사용자에게 보이지 않는다(2026-12-04 운영 분석: 검사 피드백·내부 규칙이 답으로 샘)
 CANNOT_TEXT = {
@@ -87,8 +85,6 @@ CANNOT_TEXT = {
     "sum": "합계는 지원하지 않습니다(농도를 더한 값은 의미가 없습니다).",
 }
 # 배출량(농도 × 유량)은 유량 자료가 없어 볼 수 없다. 모델이 농도 도구로 답하면 바꿔 답했다고 한 줄 붙인다(12-07 감중: 배출량 질문에 농도 순위로 말없이 답함)
-# 직전 답의 기준을 묻는 말에 있는 낱말(모델이 last_basis를 골랐을 때 받는 조건, 12-07)
-_BASIS_WORDS = re.compile(r"기준|기간|자료|데이터|시각|시점|최신|계산|몇\s*(?:시간|일)|언제|몇\s*시|물질|(?:nox|sox|질소|황)\S{0,4}\s*(?:야|냐|인가|맞아)\s*(?:\S+\s*)?(?:야|냐)?\s*[?？]", re.I)
 # 앞날 기간을 물었을 때 미지원 안내에 붙이는 까닭(12-07 결정 b)
 FUTURE_NOTE = "아직 오지 않은 기간은 자료가 없고, AI 판정은 60분 앞까지만 봅니다."
 _FUTURE = re.compile(r"내일|모레|글피|다음\s*(?:주|달|해|분기)|내년|다음\s*년도|미래|앞으로\s*\d+\s*(?:일|주|달|개월|년)")
@@ -215,7 +211,7 @@ def _again(c: dict[str, Any], turns: list[dict], db: Any = None) -> dict[str, An
 def _context_block(inp: AskInput, db: Any, favorites: list[str], now: datetime) -> str:
     fav_ids = _favorite_site_ids(db, favorites) if favorites else []
     fav_names = [n for n in (_site_name(db, i) for i in fav_ids[:8]) if n]
-    lines = [f"[현재 시각] {now:%Y-%m-%d}({'월화수목금토일'[now.weekday()]}) {now:%H:%M} (KST)", date_table(now), f"[즐겨찾기 사업장] {', '.join(fav_names) or '없음'}"]
+    lines = [f"[현재 시각] {now:%Y-%m-%d}({'월화수목금토일'[now.weekday()]}) {now:%H:%M} (KST)", date_table(now), f"[즐겨찾기 사업장] {', '.join(fav_names) or '없음'} (사용자가 즐겨찾기·내 사업장·관심 굴뚝을 말할 때만 범위로 쓴다)"]
     turns = _turns(inp)
     lines += [m for m in inp.memory if isinstance(m, str) and m.strip()][:10]  # [지난 대화]·[직전 대상]·[본 대상 순서]·[다시 본 표](표마다 한 줄, 최대 3)
     ref = targets.refs_line(db, turns, inp.prev_target, inp.shown_targets)  # 대상 번호표(12-05): 모델은 이름 대신 번호를 쓴다
@@ -592,17 +588,6 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         text = " ".join(p["text"] for p in parts if "text" in p).strip()
         cannot = next((c for c in calls if c["tool"] == "cannot"), None)
         basis_called = any(c["tool"] == "last_basis" for c in calls) or (orch is not None and orch.wants_basis)
-        if basis_called and not ((orch is not None and orch.by == "fixed") or _BASIS_WORDS.search(g.text)):
-            # 모델이 '직전 답의 기준'을 골랐는데 질문에 기준·기간 말이 없다(12-07 운영: 'NOx 최대값은?' 3번 → '직전 답의 기준은 …'):
-            # 받지 않고, 대상을 몰라 답하지 못한 것으로 보아 값 조회 폼으로 대상을 묻는다
-            tr.add("code", "기준 문장 뺌", "질문에 기준·기간 말이 없음 → 대상을 묻는 폼")
-            basis_called = False
-            if orch is not None:
-                orch.wants_basis = False
-            calls = [c for c in calls if c["tool"] != "last_basis"]
-            if not calls and not cannot:
-                poll = "sox" if re.search(r"sox|황산화|so2", g.text, re.I) else ("nox" if re.search(r"nox|질소|no2", g.text, re.I) else None)
-                calls = [{"tool": "request_form", "args": {"card": "value", "missing": ["name"], "known": {"pollutant": poll} if poll else {}}, "id": "basis_form"}]
         if basis_called and not basis_text(inp.history) and not [c for c in calls if c["tool"] not in ("last_basis", "cannot")]:  # 직전 답 없이 기준·시각을 물음('최신 값이 언제 거야?', 12-08): '지금'·최신 자료 설명으로
             basis_called = False
             if orch is not None:
@@ -1003,13 +988,6 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
         prefill = {k: v for k, v in args.items() if k not in ("scope", "name") and v not in (None, "")}
         out["form"] = {"card": tool, "args": prefill, "missing": ["name"], "message": FORM_SORRY}
         return None
-    if scope == "favorites" and not FAV_WORDS.search(question or inp.message or ""):
-        # 즐겨찾기를 말하지 않았는데 모델이 즐겨찾기 범위를 골랐다(12-07 측정: 'NOx ppm 제일 큰 굴뚝'이 즐겨찾기 순위).
-        # 고르지 않고 묻는다: 고르면 화면이 값을 target에 넣어 보내고, 실행부가 범위로 옮긴다(card_runner._run_asked, ask_scope)
-        tr.add("code", "범위 물음", f"{tool} · 즐겨찾기를 말하지 않음 → 전국/즐겨찾기 고르기")
-        res = ToolResult(tool, "needs_input", needs={"message": SCOPE_ASK, "options": [{"id": "national", "label": "전국"}, {"id": "favorites", "label": "내 즐겨찾기"}]})
-        res._plan = {"tool": tool, "args": {**{k: v for k, v in plan["args"].items() if k != "scope"}, "ask_scope": True}}
-        return res
     t = time.perf_counter()
     try:
         res = run_tool(tool, plan["args"], ctx)

@@ -46,9 +46,6 @@ def _run_asked(plan: dict[str, Any], ctx: Callable[[], Ctx]) -> tuple[ToolResult
 
     tool = str(plan.get("card") or "")
     args = dict(plan["args"]) if isinstance(plan.get("args"), dict) else {}
-    if args.pop("ask_scope", None):  # 전국/즐겨찾기를 물은 고르기(chat SCOPE_ASK, 12-07): 화면이 target에 넣은 값을 범위로
-        pick = str(args.pop("target", "") or "")
-        args["scope"] = pick if pick in ("national", "favorites") else "national"
     p = cat_.Prepared(tool, "db", tool, args, card_args=args, key=cat_.plan_key(tool, args))
     if tool not in TOOLS:
         return ToolResult(tool, "error", notices=[f"모르는 도구입니다: {tool or '-'}"]), replace(p, status="error")

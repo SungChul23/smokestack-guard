@@ -509,14 +509,6 @@ def test_form_for_a_list_tool_runs_it_nationally(pgdb, orch_on):
     assert out["status"] == "ok" and out["form"] is None and out["plan"]["card"] == "limit_status" and out["plan"]["args"]["scope"] == "national"
 
 
-def test_model_basis_without_basis_words_asks_the_target(pgdb, orch_on):
-    hist = [{"q": "하동 굴뚝 99번 어제 NOx", "tool": "value", "args": {"period": "yesterday"}, "result": "-"}]
-    c = tu("last_basis")
-    out = run(pgdb, OrchBedrock(data=[[c], [c]]), "NOx 최대값은?", history=hist)  # 12-07 운영: 3번 모두 '직전 답의 기준은 …'
-    assert out["status"] == "form" and out["form"]["card"] == "value" and out["form"]["args"] == {"pollutant": "nox"}
-    assert "직전 답의 기준" not in out["text"]
-
-
 def test_model_basis_with_basis_words_is_kept(pgdb, orch_on):
     hist = [{"q": "어제 NOx", "tool": "value", "args": {"period": "yesterday"}, "result": "-", "period_label": "2026-11-11(수) 하루"}]
     out = run(pgdb, OrchBedrock(data=[[tu("last_basis")]]), "이거 NOx야 SOx야?", history=hist)
@@ -777,26 +769,6 @@ def test_vague_report_form_starts_from_the_last_target(pgdb, orch_on):
 
 
 # ── 12-07 측정: 'NOx ppm 제일 큰 굴뚝'에 모델이 즐겨찾기 범위 → 말하지 않았으면 전국/즐겨찾기를 묻고 고른 범위로 실행 ──
-def test_unasked_favorites_scope_becomes_a_national_or_favorites_choice(pgdb, orch_on):
-    from app.chat import SCOPE_ASK
-
-    c = q("rank", scope="favorites", metric="value", period="yesterday", top_n=3)
-    out = run(pgdb, OrchBedrock(route=DATA, data=[[c]]), "NOx ppm 제일 큰 굴뚝")
-    assert out["status"] == "needs_input" and out["text"].startswith(SCOPE_ASK)
-    assert [o["id"] for o in out["pick"]["options"]] == ["national", "favorites"]
-    plan = out["pick"]["plan"]
-    assert plan["via"] == "ask" and plan["args"]["ask_scope"] is True and plan["args"]["metric"] == "value"  # 범위는 고른 값으로 덮어쓴다
-    res, _ = _click(pgdb, plan, "national")
-    assert res.status == "ok" and res.title.startswith("전국") and res.summary["metric"] == "value"
-    fav = {**plan, "args": {**plan["args"], "target": "favorites"}}
-    res2, _ = run_card(fav, ctx=lambda: Ctx(PsycopgDb(pgdb.conn), NOW, ["S1"]), docs=None, guardrail=lambda: None)
-    assert res2.status == "ok" and res2.title.startswith("내 즐겨찾기") and {r["site_id"] for r in res2.rows} == {"S1"}
-
-
-def test_said_favorites_runs_without_asking(pgdb, orch_on):
-    c = q("rank", scope="favorites", period="yesterday", top_n=3)
-    out = run(pgdb, OrchBedrock(route=DATA, data=[[c]]), "즐겨찾기 중에 NOx 제일 높은 굴뚝")
-    assert out["status"] != "needs_input" and out["pick"] is None
 
 
 def test_grades_have_one_level_per_value_and_a_grade_column(pgdb):
@@ -830,15 +802,6 @@ def test_a_bad_filter_is_an_error_not_silently_ignored(pgdb):
         r = _tool(pgdb, "rank", {"scope": "national", "period": "yesterday", "filter": bad})
         assert r.status == "error" and r.notices[0].startswith("거르기 조건이 올바르지 않아 조회하지 않았습니다")
     assert _tool(pgdb, "rank", {"scope": "national", "period": "yesterday", "filter": {"ratio_min": 100}}).status == "ok"
-
-
-@pytest.mark.parametrize(("text", "fav"), [("내가 관리하는 사업장의 최근 측정 현황을 보여줘", True), ("관심 있는 굴뚝들의 현재 상태를 확인해줘", True),
-                                           ("즐겨찾기 굴뚝 상태", True), ("지금 초과 상태인 굴뚝을 보여줘", False), ("관리 기준이 뭐야", False)])
-def test_favorite_words_cover_managed_and_interested(text, fav):
-    """12-08 질의 100선 55·56번: '내가 관리하는'·'관심 있는'도 즐겨찾기를 말한 것으로 본다(말하지 않았으면 전국/즐겨찾기를 묻는다)."""
-    from app.chat import FAV_WORDS
-
-    assert bool(FAV_WORDS.search(text)) is fav
 
 
 # ── 12-08 용어 설명: 정규식에 안 걸린 말투는 모델이 explain(term)을 고르고 답은 정해 둔 문장 ──
@@ -946,3 +909,20 @@ def test_the_model_facing_descriptions_carry_the_grade_rule():
     q = next(t for t in AGENTS["data"][1] if t["toolSpec"]["name"] == "q")
     props = q["toolSpec"]["inputSchema"]["json"]["properties"]
     assert {"grade", "or_above", "at_least"} <= set(props) and "pass to=data" in R_DEC
+
+
+# ── 12-08 정규식 정리 2묶음: 즐겨찾기·직전 답 기준은 낱말 목록 대신 모델이 보는 설명 ─────────
+def test_favorites_rule_lives_in_what_the_model_reads(pgdb):
+    from app.chat import AskInput, _context_block
+    from app.orch.prompts import COMMON
+    from app.tools.core import PsycopgDb
+
+    ctx = _context_block(AskInput(message="NOx ppm 제일 큰 굴뚝"), PsycopgDb(pgdb.conn), ["S1"], NOW)
+    assert "[즐겨찾기 사업장] 가나에너지(주) (사용자가 즐겨찾기·내 사업장·관심 굴뚝을 말할 때만 범위로 쓴다)" in ctx
+    assert "말했을 때만" in COMMON["scope"]["description"]
+
+
+def test_a_favorites_scope_the_model_chose_is_run_as_chosen(pgdb, orch_on):
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[q("rank", scope="favorites", period="yesterday", top_n=3)]]), "NOx 제일 높은 굴뚝")
+    assert out["status"] == "ok" and out["pick"] is None  # 낱말로 막지 않는다(고를 일은 모델, 틀리면 설명을 고친다)
+
