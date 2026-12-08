@@ -1059,13 +1059,15 @@ def run_law_card(card: str, args: dict[str, Any], docs: DocSearch | None, guardr
 def _search_law(args: dict[str, Any], tr: Trace, docs: DocSearch | None, guardrail: Guardrail | None, question: str) -> ToolResult:
     """법령·문서 검색. 지식 기반(현행만)에서 찾아 근거 조각만으로 요약하고, 숫자·인용을 코드가 확인한다. 꺼져 있으면 요청만 기록한다."""
     q, pol = str(args.get("query") or ""), args.get("pollutant")
-    picked = [str(d) for d in (args.get("docs") or []) if isinstance(d, str)][:3]  # 법령 Agent가 고른 문서(12-06)
-    tr.add("card", "법령 검색 요청", f"검색어 '{q}'" + (f" · 물질 {pol}" if pol else "") + (f" · 문서 {', '.join(picked)}" if picked else ""))
+    picked = [str(d) for d in (args.get("docs") or []) if isinstance(d, str)][:3]  # 법령 Agent가 고른 문서(12-06, 힌트)
+    sits = [str(x) for x in (args.get("situation") or []) if isinstance(x, str)][:2]  # 상황 지도(12-08, app/law_situations)
+    tr.add("card", "법령 검색 요청", f"검색어 '{q}'" + (f" · 물질 {pol}" if pol else "") + (f" · 문서 {', '.join(picked)}" if picked else "") + (f" · 상황 {', '.join(sits)}" if sits else ""))
     if docs is None:
         tr.add("card", "문서 검색", "건너뜀(지식 기반에 연결되지 않음 — 서버에서 자동으로 켜짐)")
         return ToolResult("search_law", "unsupported", title="법령 검색", notices=[f"법령 검색은 이 환경에서 아직 연결되지 않았습니다. 요청은 기록했습니다: '{q}'"])
     try:
-        ans = docs.search(q, pol, question, docs=picked) if picked else docs.search(q, pol, question)
+        more = {k: v for k, v in (("docs", picked), ("situations", sits)) if v}  # 고른 것이 있을 때만 넘긴다(카드 경로는 검색어·물질만)
+        ans = docs.search(q, pol, question, **more)
     except Exception as e:  # noqa: BLE001 권한·시간 초과·지식 기반 오류
         tr.add("db", "문서 검색", f"실패({type(e).__name__})")
         return ToolResult("search_law", "error", title="법령 검색", summary={"retrieved": True, "status": "error"}, notices=["법령 검색에 실패했습니다. 잠시 뒤 다시 시도해 주십시오."])

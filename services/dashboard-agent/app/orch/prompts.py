@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app import law_docs
+from app import law_docs, law_situations
 from app.glossary import TERM_HINTS
 from app.tools.catalog import load as _load_catalog
 from app.tools.catalog import waiting_titles
@@ -96,6 +96,7 @@ WHY = ("out_of_scope", "unsupported", "unclear", "abuse", "sum", "future")
 BASIS = _tool("last_basis", "직전 답이 어떤 기준(물질·기간·자료 시각)이었는지만 묻는 말('이거 NOx야?'·'며칠 치야?'). 값·순위·목록을 새로 묻는 말에는 쓰지 않는다. 문장은 시스템이 기록으로 쓴다", {})
 CANNOT = _tool("cannot", "도구로 답할 수 없을 때(답 문장은 시스템이 쓴다)", {"why": _st(WHY, "future=아직 오지 않은 기간(내일·다음 주)"), "card": _st(d="가장 가까운 request_form card")}, ["why"])
 LAW = _tool("search_law", "법령 문서 검색", {"query": _st(), "pollutant": _st(POLLUTANTS, "기준·농도를 물을 때만"),
+                                          "situation": {"type": "array", "items": _st(list(law_situations.SITUATIONS)), "description": "상황을 물을 때 0~2개: " + law_situations.menu()},
                                           "docs": {"type": "array", "items": {"type": "string"}, "description": "[문서 목록]의 id 1~3개"}}, ["query"])
 EXPLAIN = _tool("explain", "이 서비스 용어·기준의 뜻만 물을 때(자료 조회 아님). 답 문장은 시스템이 정해 둔 것을 쓴다",
                 {"term": _st(list(TERM_HINTS), "; ".join(f"{k}={v}" for k, v in TERM_HINTS.items()))}, ["term"])  # 12-08, app/glossary.py
@@ -127,11 +128,12 @@ R_DATA = """- 범위 말 없는 목록은 전국. 목록·개수·순위에 [직
 R_DEC = """- AI 판정·AI 사전 예측(60분 안 기준 90% 진입 예측)·'곧 넘을'은 이 분야. 여러 곳 목록('곧 넘을 곳')은 forecast, 굴뚝·사업장 하나는 예측(60분 뒤 비율·진입 확률)도 decision_status.
 - '왜'는 view=cause. 내일·다음 주처럼 60분보다 먼 앞날은 cannot(future).
 - '지금 주의·경고·위험 단계(인/이상) 몇 곳'·'N% 이상 몇 곳'처럼 지금 측정값을 묻는 말은 이 분야가 아니다(pass to=data)."""
-R_LAW = "질문 중 기준·의무·절차·기한·처분·조치·용어 뜻 부분만(나머지는 다른 Agent) 법령·고시 용어 구로 search_law에. 그런 부분이 있으면 글로 설명하지 말고 꼭 부른다. 말 안 한 조항·수치는 넣지 않는다. 단계·AI 사전 예측·초과와 위반의 차이처럼 이 서비스 말의 뜻은 explain. 내 분야가 하나도 없으면 pass."
+R_LAW = "질문 중 법·규정이 정해 둔 것을 묻는 부분(그러면 어떻게 되나·해야 할 일·처분·과태료·의무·대상인가·법의 기준·규정이 있나·조문 원문)은 search_law를 꼭 부른다(나머지는 다른 Agent). 글로 설명하지 않는다. 말 안 한 조항·수치는 넣지 않는다. 단계·AI 사전 예측·초과와 위반의 차이처럼 이 서비스 말의 뜻은 explain. 법·규정을 묻는 부분이 하나도 없을 때만 pass."
 # 법령 Agent만: 지식 기반 문서 목록에서 답할 문서를 고른다(12-06 검색 시험: 사용자 말과 법령 말이 달라 엉뚱한 문서가 오던 것. 문서 제목에 법령 말이 있다)
 _LAW_DOCS = """
-- docs에는 아래 [문서 목록]에서 질문에 답할 문서 id를 1~3개 고른다. 처분·처벌·영업정지를 물으면 의무·명령이 있는 본문(air-act)과 처분 기준(air-rule_appx-36)을 함께, 과태료를 물으면 과태료 기준(air-decree_appx-15)도 고른다.
-- query에는 질문의 상황(무엇을 했나·무엇이 넘었나)과 묻는 것(횟수·기간·금액·처리 방법)을 함께 법령 용어로 쓴다.
+- 상황(무엇을 했나·무엇이 넘었나·무엇을 안 했나)을 물으면 situation에서 맞는 뜻을 0~2개 고른다. 법 자체(조문·별표·규정이 있나·원문)를 물으면 비운다.
+- query에는 질문의 상황과 묻는 것(횟수·기간·금액·처리 방법)을 법령 용어로 쓴다. 용어: TMS=굴뚝 자동측정기기, NOx=질소산화물, SOx=황산화물, 초과=배출허용기준 초과, 영업정지=조업정지.
+- docs에는 아래 [문서 목록]에서 답이 있을 문서 id를 1~3개 고른다(먼저 찾을 힌트).
 [문서 목록]
 """ + law_docs.catalog_text()
 R_SUP = ("질문의 분야를 답이 어디서 나오는지로 고른다(여럿 가능). "

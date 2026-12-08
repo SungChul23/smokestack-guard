@@ -25,32 +25,18 @@ log = logging.getLogger("agent")
 
 SSM_KB_ID = "/tms/app/config/rag-knowledge-base-id"
 CURRENT = ["현행"]  # 구판을 피한다
-TOP = 4  # 근거 조각 수(12-06: 5 → 4. 상위 조각이 최대 1,500토큰이라 입력이 크다)
+TOP = 8  # 검색 조각 수(12-08: 4 → 8. 법령 24문항 확인에서 4개면 5~7등의 정답 조각 3개가 빠졌다). 길이는 아래 CAP_CHARS로 막는다
+CAP_CHARS = 8000  # 근거 글자 상한(12-08). 넘으면 조각 안을 자르지 않고 순위 낮은 조각부터 뺀다(잘못 자르면 답이 빠진다)
+ANNEX_TOP = 2  # 상황 지도의 별표: 그 문서 안 검색 상위 몇 개
 FETCH = 10  # 문서를 지목하지 않은 질문은 10개를 받아 문서별로 골고루 5개를 쓴다(아래 diversify_hits)
 POLLUTANT_KO = {"nox": "질소산화물", "sox": "황산화물", "dust": "먼지", "hcl": "염화수소", "hf": "불화수소", "nh3": "암모니아", "co": "일산화탄소"}
 DIVERSIFY = os.environ.get("DOCS_DIVERSIFY", "0") == "1"  # 기본 꺼짐. 1이면 켠다. 요약 품질 비교(2026-11-27, 질문 10개)에서 정답 문서 포함은 늘었지만 요약이 더 좋아진다는 근거가 없어(3/10 악화) 켜지 않는다.
 PER_DOC = int(os.environ.get("DOCS_DIVERSIFY_PER_DOC", "1"))  # 문서별로 앞에서 몇 개까지 먼저 쓰는지(1: 가장 고르게, 2: 덜 바꿈)
 _NUMTOK = re.compile(r"\d+(?:[.,]\d+)*")
-# 사용자 말 → 법령이 쓰는 말(12-06 검색 시험: 20문항 기대 문서 19→22/32). 정해진 낱말 목록이며, 문서 고르기(docs)와 함께 쓴다.
-LAW_TERMS = [
-    (r"처벌|벌금|벌칙|불이익|제재", "행정처분 과태료 벌칙 개선명령 조업정지"),
-    (r"영업\s*정지|문\s*닫", "조업정지 행정처분기준"),
-    (r"넘으면|넘었|넘어|초과", "배출허용기준 초과"),
-    (r"고장", "측정기기 고장 방치"),
-    (r"검사|점검|교정", "정도검사 운영관리기준"),
-    (r"보관|기록", "전산기록 보존"),
-    (r"안\s*보내|전송", "측정자료 전송"),
-    (r"이상하|틀린|엉뚱", "무효자료 대체자료"),
-]
-# 무엇을 묻는지(숫자가 든 조각을 앞으로)
-ASK_TERMS = [(r"몇\s*번|몇\s*회|횟수", "위반횟수"), (r"몇\s*(년|개월|일)|기간|보관|보존", "보존기간"), (r"얼마", "금액 부과기준"), (r"언제까지|기한", "기한")]
-
-
 def search_text(query: str, question: str = "", pollutant: str | None = None) -> str:
-    """검색어 = 모델이 쓴 말 + 사용자 질문 + 법령 용어 + 묻는 것(횟수·기간·금액·기한). 사용자 질문의 상황 말이 모델 검색어에서 빠지는 일을 막는다(12-06)."""
-    said = f"{query} {question}".strip()
-    add = [t for rx, t in LAW_TERMS + ASK_TERMS if re.search(rx, said)]
-    return " ".join(dict.fromkeys(x for x in (query, question if question and question not in query else "", POLLUTANT_KO.get(pollutant or "", ""), *add) if x))
+    """검색어 = 모델이 쓴 말 + 사용자 질문 + 물질 이름. 사용자 질문의 상황 말이 모델 검색어에서 빠지는 일을 막는다(12-06).
+    12-08: 질문 낱말을 보고 법령 용어를 덧붙이던 목록(LAW_TERMS·ASK_TERMS)을 지웠다 — 상황은 situation(상황 지도), 용어는 법령 Agent가 검색어에 쓴다."""
+    return " ".join(dict.fromkeys(x for x in (query, question if question and question not in query else "", POLLUTANT_KO.get(pollutant or "", "")) if x))
 
 
 class DocTarget(rq.Target):
@@ -156,18 +142,35 @@ class DocSearch:
     def __init__(self, rt: Any, br: Any, kb_id: str, model: str | None = None, top: int = TOP) -> None:
         self.rt, self.br, self.kb_id, self.model, self.top = rt, br, kb_id, model, top
 
-    def search(self, query: str, pollutant: str | None = None, question: str = "", docs: list[str] | None = None) -> DocAnswer:
-        """docs: 법령 Agent가 [문서 목록]에서 고른 문서 id(최대 3). 있으면 그 문서들 안에서 먼저 찾는다(12-06)."""
+    def search(self, query: str, pollutant: str | None = None, question: str = "", docs: list[str] | None = None,
+               situations: list[str] | None = None) -> DocAnswer:
+        """docs: 법령 Agent가 [문서 목록]에서 고른 문서 id(최대 3, 그 문서를 먼저 찾는 힌트). situations: 상황 지도(app/law_situations).
+        근거 = 상황의 원문 마디 + 그 별표 안 검색 + 일반 검색. 상황이 넣은 문서의 일반 검색 조각은 뺀다(같은 문서의 긴 조각이 겹친다),
+        글자 상한(CAP_CHARS)을 넘으면 순위 낮은 조각부터 뺀다(12-08 규칙 ①③)."""
+        from app import law_situations
+
         t0 = time.perf_counter()
         text = search_text(query, question, pollutant)
         known = set(law_docs.ids())
         picked = [DocTarget(d) for d in (docs or []) if d in known][:3]
         targets = picked or rq.find_targets(f"{question} {query}")  # 고른 문서가 없으면 질문이 "시행령 별표 8"처럼 지목했는지
+        mapped, annex = law_situations.local_hits([s for s in (situations or []) if isinstance(s, str)][:2])
+        for d in annex:
+            mapped += [rq._hit(r, "situation") for r in rq._one(self.rt, self.kb_id, text, ANNEX_TOP, rq._and([DocTarget(d).filter(), rq.status_filter(CURRENT)]))]
         spread = not targets and DIVERSIFY  # 문서를 지목했으면 그 문서의 조각을 그대로 쓴다
         res = rq.retrieve(self.rt, self.kb_id, text, top=FETCH if spread else self.top, statuses=CURRENT, targets=targets)
         if spread:
             res.hits = diversify_hits(res.hits, keep=self.top, per_doc=PER_DOC)
-        res.hits = res.hits[: self.top]  # 지목 줄이 여럿이면 retrieve가 더 많이 돌려준다
+        mapped_docs = {h.doc_id for h in mapped}
+        searched = [h for h in res.hits[: self.top] if h.doc_id not in mapped_docs]  # 규칙 ①
+        hits, seen, total = [], set(), 0
+        for h in mapped + searched:  # 규칙 ③: 상황 마디 → 별표 → 일반 검색 순, 넘치면 뒤에서 뺀다
+            if h.text in seen or (hits and total + len(h.text) > CAP_CHARS):
+                continue
+            seen.add(h.text)
+            hits.append(h)
+            total += len(h.text)
+        res.hits = hits
         for n, h in enumerate(res.hits, start=1):
             h.rank = n
         ans = DocAnswer("empty", n_hits=len(res.hits))

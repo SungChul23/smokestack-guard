@@ -260,12 +260,31 @@ def test_law_docs_copy_matches_the_rag_docs_catalog():
     assert law_docs.docs() == want
 
 
-def test_search_text_adds_the_users_situation_and_law_words():
+def test_search_text_keeps_the_users_words_without_a_word_list():
+    """12-08: 질문 낱말로 법령 용어를 덧붙이던 LAW_TERMS·ASK_TERMS를 지웠다(상황은 situation, 용어는 법령 Agent의 검색어)."""
     from app.docs_search import search_text
 
-    t = search_text("영업정지 횟수", "몇 번 넘으면 영업정지야?")
-    assert "몇 번 넘으면 영업정지야?" in t and "배출허용기준 초과" in t and "조업정지 행정처분기준" in t and "위반횟수" in t
-    assert search_text("정도검사 주기", "정도검사 주기", "nox").startswith("정도검사 주기 질소산화물")  # 같은 말은 두 번 넣지 않는다
+    assert search_text("영업정지 횟수", "몇 번 넘으면 영업정지야?") == "영업정지 횟수 몇 번 넘으면 영업정지야?"
+    assert search_text("정도검사 주기", "정도검사 주기", "nox") == "정도검사 주기 질소산화물"  # 같은 말은 두 번 넣지 않는다
+
+
+def test_situation_puts_the_original_clause_first_and_drops_long_search_chunks_of_the_same_document():
+    """상황 지도(12-08): 상황의 원문 마디가 먼저, 상황이 넣은 문서의 일반 검색 조각은 빼고(규칙 ①), 글자 상한을 넘으면 뒤에서 뺀다(규칙 ③)."""
+    from app import docs_search
+
+    long_act = hit("대기환경보전법 본문 긴 조각 " + "가" * 3000, doc_id="air-act")
+    annex = hit("별표 36 행정처분기준 측정기기 2차 위반 조업정지 <!-- 쪽 12 -->", doc_id="air-rule_appx-36")
+    other = hit("다른 문서 " + "나" * 7000, doc_id="tms-center")
+    rt = FakeRt([long_act, annex, other])
+    br = FakeBr("측정기기를 조작하면 처벌받습니다 [1].")
+    ans = DocSearch(rt, br, "KB1").search("측정기기 조작 벌칙", question="측정값 조작하면 처벌 받아?", situations=["falsify"])
+    context = br.calls[0]["messages"][0]["content"][0]["text"]
+    assert ans.rows[0]["source"].startswith("대기환경보전법 제32조(측정기기의 부착 등) 3항 4호")
+    assert "거짓으로 측정결과를 작성하는 행위" in context and "하여서는 아니 된다" in context  # 호 + 그 항의 머리 문장
+    assert "긴 조각" not in context  # 규칙 ①: 상황이 넣은 air-act의 검색 조각은 뺀다
+    assert len(context) < docs_search.CAP_CHARS + 2000  # 규칙 ③: 7천 자짜리 다른 문서 조각은 상한에 걸려 빠진다
+    for c in rt.calls:
+        assert "현행" in str(c["retrievalConfiguration"]["vectorSearchConfiguration"].get("filter"))
 
 
 def test_picked_documents_filter_by_doc_id_and_unknown_ids_are_ignored():
