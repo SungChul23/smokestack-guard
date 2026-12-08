@@ -170,20 +170,26 @@ def decision_status(db: Db, scope: Scope, item: str | None, view: str, obs_as_of
         out = []
         alert = [r for r in rows if r["stage"] in ALERT_STAGES]  # '왜 경고야': 주의 이상인 물질만(없으면 모두). 12-04 점검에서 정상 물질 근거까지 나옴
         for r in alert or rows:
+            # 12-08 E 요청 05: 진입 점수 근거는 분류 슬롯에서만(모자라면 있는 만큼, 회귀 설명을 끼워 넣지 않는다).
+            # 60분 뒤 예측 비율의 근거(회귀 슬롯)는 따로, 기여를 %p로
             ex = db.query(
-                """SELECT rank, feature, contribution, value FROM ml.explanation
-                   WHERE measured_at = %s AND stack_key = %s AND item = %s
-                   ORDER BY (slot = %s) DESC, slot, rank LIMIT 3""",
-                [r["measured_at"], r["stack_key"], r["item"], f"{r['item']}_clf"],
+                """SELECT slot, rank, feature, contribution, value FROM ml.explanation
+                   WHERE measured_at = %s AND stack_key = %s AND item = %s AND slot = ANY(%s)
+                   ORDER BY slot, rank""",
+                [r["measured_at"], r["stack_key"], r["item"], [f"{r['item']}_clf", f"{r['item']}_reg"]],
             )
+            clf = [e for e in ex if e["slot"].endswith("_clf")][:3]
+            reg = [e for e in ex if e["slot"].endswith("_reg")][:3]
             base = {"stack_key": r["stack_key"], "stack": f"{r['display_name']} 굴뚝 {r['stack_code']}", "item": ITEM_LABEL[r["item"]], "stage": r["stage"],
                     "stage_label": stage_label(r["stage"], r["rule"]), "rule_id": r["rule"], "rule": rule_ko(r["rule"])}
-            if not ex:
-                out.append({**base, "n": None, "basis": "모델 설명 없음"})
-            for e in ex:
-                out.append({**base, "n": e["rank"], "basis": feature_text(e["feature"], e["value"], e["contribution"])})
+            if not clf:
+                out.append({**base, "kind": "진입 점수 근거", "n": None, "basis": "모델 설명 없음"})
+            for e in clf:
+                out.append({**base, "kind": "진입 점수 근거", "n": e["rank"], "basis": feature_text(e["feature"], e["value"], e["contribution"])})
+            for e in reg:
+                out.append({**base, "kind": "60분 뒤 예측 비율 근거", "n": e["rank"], "basis": feature_text(e["feature"], e["value"], e["contribution"], kind="reg")})
         summary["has_explanation"] = any(x["n"] is not None for x in out)
-        cols = [col("stack", "굴뚝"), col("item", "물질"), col("stage_label", "단계"), col("rule", "판정 이유(규칙)"), col("n", "순위"), col("basis", "모델이 본 근거 후보")]
+        cols = [col("stack", "굴뚝"), col("item", "물질"), col("stage_label", "단계"), col("rule", "판정 이유(규칙)"), col("kind", "근거 종류"), col("n", "순위"), col("basis", "모델이 본 근거 후보")]
         return ToolResult(tool, "ok", title=title, columns=cols, rows=out, summary=summary, meta=meta, notices=[BASIS_NOTE, *notices])
     has_pred = any(r["pred_ratio_60m"] is not None for r in rows)
     obs = _latest_obs(db, [(r["stack_key"], r["item"]) for r in rows], now)

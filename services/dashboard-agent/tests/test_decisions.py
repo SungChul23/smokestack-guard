@@ -91,7 +91,7 @@ def test_site_lists_its_stacks_with_hold_reason_and_no_zero_fill(pgdb):
 def test_cause_shows_top3_as_candidates_and_keeps_unknown_feature_names(pgdb):
     _seed(pgdb)
     r = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S1:1", "pollutant": "nox", "view": "cause"})
-    assert [x["basis"] for x in r.rows] == ["최근 3시간 최고 비율 95%(확률을 높임)", "최근 3시간 비율 기울기 4.2%p/시간(확률을 높임)", "mystery_feature 1(확률을 낮춤)"]
+    assert [x["basis"] for x in r.rows] == ["최근 3시간 최고 비율 95%(진입 점수를 높임)", "최근 3시간 비율 기울기 4.2%p/30분(진입 점수를 높임)", "mystery_feature 1(진입 점수를 낮춤)"]
     text = render(r)
     assert "원인 확정이 아니라 모델이 본 근거 후보" in text and "판정 경고(실측 80% 이상): 지금 비율이 기준의 80% 이상(규칙)" in text
 
@@ -330,3 +330,21 @@ def test_ai_facts_do_not_use_an_old_normal_value_as_now_and_skip_entry_for_curre
     assert g["obs_grade"] == "위험" and g["entry_target"].startswith("해당 없음") and g["freshness"].startswith("최신 판정")
     late = ai_facts({"measured_at": at, "stage": "정상", "entry_prob_60m": 0.1}, risk, at + timedelta(hours=3))
     assert late["lag"] == "실측이 3시간 늦음"
+
+
+
+def test_cause_keeps_score_reasons_to_the_classification_slot_and_shows_regression_apart(pgdb):
+    """12-08 E 요청 05(T08): 분류 근거가 3개보다 적어도 회귀 근거를 끼워 넣지 않는다. 회귀 근거는 따로, 기여는 %p."""
+    _seed(pgdb, rows=[("S1", "1", "nox", "경고", "current_warn", 83.1, 0.64, 88.0)], explain=False)
+    key = stack_key("S1", "1")
+    c = pgdb.conn
+    c.execute("INSERT INTO ml.prediction (measured_at, stack_key, item, slot, run_id, model_id, values, written_at) VALUES (%s,%s,'nox','nox_reg','run-1100','N5.1-R','{}',now())", (T, key))
+    c.execute("INSERT INTO ml.explanation (measured_at, stack_key, item, slot, rank, feature, contribution, value) VALUES (%s,%s,'nox','nox_clf',1,'headroom_pct',0.2,7.0)", (T, key))
+    c.execute("INSERT INTO ml.explanation (measured_at, stack_key, item, slot, rank, feature, contribution, value) VALUES (%s,%s,'nox','nox_reg',1,'ratio_lag_30m',2.34,81.0)", (T, key))
+    r = call(pgdb, "decision_status", {"scope": "stack_named", "name": "가나에너지(주) 1번", "view": "cause"})
+    clf = [x["basis"] for x in r.rows if x["kind"] == "진입 점수 근거"]
+    reg = [x["basis"] for x in r.rows if x["kind"] == "60분 뒤 예측 비율 근거"]
+    assert clf == ["90% 위험선까지 여유 7%p(진입 점수를 높임)"]  # 하나뿐이어도 회귀 근거를 섞지 않는다
+    assert reg == ["30분 전 비율 81%(예측 비율 +2.3%p)"]
+    text = render(r)
+    assert "진입 점수 근거 후보: ① 90% 위험선까지 여유 7%p" in text and "60분 뒤 예측 비율 근거 후보: ① 30분 전 비율 81%(예측 비율 +2.3%p)" in text

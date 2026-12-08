@@ -268,8 +268,11 @@ def _decision_lines(r: ToolResult) -> list[str]:
             groups.setdefault((x["stack"], x["item"], x["stage"], x["rule"]), []).append(x)
         for (stack, item, _stage, rule), xs in list(groups.items())[:6]:
             out.append(f"{stack} · {item} 판정 {xs[0].get('stage_label') or _stage}: {rule}(규칙).")
-            got = [x for x in xs if x["n"] is not None]
-            out.append("모델이 본 근거 후보: " + " ".join(f"{'①②③'[i]} {x['basis']}" for i, x in enumerate(got[:3])) if got else "(모델 설명 없음, 규칙 판정 이유만)")
+            got = [x for x in xs if x["n"] is not None and x.get("kind", "진입 점수 근거") == "진입 점수 근거"]  # 12-08 E 05: 분류 근거와 회귀 근거를 섞지 않는다
+            reg = [x for x in xs if x["n"] is not None and x.get("kind") == "60분 뒤 예측 비율 근거"]
+            out.append("진입 점수 근거 후보: " + " ".join(f"{'①②③'[i]} {x['basis']}" for i, x in enumerate(got[:3])) if got else "(모델 설명 없음, 규칙 판정 이유만)")
+            if reg:
+                out.append("60분 뒤 예측 비율 근거 후보: " + " ".join(f"{'①②③'[i]} {x['basis']}" for i, x in enumerate(reg[:3])))
         return out
     for x in r.rows[:8]:
         pred = f" · 60분 뒤 예측 {_pct(x['pred_pct'])}(모델)" if "pred_pct" in x else ""

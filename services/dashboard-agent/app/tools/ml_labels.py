@@ -38,13 +38,13 @@ def stage_label(stage: str | None, rule: str | None) -> str:
 # 피처 → (문구, 단위). 단위가 '%'면 기준 대비 비율, ''면 값 그대로(시간 주기 등은 값을 보이지 않는다: None)
 FEATURE_KO: dict[str, tuple[str, str | None]] = {
     "ratio_pct": ("지금 비율", "%"),
-    "headroom_pct": ("기준까지 남은 여유", "%"),
+    "headroom_pct": ("90% 위험선까지 여유", "%p"),  # 12-08 E 요청 05: 기준(100%)이 아니라 90% 위험선까지
     "ratio_rolling_max_3h": ("최근 3시간 최고 비율", "%"),
     "ratio_rolling_mean_1h": ("최근 1시간 평균 비율", "%"),
     "ratio_rolling_mean_3h": ("최근 3시간 평균 비율", "%"),
     "ratio_rolling_std_3h": ("최근 3시간 비율의 출렁임(표준편차)", "%p"),
     "ratio_range_3h": ("최근 3시간 비율 폭(최고−최저)", "%p"),
-    "ratio_slope_3h": ("최근 3시간 비율 기울기", "%p/시간"),
+    "ratio_slope_3h": ("최근 3시간 비율 기울기", "%p/30분"),  # 12-08 E 요청 05: 30분 칸 기준 기울기
     "ratio_acceleration": ("비율 변화의 가속", "%p"),
     "ratio_diff_30m": ("30분 전보다 바뀐 비율", "%p"),
     "ratio_diff_60m": ("1시간 전보다 바뀐 비율", "%p"),
@@ -73,8 +73,9 @@ def feature_ko(name: str) -> tuple[str, str | None]:
     return FEATURE_KO.get(name, (name, ""))
 
 
-def feature_text(name: str, value: float | None, contribution: float | None) -> str:
-    """'최근 3시간 최고 비율 95%(확률을 높임)'. 기여도 부호로 방향을 붙인다(SHAP: +는 진입 쪽)."""
+def feature_text(name: str, value: float | None, contribution: float | None, kind: str = "clf") -> str:
+    """'최근 3시간 최고 비율 95%(진입 점수를 높임)'. 기여도 부호로 방향을 붙인다(SHAP: +는 진입 쪽).
+    kind=reg(60분 뒤 예측 비율의 근거, 12-08 E 요청 05): 기여도가 예측 비율을 몇 %p 올리고 내렸는지로."""
     label, unit = feature_ko(name)
     if unit is None or value is None:
         body = label
@@ -83,7 +84,9 @@ def feature_text(name: str, value: float | None, contribution: float | None) -> 
         body = f"{label} {v}{unit}"
     if contribution is None or contribution == 0:
         return body
-    return f"{body}(확률을 {'높임' if contribution > 0 else '낮춤'})"
+    if kind == "reg":
+        return f"{body}(예측 비율 {contribution:+.1f}%p)"
+    return f"{body}(진입 점수를 {'높임' if contribution > 0 else '낮춤'})"
 
 
 def pct(p: float | None) -> str:
