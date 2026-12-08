@@ -31,7 +31,10 @@ SUMMARY_LABELS = {
     "n_used": "계산에 쓴 칸 수", "n_excluded": "뺀 칸 수(상태 이상)", "n_missing": "값 없는 칸 수", "n_empty": "값 없는 칸 수", "n_slots": "칸 수",
     "n_valid": "유효 칸 수", "n_events": "횟수", "n_days": "일 수", "n_reporting": "수신 굴뚝 수", "n_same": "같은 값 수", "n_hold": "판단 보류 수",
     "n": "판정 수", "n_alert": "실측 주의 이상 수", "n_prob": "진입 점수 기준 이상 수(모델 참고)", "n_ai_warn": "AI 사전 예측 수", "n_previous": "이전 예측 수",
-    "n_already_risk": "이미 위험 이상(실측) 수", "rules_version": "판정 규칙 판", "view": "보기", "stale": "판정 늦음",
+    "n_already_risk": "이미 위험 이상(실측) 수",
+    "n_alert_sites": "주의 이상 사업장 수(경고 배지)", "n_no_value_sites": "지금 값 없는 사업장 수", "n_초과": "초과 사업장 수", "n_위험": "위험 사업장 수",
+    "n_경고": "경고 사업장 수", "n_주의": "주의 사업장 수", "n_ai_sites": "AI 사전 예측 사업장 수", "n_alert_or_ai_sites": "주의 이상 또는 AI 사전 예측 사업장 수",
+    "ai_at": "AI 판정 시각", "min_delta_pp": "상승 기준(%p)", "rules_version": "판정 규칙 판", "view": "보기", "stale": "판정 늦음",
     "measure": "집계", "metric": "기준", "direction": "정렬", "top_n": "개수", "unit": "단위", "threshold": "기준(%)", "hours": "시간", "grade": "단계",
 }
 

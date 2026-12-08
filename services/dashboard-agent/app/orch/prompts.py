@@ -36,6 +36,7 @@ DATA_TOOLS = {
     "signal": "범위 굴뚝을 상태별로 센다(묶기는 group_by). '기준 N% 넘은 곳 목록'은 limit_status",  # 묶는 규칙은 R_DATA에(같은 말을 두 번 싣지 않는다)
     "compare": "비교: 굴뚝 하나 두 기간(period_a·period_b) 또는 두 굴뚝(compare_by=target, name_b)",
     "device_suspect": "굴뚝 하나 측정기 이상 단서",
+    "screen": "대시보드 화면 묶음 그대로(show): 우선 확인 5곳 top5, 경고 목록·경고 배지 숫자 alerts, 상승 추세 알림 rising",
 }
 # 판정 도구 둘을 하나로 합친 것은 12-06 고정 31문항에서 '밤사이 새로 넘은 곳'이 곧 넘을 곳으로 새어 되돌렸다
 DECISION_TOOLS = {"decision_status": "굴뚝·사업장 AI 판정(view=status|cause)", "forecast": "곧 넘을 곳 목록"}
@@ -86,7 +87,7 @@ DATA_ONLY = {"measure": _st(["last", "mean", "max", "min", "median", "stddev", "
              "filter": {"type": "object", "properties": {  # 칸을 정의해 둔다(12-05: 자유 객체라 {only: no_data}로 뒤집어 씀)
                  "ratio_min": {"type": "number", "description": "기준% 이상(초과만 100,근접 90)"}, "ratio_max": {"type": "number"}, "rate_min": {"type": "number"}, "rate_max": {"type": "number"},
                  "region": _st(), "region_not": _st(), "no_data": _st(["exclude", "only"])}},
-             "compare_by": _st(["period", "target"]), "name_b": _st(), "period_a": _st(PER), "period_b": _st(PER), "since": _st(["evening", "midnight", "h6"])}
+             "show": _st(["top5", "alerts", "rising"]), "compare_by": _st(["period", "target"]), "name_b": _st(), "period_a": _st(PER), "period_b": _st(PER), "since": _st(["evening", "midnight", "h6"])}
 DEC_ONLY = {"view": _st(["status", "cause"]), "top_n": {"type": "integer"}}
 
 FORM = _tool("request_form", "대상 굴뚝을 모를 때 폼으로 묻는다. 도구에 없는 기능은 그 카드 폼을 연다", {"card": _st(FORM_CARDS), "known": {"type": "object"}}, ["card"])

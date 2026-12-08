@@ -48,6 +48,7 @@ _SCOPE_HELP = (
 )
 
 ARG_SPECS: dict[str, dict[str, Any]] = {
+    "show": {"type": "string", "enum": ["top5", "alerts", "rising"], "description": "화면 묶음: top5 우선 확인 상위 5곳, alerts 경고 목록·경고 배지 숫자, rising 상승 추세 알림."},
     "hours": {"type": "integer", "minimum": 1, "maximum": 24, "description": "최근 N시간(급등을 볼 창). 말하지 않았으면 비운다(기본 3, 최대 24)."},
     "scope": {"type": "string", "enum": list(SCOPES), "description": _SCOPE_HELP},
     "name": {"type": "string", "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다. 같은 번호가 겹치는 굴뚝은 '1-2번'처럼 '-'까지 그대로 적는다. '2번은?', '1-2번 오늘'처럼 번호만 말하면 직전 대상과 같은 사업장의 그 번호다(사업장 이름 + 번호)."},

@@ -477,6 +477,25 @@ def render(r: ToolResult) -> str:
         if r.status == "ok":
             ok = f", 처음 정상 값은 {_t(s['first_ok'])}" if s.get("first_ok") else ", 정상 값은 아직 없습니다"
             lines.append(f"이 굴뚝 자료는 {_t(s['first_row'])}부터 있습니다{ok}. (모두 {s['n_rows']}칸)")
+    elif r.tool == "screen":  # 화면과 같은 묶음(12-08 C-2)
+        at = _t(r.meta.as_of) if r.meta.as_of else "최신"
+        if "n_matched" in s:  # 상승 추세 알림
+            if r.status == "ok":
+                x = r.rows[0]
+                lines.append(f"최근 {s['hours']}시간 상승 추세 알림은 {s['n_matched']}곳입니다. 가장 앞은 {x['subject']}로 {_n(x['prev_pct'], 1)}% → {_n(x['ratio_pct'], 1)}%(+{_n(x['delta_pp'], 1)}%p, 지금 {x['grade']})입니다.")
+            else:
+                lines.append(f"최근 {s['hours']}시간 안에 {_n(s['min_delta_pp'], 0)}%p 이상 오른 곳(초과 제외)은 없습니다.")
+        elif r.status == "ok":
+            by = ", ".join(f"{g} {s['n_' + g]}곳" for g in ("초과", "위험", "경고", "주의") if s.get("n_" + g))
+            x = r.rows[0]
+            head = f"{at} 기준 주의 이상 사업장은 {s['n_alert_sites']}곳({by})입니다."
+            if "n_ai_sites" in s:
+                head += f" 이와 따로 AI 사전 예측이 있는 사업장은 {s['n_ai_sites']}곳입니다."
+            lines.append(head + f" 가장 앞은 {x['subject']}({x['grade']}, {_n(x['ratio_pct'], 1)}%)입니다.")
+        else:
+            ai = f" AI 사전 예측이 있는 사업장은 {s['n_ai_sites']}곳입니다." if s.get("n_ai_sites") else ""
+            lines.append(f"{at} 기준 주의 이상(기준의 70% 이상) 사업장은 없습니다.{ai}")
+        lines += [n for n in r.notices if n not in lines]  # 기준(화면과 같음)·배지 단위·잘림 안내는 늘 함께
     elif r.tool == "why_now":  # '왜 지금 초과로 나와?'(12-07 결정 틀): 판단 근거만, 원인은 추정하지 않는다
         if r.status != "ok":
             last = f" 마지막 정상 값은 {_t(s['last_ok'])}입니다." if s.get("last_ok") else ""

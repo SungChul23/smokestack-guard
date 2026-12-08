@@ -373,6 +373,13 @@ def _card_surge(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     return surge(ctx.db, scope, _item(a), a.get("hours"), ctx.now, _asof(ctx))
 
 
+def _card_screen(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    """화면과 같은 묶음(12-08 C-2): 우선 확인 5곳·경고 목록·상승 추세 알림. 물질은 화면처럼 NOx·SOx 중 큰 값."""
+    from app.tools.queries_screen import screen
+
+    return screen(ctx.db, scope, str(a.get("show") or "top5"), _asof(ctx))
+
+
 def _card_hour_pattern(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     return q.hour_pattern(ctx.db, scope, _item(a), _period(ctx, a, "week"), _asof(ctx))
 
@@ -600,10 +607,11 @@ CARD_ONLY: dict[str, Handler] = {
     "month_card": _h(_card_month_card, "any", "pollutant", "period"),
     "complaint": _h(_card_complaint, "site", "pollutant", "period", "date"),
     "why_now": _h(_card_why_now, "stack", "pollutant"),  # 측정값 판단 근거(12-08: 데이터 Agent 도구, 정해진 말투 고정 계획은 지움)
+    "screen": _h(_card_screen, "any", "show"),  # 화면과 같은 묶음(12-08 C-2, 데이터 Agent 도구)
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}
-AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status", "surge", "why_now"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
+AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status", "surge", "why_now", "screen"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
 
 
 FILTERABLE = frozenset({"attention", "rank", "reception", "site_view", "signal", "exceed_history"})
