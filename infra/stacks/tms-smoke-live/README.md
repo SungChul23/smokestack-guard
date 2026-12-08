@@ -13,6 +13,7 @@ API 서버를 만든 `tms-app`은 화면 배포 설정의 최신본이 아직 �
 | `channel.tf` | IVS 채널 `tms-smoke-live`(BASIC·LOW·비공개 재생·녹화 없음), 재생 공개 키 |
 | `bucket.tf` | 기록 버킷 `smokestack-vision-live-<계정>`(공개 차단·SSE-S3·버전 관리 없음), 수명 주기(사진 30일·시청 신호 1일) |
 | `worker.tf` | 작업자 사용자 `tms-smoke-live-worker` + 정책(4개 경로 쓰기·viewers 읽기·송출 키 읽기, 지우기 없음) |
+| `live_users.tf` | 팀원 그룹 `tms-smoke-live-users`(기본 `de-ai-08`): 이 채널 IVS 보기·송출 멈추기, 기록 경로 읽기·작업자 4개 경로 쓰기, 송출 키 읽기. 채널 만들기·지우기·재생 비밀 키 없음 |
 | `api_access.tf` | `tms-app-server`에 붙이는 정책 `tms-smoke-live-api`(기록 읽기·viewers 쓰기·재생 비밀 키 읽기) |
 | `config.tf` | SSM String `/tms/app/config/smoke-live-*` 5개 → API 배포 때 환경 변수 `SMOKE_LIVE_*` |
 | `budget.tf` | IVS 월 예산 `tms-smoke-live-ivs` $50, 80%·100% 메일 |
