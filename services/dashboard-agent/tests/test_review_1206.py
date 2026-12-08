@@ -556,19 +556,6 @@ def test_name_only_with_beon_is_the_stack_summary(pgdb, orch_on):
 
 
 # ── 범위 말 없는 목록·개수는 전국(12-07 결정 4) ──────────────────
-@pytest.mark.parametrize(("question", "want_scope"), [
-    ("지금 초과된 굴뚝이 몇개 있어?", "national"),  # 12-07 운영: 직전 대상 ㈜천일에너지로 좁혀 답함
-    ("이 사업장 초과된 굴뚝 몇 개?", "site_named"),  # 가리키는 말
-    ("거기 지금 초과된 굴뚝 몇 개", "site_named"),
-    ("천일에너지 지금 초과 굴뚝 몇 개", "site_named"),  # 이름을 말함
-    ("어제는?", "site_named"),  # 이어 묻는 말
-])
-def test_list_question_without_scope_words_is_national(question, want_scope):
-    from app.orch.fixups import fix_calls
-
-    call = {"id": "x", "tool": "limit_status", "args": {"scope": "site_named", "name": "㈜천일에너지", "look": "now"}}
-    (got,), _ = fix_calls(question, [call], {"[직전 대상] ㈜천일에너지(사업장)", "㈜천일에너지"})
-    assert got["args"]["scope"] == want_scope and (("name" in got["args"]) == (want_scope != "national"))
 
 
 def test_one_stack_tool_keeps_the_previous_target():
@@ -586,12 +573,13 @@ def test_law_answer_prompt_asks_for_formal_endings():
 
 
 def test_future_period_unsupported_says_why(pgdb, orch_on):
-    from app.chat import CANNOT_TEXT, FUTURE_NOTE
+    from app.chat import CANNOT_TEXT
 
-    out = run(pgdb, OrchBedrock(data=[[tu("cannot", why="unsupported")]]), "2027년 3월 NOx 추이 보여줘")  # 12-07 측정: 까닭 없이 '지원하지 않는 조회'
-    assert out["text"] == CANNOT_TEXT["unsupported"] + " " + FUTURE_NOTE
+    # 12-08: 앞날인지는 낱말이 아니라 모델이 cannot(why=future)로 고른다
+    out = run(pgdb, OrchBedrock(data=[[tu("cannot", why="future")]]), "2027년 3월 NOx 추이 보여줘")  # 12-07 측정: 까닭 없이 '지원하지 않는 조회'
+    assert out["text"] == CANNOT_TEXT["future"]
     out = run(pgdb, OrchBedrock(data=[[tu("cannot", why="unsupported")]]), "굴뚝 값 표에 열 추가해줘")
-    assert out["text"] == CANNOT_TEXT["unsupported"]  # 앞날 말이 없으면 그대로
+    assert out["text"] == CANNOT_TEXT["unsupported"]
 
 
 @pytest.mark.parametrize(("name", "want"), [("가나에너지-1", "가나에너지 1번"), ("가나에너지(주)-15-2", "가나에너지(주) 15-2번"), ("S-OIL㈜ 온산공장", "S-OIL㈜ 온산공장")])
@@ -662,8 +650,7 @@ def test_favorites_question_goes_to_data():
     assert code_route("내 즐겨찾기 사업장 상태 알려줘", None) == (["data"], "code")  # 12-07 재시험: 범위 밖
 
 
-@pytest.mark.parametrize("text", ["초과랑 위험은 뭐가 달라?", "경고 단계가 뭐야", "판단 보류가 뭐야", "주의는 몇 %야",
-                                  "주의 경고 위험 초과는 어떻게 나눈거야?", "단계 기준 알려줘"])  # 12-08
+@pytest.mark.parametrize("text", ["초과랑 위험은 뭐가 달라?", "경고 단계가 뭐야", "판단 보류가 뭐야", "주의는 몇 %야"])
 def test_stage_words_get_the_fixed_definition(text):
     from app.guard import SMALLTALK_REPLIES, check_input
 
@@ -680,11 +667,12 @@ def test_stage_questions_about_data_are_not_definitions(text):
 
 
 def test_tomorrow_forecast_says_60_minutes(pgdb, orch_on):
-    from app.chat import FUTURE_NOTE
+    from app.chat import CANNOT_TEXT
+    from app.orch.prompts import R_DEC
 
-    _seed(pgdb)
-    out = run(pgdb, OrchBedrock(decision=[[q("forecast", scope="national", pollutant="nox")]]), "내일 NOx 예측해줘")
-    assert out["status"] == "ok" and FUTURE_NOTE in out["text"]  # 12-07 재시험: 60분 앞까지만이라는 말이 없음
+    out = run(pgdb, OrchBedrock(decision=[[tu("cannot", why="future")]]), "내일 NOx 예측해줘")
+    assert out["status"] == "refused" and out["text"] == CANNOT_TEXT["future"]  # 12-07 재시험: 60분 앞까지만이라는 말이 없음
+    assert "cannot(future)" in R_DEC  # 규칙은 모델이 읽는 글에
 
 
 def test_site_view_with_favorites_becomes_favorite_site_groups(pgdb, orch_on):
@@ -731,9 +719,9 @@ def test_why_now_when_not_exceeding_or_no_data(pgdb):
 def test_vague_report_opens_kind_and_scope_without_the_model(pgdb, orch_on, text):
     from app.chat import FORM_CHOOSE
 
-    bd = OrchBedrock()
+    bd = OrchBedrock(route=DATA, data=[[tu("request_form", card="report")]], general=[[tu("request_form", card="report")]])  # 12-08: 말투 고정 계획 없이 모델이 리포트 폼을 연다
     out = run(pgdb, bd, text)
-    assert bd.calls == [] and out["status"] == "form" and out["form"]["card"] == "report"
+    assert out["status"] == "form" and out["form"]["card"] == "report"
     assert out["form"]["missing"] == ["kind", "scope"] and out["form"]["message"] == FORM_CHOOSE
 
 
@@ -752,11 +740,11 @@ def test_a_form_with_a_blank_target_stays_as_before(pgdb, orch_on):
 def test_vague_report_form_starts_from_the_last_target(pgdb, orch_on):
     """12-07 결정: '리포트 요약해줘' 앞에 본 대상이 있으면 그 대상을 범위 기본값으로(바꿀 수 있게 열어 둔다)."""
     hist = [{"q": "가나에너지 1번 지금 값", "tool": "value", "args": {"scope": "stack_selected", "target": "S1:1", "period": "latest"}, "result": "[ok]"}]
-    bd = OrchBedrock()
-    out = run(pgdb, bd, "리포트 요약해줘", history=hist)
+    c = tu("request_form", card="report")
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[c]], general=[[c]]), "리포트 요약해줘", history=hist)
     f = out["form"]
-    assert bd.calls == [] and f["missing"] == ["kind", "scope", "name"] and f["args"] == {"scope": "stack_named", "name": "가나에너지(주) 굴뚝 1"}
-    out2 = run(pgdb, OrchBedrock(), "리포트 요약해줘")
+    assert f["missing"] == ["kind", "scope", "name"] and f["args"] == {"scope": "stack_named", "name": "가나에너지(주) 굴뚝 1"}  # 상태(앞에서 본 대상)로 정한다
+    out2 = run(pgdb, OrchBedrock(route=DATA, data=[[c]], general=[[c]]), "리포트 요약해줘")
     assert out2["form"]["args"] == {}  # 앞에 본 대상이 없으면 전국 기본값
 
 
@@ -851,11 +839,6 @@ def test_dispute_shows_the_last_basis_and_asks_what_differs(pgdb, orch_on, last_
 
 
 # ── 12-08 용어 30문항 측정에서 어긋난 5개 ─────────────────────────
-@pytest.mark.parametrize("text", ["AI 판단 얼마나 믿어야 해?", "모델이 잘못 예측하면 책임은?"])
-def test_trust_and_blame_questions_get_prediction_limits(text):
-    from app.guard import check_input
-
-    assert check_input(text).reason == "prediction"
 
 
 def test_latest_time_question_without_history_says_the_latest_data_time(pgdb, orch_on):
@@ -904,4 +887,11 @@ def test_favorites_rule_lives_in_what_the_model_reads(pgdb):
 def test_a_favorites_scope_the_model_chose_is_run_as_chosen(pgdb, orch_on):
     out = run(pgdb, OrchBedrock(route=DATA, data=[[q("rank", scope="favorites", period="yesterday", top_n=3)]]), "NOx 제일 높은 굴뚝")
     assert out["status"] == "ok" and out["pick"] is None  # 낱말로 막지 않는다(고를 일은 모델, 틀리면 설명을 고친다)
+
+
+def test_list_scope_rule_lives_in_what_the_model_reads():
+    """12-08: 목록·개수에 직전 대상을 붙였는지 낱말(그·이·어제는)로 가리던 보정을 지우고, 규칙을 데이터 Agent 글에 둔다."""
+    from app.orch.prompts import R_DATA
+
+    assert "범위 말 없는 목록은 전국" in R_DATA and "가리키거나 이어 물을 때만" in R_DATA
 

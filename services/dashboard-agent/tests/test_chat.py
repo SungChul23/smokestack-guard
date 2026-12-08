@@ -161,8 +161,10 @@ def test_model_text_is_never_shown_even_when_it_copies_the_system_prompt(pgdb):
 
 
 def test_refusal_text_is_shown_when_no_tool_fits(pgdb):
+    from app.chat import CANNOT_TEXT
+
     out = run(pgdb, FakeBedrock(say("굴뚝 측정값과 대기 법령만 도와드릴 수 있습니다.")), "주식 추천해줘")
-    assert out["status"] == "refused" and out["text"].startswith("굴뚝 측정값")
+    assert out["status"] == "refused" and out["text"] == CANNOT_TEXT["unclear"]  # 12-08: 모델 글의 낱말로 범위 밖을 가리지 않는다(범위 밖은 cannot why)
 
 
 def test_tool_calls_are_cut_at_five_and_repeats_are_not_rerun(pgdb):

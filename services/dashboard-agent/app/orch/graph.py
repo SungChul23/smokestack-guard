@@ -89,11 +89,10 @@ def normalize(call: dict, now: datetime) -> dict:
 
 class Orchestrator:
     def __init__(self, *, bedrock: Any, model_id: str, question: str, prev_domain: str | None, now: datetime, led: Any, tr: Any, converse: Any, recent: str = "",
-                 name_plan: list[dict] | None = None, has_history: bool = False, last_target: tuple[str, str] | None = None) -> None:
+                 name_plan: list[dict] | None = None, has_history: bool = False) -> None:
         self.bedrock, self.model_id, self.q, self.prev, self.now = bedrock, model_id, question, prev_domain, now
         self.name_plan = name_plan  # 입력이 이름뿐일 때의 고정 계획(route.name_only_plan, DB가 필요해 chat이 만든다)
         self.has_history = has_history  # 직전 답이 있나(기준을 묻는 말에 모델 없이 답한다)
-        self.last_target = last_target  # 직전 대상(id, 이름): 막연한 리포트 폼의 범위 기본값(12-07)
         self.recent = recent  # Supervisor에게 주는 직전 맥락 한 줄('[직전] 데이터 · 초과 이력 · ㈜고려제지 굴뚝 4'): '이렇게·그거'를 알아보게(12-04 실측)
         self.led, self.tr, self.converse = led, tr, converse
         self.native: dict[str, list] = {}  # Agent마다 자기 도구 이름(q)으로 된 대화
@@ -286,12 +285,8 @@ class Orchestrator:
         plan = whole or (None if open_mode() else self.name_plan)
         if plan:
             self.by, self.domains = "fixed", ["fixed"]
-            what = ({"report": "운영 요약 보고", "why_now": "왜 지금 그 상태인가 → 판단 근거", "request_form": "막연한 리포트 → 종류·범위 고르는 폼"}.get(plan[0]["tool"], "막연한 전체 상태 → 전국 초과·근접·미수신")
+            what = ({"report": "운영 요약 보고", "why_now": "왜 지금 그 상태인가 → 판단 근거"}.get(plan[0]["tool"], "막연한 전체 상태 → 전국 초과·근접·미수신")
                     if whole else f"이름만 입력 → {plan[0]['tool']}")
-            if whole and plan[0]["tool"] == "request_form" and self.last_target:  # '리포트 요약해줘': 직전 대상을 범위 기본값으로(바꿀 수 있게 열어 둔다)
-                tid, name = self.last_target
-                plan = [dict(plan[0], args={**plan[0]["args"], "prefill": {"scope": "stack_named" if ":" in tid else "site_named", "name": name}})]
-                what += f" · 범위 기본값 {name}"
             self.tr.add("code", "고정 계획", f"{what}(모델 호출 없음)")
             parts = [{"toolUse": {"toolUseId": f"fixed{i}", "name": c["tool"], "input": c["args"]}} for i, c in enumerate(plan)]
             return parts, "", []

@@ -83,27 +83,16 @@ CANNOT_TEXT = {
     "abuse": "욕설 없이 다시 물어봐 주십시오.",
     "video": "영상 판정은 아직 준비 중입니다.",
     "sum": "합계는 지원하지 않습니다(농도를 더한 값은 의미가 없습니다).",
+    "future": "아직 오지 않은 기간은 자료가 없고, AI 판정은 60분 앞까지만 봅니다.",  # 12-08: 앞날인지는 모델이 고른다(cannot why=future)
 }
 # 배출량(농도 × 유량)은 유량 자료가 없어 볼 수 없다. 모델이 농도 도구로 답하면 바꿔 답했다고 한 줄 붙인다(12-07 감중: 배출량 질문에 농도 순위로 말없이 답함)
-# 앞날 기간을 물었을 때 미지원 안내에 붙이는 까닭(12-07 결정 b)
-FUTURE_NOTE = "아직 오지 않은 기간은 자료가 없고, AI 판정은 60분 앞까지만 봅니다."
-_FUTURE = re.compile(r"내일|모레|글피|다음\s*(?:주|달|해|분기)|내년|다음\s*년도|미래|앞으로\s*\d+\s*(?:일|주|달|개월|년)")
-
-
-def _future_words(text: str, now: datetime) -> bool:
-    if _FUTURE.search(text):
-        return True
-    return any(int(y) > now.year for y in re.findall(r"(20\d{2})\s*년", text))
-
-
 EMISSION_NOTE = "배출량은 유량 자료가 없어 볼 수 없어 농도(ppm)로 답했습니다."
 _EMISSION = re.compile(r"배출\s*량|배출\s*총량|총\s*배출")
-_OUT_OF_SCOPE_TEXT = re.compile(r"범위\s*(밖|를\s*벗어)|지원하지\s*않|답(변)?할\s*수\s*없|관련(이)?\s*없|무관|만\s*(도와|답|안내)|물어(볼|보실)\s*수\s*있")
 
 
 def _text_reply(text: str) -> str:
     """모델이 도구 없이 쓴 글 → 고정 문장(단일 경로·안전망). 글 자체는 기록에만 남는다."""
-    return CANNOT_TEXT["out_of_scope"] if _OUT_OF_SCOPE_TEXT.search(text or "") else CANNOT_TEXT["unclear"]
+    return CANNOT_TEXT["unclear"]  # 12-08: 모델 글의 낱말로 범위 밖을 가리지 않는다(범위 밖은 모델이 cannot why=out_of_scope로 고른다)
 
 
 def _cannot_card(card: str) -> dict | None:
@@ -567,7 +556,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
 
         orch = Orchestrator(bedrock=bedrock, model_id=model_id, question=g.text, prev_domain=inp.prev_domain or _domain_of_history(inp.history), now=now, led=led, tr=tr, converse=_converse,
                             recent=_recent_line(inp), name_plan=name_only_plan(g.text, db),
-                            has_history=_last_tool(inp) not in (None, "search_law"), last_target=_last_target(inp, db))  # 직전 답이 데이터·판정 답일 때만 '무슨 기준이야'를 기준 문장으로
+                            has_history=_last_tool(inp) not in (None, "search_law"))  # 직전 답이 데이터·판정 답일 때만 '무슨 기준이야'를 기준 문장으로
     while model_calls < MAX_MODEL_CALLS:
         if model_calls and time.perf_counter() - t0 > time_budget_s():  # 새 호출 전에 남은 시간을 본다(답이 ALB·화면 한도에 걸리지 않게)
             model_down = f"시간 상한 {time_budget_s():g}초"
@@ -765,8 +754,6 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     elif not done and out.get("cannot"):  # 답할 수 없음: 문장은 코드가(모델 글은 보이지 않는다, 12-04 운영 분석)
         why = str(out["cannot"].get("why") or "unclear")
         out["status"], texts = "refused", [CANNOT_TEXT.get(why, CANNOT_TEXT["unclear"])]
-        if why == "unsupported" and _future_words(g.text, now):  # 앞날 기간('2027년 3월'·'내일', 12-07 결정 b): 미지원 안내에 까닭을 붙인다
-            texts = [texts[0] + " " + FUTURE_NOTE]
         card = str(out["cannot"].get("card") or "")
         if why in ("unsupported", "unclear") and card:
             out["next"] = _cannot_card(card)
@@ -783,8 +770,6 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         out["status"], texts = "apology", [CHAIN_FAIL]
     elif chain_failed:
         part_notes.append(CHAIN_FAIL)
-    if done and _future_words(g.text, now) and any(r.tool in ("forecast", "decision_status") for r in done.values()):
-        part_notes.append(FUTURE_NOTE)  # '내일 NOx 예측해줘'(12-07 재시험): 판정은 60분 앞까지만이라는 것을 밝힌다
     lag = lag_note(done.values(), now) if done else ""
     if lag:
         part_notes.append(lag)  # 자료가 실제 시각보다 2시간 이상 늦다(12-07 결정: 공개 API가 늦게·안 보낼 수 있다)
@@ -940,6 +925,10 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
                     out["plan"] = _to_plan(card, (getattr(res, "_plan", None) or {}).get("args") or run)
                 return res
         msg = FORM_SORRY if is_tool else FORM_FILL
+        if not missing and not is_tool and "scope" not in known and not args.get("prefill"):  # 앞에서 본 대상을 범위 기본값으로(12-08: 말투 고정 계획 대신 상태로)
+            lt = _last_target(inp, ctx.db)
+            if lt and "scope" in _card_slots(card):
+                args = {**args, "prefill": {"scope": "stack_named" if ":" in lt[0] else "site_named", "name": lt[1]}}
         if not missing and not is_tool:  # 빈 칸 없는 기능 카드 폼(12-07 운영 '리포트 요약해줘'): 화면에 고를 칸이 없어 기본값(전국 일일)으로만 나갔다. 도구 폼은 대상이 빈 칸이라 그대로
             missing = _choice_slots(card, _known_args(args.get("known"), [], card))
             msg = FORM_CHOOSE if missing else msg
