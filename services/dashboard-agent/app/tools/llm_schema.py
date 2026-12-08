@@ -107,7 +107,8 @@ _ARG_OVERRIDES: dict[str, dict[str, dict[str, Any]]] = {
 _SCOPES_BY_TOOL = {"decision_status": ["stack_named", "site_named"],
                    "limit_status": ["stack_named", "site_named", "sites_named", "region", "national", "favorites"],  # 기준 대비 현황: 굴뚝 하나도 여러 곳도(12-06)
                    "empty_cells": ["stack_named", "site_named", "sites_named", "region", "national", "favorites"],  # 빈 칸 현황: 굴뚝 하나도 여러 곳도(12-06)
-                   "site_view": ["site_named", "sites_named"],  # 여러 사업장 굴뚝들을 한 표로('모든 하이닉스 굴뚝들', 12-06 결정)
+                   "site_view": ["site_named", "sites_named"],
+                   "trend": ["stack_named", "site_named"],  # 굴뚝 하나, 또는 사업장 하나면 굴뚝별 추이(12-08 C-1)  # 여러 사업장 굴뚝들을 한 표로('모든 하이닉스 굴뚝들', 12-06 결정)
                    # 굴뚝 하나도 되는 범위 도구(12-05 측정: 굴뚝 이름에 사업장 범위를 줘서 사업장 굴뚝을 합침)
                    **{t: ["stack_named", "national", "region", "favorites", "site_named", "sites_named"] for t in ("hour_pattern", "excluded", "exceed_history", "surge")}}
 
@@ -131,7 +132,7 @@ TOOL_DOCS: dict[str, str] = {
     "site_view": "사업장의 굴뚝 전부를 한 표로 나란히 본다(이름이 여러 사업장이면 scope=sites_named로 그 사업장들을 함께. '이 사업장 굴뚝 전부·목록·전체 굴뚝의 값', **'○○ 굴뚝들 비교'**). 사업장 이름만 있고 굴뚝을 둘로 정하지 않은 비교는 비교 카드(compare)가 아니라 이 도구다. 사업장 이름이 있으면 find가 아니라 이것을 쓴다. 굴뚝들의 **판정·단계**를 물으면 decision_status(scope=site_named)다.",
     "gaps": "**굴뚝 하나**의 값이 비어 있는(결측) 시간 구간과 그 원인 상태(점검·교정·미수신 등). '왜 값이 없어', '언제부터 비었어'. 여러 굴뚝 중 안 들어온 곳을 찾는 질문은 reception, 마지막으로 정상 값이 온 시각만은 last_ok, 상태 코드 뜻은 status_help다.",
     "reception": "수신 현황: **여러 굴뚝**(전국·지역·즐겨찾기·사업장) 중 값이 안 들어온 굴뚝 목록 또는 굴뚝별 수신률. '오늘 값이 안 들어온 굴뚝은?'처럼 굴뚝을 하나로 정하지 않은 질문은 이 도구다. '지금'이면 period=latest를 넣는다.",
-    "trend": "굴뚝 하나의 **지나간** 시간에 따른 흐름(추이·그래프·변화·시계열). '추이', '그래프', '흐름', '어떻게 변했어'일 때. 숫자 하나를 물으면 value. 앞으로 오를지·곧 넘을지는 forecast다.",
+    "trend": "굴뚝 하나(또는 사업장 하나면 굴뚝별)의 **지나간** 시간에 따른 흐름(추이·그래프·변화·시계열). '추이', '그래프', '흐름', '어떻게 변했어'일 때. 숫자 하나를 물으면 value. 앞으로 오를지·곧 넘을지는 forecast다.",
     "last_ok": "굴뚝 하나가 마지막으로 정상 값을 보낸 시각. view=first면 자료가 언제부터 있나(처음 들어온 시각).",
     "surge": "급등: 최근 N시간 안에 기준 대비 %가 30분 전·1시간 전보다 1.5배 이상 오른 굴뚝('급등', '갑자기 오른', '튄', '치솟은'). 그 칸이 기준의 70% 이하면 보지 않는다. 굴뚝 하나·사업장·지역·전국.",
     "hour_pattern": "시간대별 패턴: 기간 안 정상 값을 0~23시별로 평균('주로 몇 시에 높아', '시간대별 평균'). 굴뚝 하나·사업장·지역·전국.",

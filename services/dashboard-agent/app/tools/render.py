@@ -449,7 +449,10 @@ def render(r: ToolResult) -> str:
         if r.status == "ok":
             lines.append(f"굴뚝 {s['n_stacks']}곳의 정상 수신률은 {_n(s['rate_all_pct'], 1)}%입니다. (표 {s['n_listed']}곳)")
     elif r.tool == "trend":
-        if r.rows:
+        if r.rows and s.get("top_stack"):  # 사업장 굴뚝별 추이(12-08 C-1)
+            more = f", 표에는 {s['n_listed']}개" if s.get("n_listed") != s.get("n_stacks") else ""
+            lines.append(f"굴뚝 {s['n_stacks']}개{more} 중 기간에 가장 높았던 곳은 {s['top_stack']}(기준 대비 최고 {_n(s['max_ratio_pct'], 1)}%)입니다. (시각 {s['n_points']}개)")
+        elif r.rows:
             head = _trend_head(r) or "정상 값이 있는 점이 없습니다."
             lines.append(f"{head} (점 {s['n_points']}개)")
     elif r.tool == "last_ok":

@@ -316,6 +316,11 @@ def _card_reception(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_trend(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    if scope.kind == "site" and scope.site_ids and len(site_screen_codes(ctx.db, scope.site_ids[0])) == 1:  # 굴뚝 하나뿐인 사업장은 그 굴뚝 추이(대상 기록도 굴뚝으로)
+        one = _stack_of_site(ctx.db, "trend", scope.site_ids[0], scope.label, None)
+        if isinstance(one, ToolResult):
+            return one
+        scope = one
     return q.trend(ctx.db, scope, _item(a), _period(ctx, a, "h24"), str(a.get("grain") or "hour"), _asof(ctx))
 
 
@@ -563,7 +568,7 @@ HANDLERS: dict[str, Handler] = {
     "site_view": _h(_card_site_view, "site", "pollutant", "period", "measure", "date_from", "date_to", "time_from", "time_to"),
     "gaps": _h(_card_gaps, "stack", "pollutant", "period", "date"),
     "reception": _h(_card_reception, "any", "pollutant", "period", "view", "date_from", "date_to", "time_from", "time_to"),
-    "trend": _h(_card_trend, "stack", "pollutant", "period", "date", "grain", "date_from", "date_to", "time_from", "time_to"),
+    "trend": _h(_card_trend, "site", "pollutant", "period", "date", "grain", "date_from", "date_to", "time_from", "time_to"),
     "last_ok": _h(_card_last_ok, "stack", "pollutant", "view"),
     "limit_status": _h(_card_limit_status, "any", "pollutant", "period", "date", "look", "condition", "threshold", "since", "date_from", "date_to", "time_from", "time_to", "at_least", "grade", "or_above"),
     "empty_cells": _h(_card_empty_cells, "any", "pollutant", "period", "date", "focus", "top_n", "date_from", "date_to", "time_from", "time_to"),

@@ -789,10 +789,51 @@ def reception(db: Db, scope: Scope, item: str, period: Period, view: str, as_of:
 GRAINS = {"slot": None, "hour": "hour", "day": "day"}
 
 
+SITE_TREND_MAX = 10  # 사업장 추이에 넣는 굴뚝 수(기간 중 최고 비율 높은 순)
+
+
+def site_trend(db: Db, scope: Scope, item: str, period: Period, grain: str, as_of: datetime | None) -> ToolResult:
+    """사업장 하나의 굴뚝별 추이(12-08 C-1, 튜토리얼 예시 '○○ 사업장 오늘 추세'): 시각 × 굴뚝 표, 칸은 그 단위 안 기준 대비 % 최대."""
+    unit = GRAINS[grain]
+    stacks = db.query("SELECT s.stack_key, s.stack_code FROM ref.v_stack s WHERE s.site_id = %s ORDER BY s.stack_code", [scope.site_ids[0]])
+    keys = [x["stack_key"] for x in stacks]
+    bucket = "v.measured_at" if unit is None else f"date_trunc('{unit}', v.measured_at)"  # 허용 목록 값만 SQL에 들어간다
+    pts = db.query(
+        f"""SELECT v.stack_key, {bucket} AS t, max(v.ratio_pct) AS ratio FROM obs.v_valid_measurement v
+            WHERE v.stack_key = ANY(%s) AND v.item = %s AND v.measured_at >= %s AND v.measured_at < %s GROUP BY 1, 2 ORDER BY 2""",
+        [keys, item, period.start, period.end],
+    ) if keys else []
+    peak: dict[str, float] = {}
+    for r in pts:
+        if r["ratio"] is not None:
+            peak[r["stack_key"]] = max(peak.get(r["stack_key"], 0.0), float(r["ratio"]))
+    code = {x["stack_key"]: x["stack_code"] for x in stacks}
+    shown = sorted(peak, key=lambda k: -peak[k])[:SITE_TREND_MAX]
+    by_t: dict[datetime, dict] = {}
+    for r in pts:
+        if r["stack_key"] in shown:
+            by_t.setdefault(r["t"], {"t": r["t"]})[f"s_{code[r['stack_key']]}"] = _round(r["ratio"], 1)
+    rows = [by_t[t] for t in sorted(by_t)]
+    ordered = sorted(shown, key=lambda k: str(code[k]))
+    names = {"slot": "30분", "hour": "1시간", "day": "하루"}
+    cols = [col("t", "시각"), *[col(f"s_{code[k]}", f"굴뚝 {code[k]} 기준 대비" + ("" if grain == "slot" else "(그 안 최대)"), "%") for k in ordered]]
+    top = max(shown, key=lambda k: peak[k]) if shown else None
+    summary = {"grain": grain, "n_points": len(rows), "n_stacks": len(stacks), "n_listed": len(shown),
+               "max_ratio_pct": _round(peak[top], 1) if top else None, "top_stack": f"굴뚝 {code[top]}" if top else None}
+    res = ToolResult("trend", "ok" if rows else "empty", f"{scope.label} {ITEM_LABEL[item]} 굴뚝별 {names[grain]} 추이", cols, rows, summary, _meta(item, period, as_of))
+    if not rows:
+        res.notices.append("이 기간에는 그릴 관측이 없습니다.")
+    elif len(peak) > SITE_TREND_MAX:
+        res.notices.append(f"굴뚝 {len(peak)}개 중 기간 중 비율이 높은 {SITE_TREND_MAX}개만 넣었습니다.")
+    return res
+
+
 def trend(db: Db, scope: Scope, item: str, period: Period, grain: str, as_of: datetime | None) -> ToolResult:
     _check_item(item)
+    if scope.kind == "site" and scope.site_ids and grain in GRAINS:  # 사업장: 굴뚝별 추이(12-08 C-1)
+        return site_trend(db, scope, item, period, grain, as_of)
     if scope.kind != "stack" or grain not in GRAINS:
-        raise ValueError("굴뚝 하나와 단위를 정해야 합니다.")
+        raise ValueError("굴뚝 하나(또는 사업장 하나)와 단위를 정해야 합니다.")
     p = [scope.stack_key, item, period.start, period.end]
     if GRAINS[grain] is None:
         pts = db.query(

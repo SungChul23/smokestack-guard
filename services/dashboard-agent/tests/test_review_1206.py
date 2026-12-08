@@ -77,10 +77,8 @@ def test_card_plans_still_go_through_the_catalog(pgdb):
 def test_trend_site_candidate_click_too(pgdb, orch_on):
     c = q("trend", scope="site_named", name="가나")
     out = run(pgdb, OrchBedrock(route=DATA, data=[[c], [c]]), "가나 굴뚝 추이")
-    res, plan = _click(pgdb, out["pick"]["plan"], "S1")
-    assert res.status == "needs_input"
-    res, _ = _click(pgdb, plan, "S1:2")
-    assert res.status == "ok"
+    res, _plan = _click(pgdb, out["pick"]["plan"], "S1")
+    assert res.status == "ok" and "굴뚝별" in res.title  # 12-08 C-1: 사업장을 고르면 굴뚝을 또 묻지 않고 굴뚝별 추이
 
 
 def test_one_stack_forecast_becomes_decision_status(pgdb, orch_on):
@@ -879,3 +877,17 @@ def test_surge_from_zero_has_no_multiple_but_a_pp_change():
     assert len(got) == 1 and got[0]["times"] is None and got[0]["delta_pp"] == 200
     missing, t1 = _series(None, 200)
     assert _jumps(missing, t1)[0] == []
+
+
+def test_site_trend_puts_each_stack_in_its_own_column(pgdb):
+    """12-08 C-1(튜토리얼 예시 '○○ 사업장 오늘 추세'): 사업장이면 시각 × 굴뚝 표(그 단위 안 기준 대비 최대)."""
+    from app.tools.plan_call import Ctx, run_tool
+
+    r = run_tool("trend", {"scope": "site_named", "name": "가나에너지", "period": "h24", "grain": "hour"}, Ctx(pgdb, NOW, []))
+    assert r.status == "ok" and r.title.endswith("굴뚝별 1시간 추이")
+    labels = [c["label"] for c in r.columns]
+    assert labels[0] == "시각" and "굴뚝 1 기준 대비(그 안 최대)" in labels and "굴뚝 2 기준 대비(그 안 최대)" in labels
+    assert r.summary["n_stacks"] == 2 and r.summary["top_stack"] in ("굴뚝 1", "굴뚝 2")
+    from app.tools.render import render
+
+    assert "굴뚝 2개 중 기간에 가장 높았던 곳은" in render(r) and "정상 값이 있는 점이 없습니다" not in render(r)
