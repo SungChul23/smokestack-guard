@@ -179,7 +179,7 @@ CALCS: list[tuple[str, str, str]] = [
         # 전체 관측 진입 대비 탐지율: 상태 이상·이력 부족으로 모델이 못 본 진입까지 분모에 넣는다(재현율과 따로 유지)
         ("coverage", f"caught_all_{it}",
          f"sumIf({{n_caught}}, {{item}} = '{it}') / nullIf(sumIf({{n_entered}}, {{item}} = '{it}'), 0)"),
-        # 판정 규칙 v2(#123): 실제 판정에 나간 AI 사전 경고(rule = model_entry). 사례 뷰에는 채점된 행(잡음·헛경보)만 있다
+        # 판정 규칙 v2(#123): 실제 판정에 나간 AI 사전 예측(rule = model_entry). 사례 뷰에는 채점된 행(잡음·헛경보)만 있다
         ("cases", f"ai_alerts_{it}",
          f"countIf({{stack_key}}, {{rule}} = 'model_entry' AND {{item}} = '{it}')"),
         ("cases", f"ai_hit_{it}",
@@ -604,10 +604,10 @@ def e_model() -> dict:
         for it in ITEMS:
             name = it.upper().replace("X", "x")
             out += [
-                (kpi(f"e-k-ai-{it}", f"{name} AI 사전 경고 (채점됨)",
+                (kpi(f"e-k-ai-{it}", f"{name} AI 사전 예측 (채점됨)",
                      num(f"e-k-ai-{it}-v", "cases", f"ai_alerts_{it}"),
-                     sub="판정에 나간 AI 경고(규칙 model_entry) · 규칙 v2부터"), 9),
-                (kpi(f"e-k-aihit-{it}", f"{name} AI 사전 경고 적중률",
+                     sub="판정에 나간 AI 사전 예측 경고(규칙 model_entry) · 규칙 v2부터"), 9),
+                (kpi(f"e-k-aihit-{it}", f"{name} AI 사전 예측 적중률",
                      num(f"e-k-aihit-{it}-v", "cases", f"ai_hit_{it}", fmt="pct", places=1),
                      sub="그중 60분 안에 실제 90% 진입 · 모델 필터와 무관"), 9),
             ]
@@ -688,7 +688,7 @@ def e_model() -> dict:
         [("재현율", "실제로 60분 안에 진입한 굴뚝 중 미리 경고한 비율 (+30·+60분 칸 중 하나라도 ≥ 90%)", "(안) ≥ 60%"),
          ("정밀도", "경고 중 실제로 진입한 비율", "(안) ≥ 20%"),
          ("회차당 헛경보", "30분 회차 하나에 울린 틀린 경고 수", "(안) ≤ 20")],
-        note="(안)은 E가 확정하기 전 제안값. 답지(+30·+60분 값)가 아직 없는 행은 채점 불가로 따로 센다. KPI 카드는 윗줄 NOx, 아랫줄 SOx, 셋째 줄은 판정 규칙 v2(2026-12-07~)의 AI 사전 경고. SOx는 진입이 드물어 한두 건에도 크게 흔들린다.",
+        note="(안)은 E가 확정하기 전 제안값. 답지(+30·+60분 값)가 아직 없는 행은 채점 불가로 따로 센다. KPI 카드는 윗줄 NOx, 아랫줄 SOx, 셋째 줄은 판정 규칙 v2(2026-12-07~)의 AI 사전 예측(경고 단계 중 rule = model_entry). SOx는 진입이 드물어 한두 건에도 크게 흔들린다.",
     )
     layout = [cards("nox"), cards("sox"), ai_cards(), [(summary, 36)], [(per_run, 24), (trend, 12)],
               [(reg, 36)], [(coverage, 36)], [(cases, 36)]]
