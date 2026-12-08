@@ -72,7 +72,7 @@ Accept-Encoding: gzip
 | `measured_at` | string | 이 판정의 기준 시각(KST). 물질마다 다를 수 있다 |
 | `ratio_pct` | number \| null | 지금 비율(기준 대비 %) |
 | `stage` | string | `정상`·`주의`·`경고`·`위험`·`초과`·`판단 보류` |
-| `rule` | string | 판정 규칙 이름. `model_entry` = AI 사전 경고 |
+| `rule` | string | 판정 규칙 이름. `model_entry` = AI 사전 예측 |
 | `entry_prob_60m` | number \| null | 60분 안 위험선(90%) 진입 확률 0~1 |
 | `threshold` | number \| null | 그 분류 모델의 임계값 |
 | `pred_ratio_60m` | number \| null | 60분 뒤 예상 비율(%). **NOx·SOx 같은 뜻, 참고값(판정에 쓰지 않음)**. 변화량은 화면이 `pred − ratio`로 |
