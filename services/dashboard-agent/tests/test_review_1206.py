@@ -684,12 +684,14 @@ def test_favorites_question_goes_to_data():
     assert code_route("내 즐겨찾기 사업장 상태 알려줘", None) == (["data"], "code")  # 12-07 재시험: 범위 밖
 
 
-@pytest.mark.parametrize("text", ["초과랑 위험은 뭐가 달라?", "경고 단계가 뭐야", "판단 보류가 뭐야", "주의는 몇 %야"])
+@pytest.mark.parametrize("text", ["초과랑 위험은 뭐가 달라?", "경고 단계가 뭐야", "판단 보류가 뭐야", "주의는 몇 %야",
+                                  "주의 경고 위험 초과는 어떻게 나눈거야?", "단계 기준 알려줘"])  # 12-08
 def test_stage_words_get_the_fixed_definition(text):
     from app.guard import SMALLTALK_REPLIES, check_input
 
     g = check_input(text)  # 12-07 재시험: 상태 코드 폼
-    assert (g.action, g.reason) == ("SMALLTALK", "stages") and "90% 이상이면 위험" in SMALLTALK_REPLIES["stages"]
+    reply = SMALLTALK_REPLIES["stages"]
+    assert (g.action, g.reason) == ("SMALLTALK", "stages") and "80% 이상 90% 미만은 경고" in reply and "85%는 경고" in reply and "AI 사전 예측" in reply
 
 
 @pytest.mark.parametrize("text", ["지금 경고 단계(80%) 이상인 굴뚝은 전국에 몇 곳이야?", "위험한 곳 알려줘", "가나에너지 굴뚝 1 지금 단계가 뭐야"])
