@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any, TypedDict
 
 from app.orch.prompts import AGENTS, INTERMEDIATE, JUDGE_ALIASES, R_SUP, ROUTE, SPECS
-from app.orch.route import basis_ask, code_route, fixed_plan
+from app.orch.route import code_route, fixed_plan
 from app.tools.llm_schema import tool_schema
 
 MAX_AGENTS = 3
@@ -277,10 +277,6 @@ class Orchestrator:
     def _first(self, user_msg: dict) -> tuple[list[dict], str, list[str]]:
         from app.orch import open_mode
 
-        if not open_mode() and self.has_history and basis_ask(self.q):  # '몇 시간 기준이야?': 직전 답의 기준 문장(모델 없이, 12-07)
-            self.by, self.domains = "fixed", ["fixed"]
-            self.tr.add("code", "고정 계획", "직전 답의 기준을 물음 → 기준 문장(모델 호출 없음)")
-            return [{"toolUse": {"toolUseId": "basis0", "name": "last_basis", "input": {}}}], "", []
         whole = None if open_mode() else fixed_plan(self.q)
         plan = whole or (None if open_mode() else self.name_plan)
         if plan:

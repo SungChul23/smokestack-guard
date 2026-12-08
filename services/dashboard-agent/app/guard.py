@@ -82,13 +82,8 @@ def _only_courtesy(t: str) -> bool:
 _WHO = re.compile(r"^(?:(?:너|넌|니|너는|당신|당신은|그쪽|그쪽은|모키|모키는|모키야)\s*)?(?:(?:누구|뭐|정체가?\s*뭐|무엇)(?:이)?(?:야|니|세요|예요|에요|인가요?|임|지|냐|입니까)"
                   r"|(?:이름|네\s*이름|니\s*이름)\s*(?:이|은)?\s*(?:뭐|무엇)(?:야|니|예요|에요|임|입니까)?|모키)\s*[?？!.~]*$")
 _INTRO = re.compile(r"^.{0,10}자기\s*소개.{0,10}$")
-# 단계 용어를 묻는 말: 단계 낱말 + 뜻·차이·기준을 묻는 말, 목록·개수를 묻는 말은 없음('경고 단계 이상 몇 곳'은 데이터)
+# 12-08: 단계·예측 한계를 낱말로 가로채던 빠른 길(_STAGE_*·_PRED_LIMIT)을 지웠다. 그 뜻은 모델이 explain 도구로 고른다(같은 정해 둔 문장)
 _TMS_ASK = re.compile(r"^\s*(?:굴뚝\s*)?(?:TMS|티엠에스|원격\s*감시\s*체계|굴뚝\s*원격\s*감시)\s*(?:가|이|는|란|라는\s*게)?\s*(?:뭐야|뭔가요|뭐예요|뭐에요|무엇인가요|무엇|뭐지|뜻이?\s*뭐야?|설명해\s*줘)?\s*[?？!.]*\s*$", re.I)
-_STAGE_WORD = re.compile(r"위험|경고|주의|판단\s*보류|근접|단계")
-_STAGE_ASK = re.compile(r"뭐가\s*달라|차이|다른\s*점|뜻|의미|뭐야|뭔가요|무엇|기준이?\s*(?:뭐|어떻게|몇)|몇\s*%|몇\s*퍼센트|어떻게\s*(?:나뉘|정해|구분)")
-# AI 예측이 틀릴 수 있나·정확도·믿을 만한가(12-08 결정: 챗봇은 판정 결과를 전달할 뿐 모델 성능은 다루지 않는다 → 정해 둔 문장)
-_PRED_LIMIT = re.compile(r"(?:예측|ai|에이아이|모델|판정)[^.?]{0,15}?(?:틀리|틀릴|틀린다|빗나|정확도|정확해|정확한|믿을|믿어도|신뢰|성능|오차)", re.I)
-_STAGE_NOT = re.compile(r"몇\s*(?:곳|개|군데)|어디|목록|리스트|top|순위|굴뚝\s*\d|번\s*굴뚝|지금|오늘|어제|알려\s*줘\s*$", re.I)
 
 
 SMALLTALK_REPLIES = {
@@ -194,10 +189,6 @@ def check_input(text: str) -> GuardResult:
         return GuardResult("SMALLTALK", "who", t, SMALLTALK_REPLIES["who"])
     if _TMS_ASK.search(t) and re.search(r"뭐|무엇|뜻|란|설명", t):
         return GuardResult("SMALLTALK", "tms", t, SMALLTALK_REPLIES["tms"])
-    if len(t) <= 40 and _PRED_LIMIT.search(t) and not re.search(r"굴뚝\s*\d|\d+\s*번|틀렸|틀린\s*거", t):
-        return GuardResult("SMALLTALK", "prediction", t, TERMS["prediction_limits"])
-    if len(t) <= 40 and _STAGE_WORD.search(t) and _STAGE_ASK.search(t) and not _STAGE_NOT.search(t):
-        return GuardResult("SMALLTALK", "stages", t, SMALLTALK_REPLIES["stages"])
     squeezed = t.replace(" ", "").lower()
     for code, pat, reply, squeeze in _RULES:
         if pat.search(squeezed if squeeze else t):

@@ -144,12 +144,13 @@ def test_still_wrong_after_one_retry_is_an_apology(pgdb):
     assert out["status"] == "apology" and out["text"] == APOLOGY and out["results"] == []
 
 
-def test_law_question_answered_from_memory_is_an_apology_not_the_model_text(pgdb):
-    from app.chat import APOLOGY
+def test_law_question_answered_from_memory_is_not_the_model_text(pgdb):
+    """12-08: 질문 낱말로 가리지 않는다. 도구 없는 글 답은 모델 글 대신 고정 문장(다시 부르지 않음)."""
+    from app.chat import CANNOT_TEXT
 
     bd = FakeBedrock(say("표준산소농도는 산소 함량을 통일하는 개념입니다."), use(("search_law", {"query": "표준산소농도"})))
     out = run(pgdb, bd, "표준산소농도가 뭐야?")
-    assert out["text"] == APOLOGY and "개념입니다" not in out["text"] and len(bd.calls) == 1
+    assert out["text"] == CANNOT_TEXT["unclear"] and "개념입니다" not in out["text"] and len(bd.calls) == 1
 
 
 def test_model_text_is_never_shown_even_when_it_copies_the_system_prompt(pgdb):
@@ -362,13 +363,13 @@ def test_agent_ask_record_line_reaches_stdout_as_one_json_line(pgdb, capsys):
     assert len(lines) == 1 and json.loads(lines[0])["status"] == "smalltalk"
 
 
-def test_a_question_left_in_text_is_an_apology_without_another_call(pgdb):
-    from app.chat import APOLOGY
+def test_a_question_left_in_text_is_not_shown_and_not_retried(pgdb):
+    from app.chat import CANNOT_TEXT
 
     ask_again = say("혹시 어떤 굴뚝의 값을 알고 싶으신가요?")
     bd = FakeBedrock(ask_again, ask_again)
     out = run(pgdb, bd, "주식 추천해줘")
-    assert out["status"] == "apology" and out["text"] == APOLOGY and len(bd.calls) == 1  # 모델 글은 보이지 않는다
+    assert out["status"] == "refused" and out["text"] == CANNOT_TEXT["unclear"] and len(bd.calls) == 1  # 모델 글은 보이지 않는다
 
 
 def test_identical_error_sentences_are_shown_once(pgdb):
@@ -530,7 +531,7 @@ def test_model_failure_after_some_results_keeps_them_with_an_apology(pgdb, monke
 
     class FailSecond(OrchBedrock):
         def converse(self, **kw):
-            if len(self.calls) >= 1:
+            if len([c for c in self.calls if c[0] != "route"]) >= 1:  # Supervisor 호출은 세지 않는다(12-08)
                 self.calls.append(("x", kw))
                 raise TimeoutError("read timeout")
             return super().converse(**kw)
@@ -546,7 +547,7 @@ def test_time_budget_stops_new_model_calls(pgdb, monkeypatch):
     monkeypatch.setenv("AGENT_TIME_BUDGET", "0")
     bd = OrchBedrock(data=[[q("find", query="가나에너지")], [q("site_view", name="가나에너지(주)")]])
     out = run(pgdb, bd, "가나에너지 굴뚝들 지금 비교")
-    assert len(bd.calls) == 1 and out["status"] == "partial"  # find 뒤 한 번 더 고르기도 시간 상한이면 부르지 않는다
+    assert [w for w, _ in bd.calls] == ["route", "data"] and out["status"] == "partial"  # find 뒤 한 번 더 고르기도 시간 상한이면 부르지 않는다
     assert any(s["stage"] == "시간 상한" for s in out["trace"]["steps"])
 
 

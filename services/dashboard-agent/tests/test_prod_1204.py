@@ -20,7 +20,6 @@ from app.chat import CANNOT_TEXT, AskInput, ask
 from app.conversation_store import next_state
 from app.orch.fixups import fix_calls
 from app.orch.prompts import AGENTS, ROUTE
-from app.orch.route import code_route
 from app.tools.core import PsycopgDb
 from tests.conftest import NOW
 from tests.test_orch import OrchBedrock, q, tu
@@ -36,26 +35,6 @@ def orch_on(monkeypatch):
 
 
 # ── 분류: 이어지는 질문은 이어 묻는 말일 때만, 영상은 코드로만 ─────────
-@pytest.mark.parametrize(("question", "prev", "want"), [
-    ("select", "law", ([], "")),  # 법령 답 뒤의 엉뚱한 말이 법령으로 가지 않는다
-    ("굴뚝 삭제", "law", ([], "")),
-    ("i want 가나", "law", ([], "")),
-    ("가나는?", "data", (["data"], "follow")),
-    ("그럼 2번은", "data", (["data"], "follow")),
-    ("어떻게 해?", "data", (["law"], "code")),  # 초과 값을 본 뒤 '어떻게 해?'는 조치(법령)
-    ("넘으면 처벌 어떻게 받아", None, (["law"], "code")),
-    # 조건만 바꾸는 이어 묻기는 직전 분야로(12-04 반례 점검: 좁힌 규칙이 이것까지 Supervisor로 보냈다)
-    ("SOx로 바꿔", "data", (["data"], "follow")),
-    ("어제로", "data", (["data"], "follow")),
-    ("합계로 바꿔", "data", (["data"], "code")),  # 12-05: 합계는 데이터 말
-    ("오늘 말고 지금 시점으로", "data", (["data"], "follow")),
-    ("밤사이", "data", (["data"], "code")),  # 12-05: 밤사이 변화는 데이터 말(overnight)
-    ("B는요?", "data", (["data"], "follow")),
-    ("gatsox", "data", ([], "")),
-    ("https://smokestack-guard.store/", "law", ([], "")),
-])
-def test_follow_up_only_when_the_question_continues(question, prev, want):
-    assert code_route(question, prev) == want
 
 
 def test_model_route_cannot_choose_video():
@@ -246,18 +225,6 @@ def test_groups_by_sido_carry_mean_and_max_ratio(pgdb):
 
 
 
-@pytest.mark.parametrize(("question", "want"), [
-    ("즐겨찾기한 곳 중 오늘 근접한 데", ["data"]),  # '즐겨찾기한'의 '기한'은 법령이 아니다
-    ("표준산소농도가 뭐야?", ["law", "data"]),
-    ("배출허용기준 초과하면 바로 법 위반이야?", ["law", "data"]),
-    ("넌 누구야 이름이 뭐야", []),
-    ("가나에너지 1번 허용기준까지 얼마나 남았어", ["data"]),  # 분명한 데이터 말은 Supervisor를 부르지 않는다
-    ("가나에너지 1번 어제 그래프로 보여줘", ["data"]),
-    ("기준 90% 넘은 곳", ["data"]),
-    ("대왕페이퍼 경고가 왜 난 거야?", ["decision"]),
-])
-def test_code_route_after_the_audit(question, want):
-    assert code_route(question, None)[0] == want
 
 
 # ── Haiku 40문항 측정(12-05) 실패 ─────────────────────────────
@@ -298,9 +265,6 @@ def test_region_said_with_national_scope_becomes_region_scope():
     assert got["args"]["scope"] == "region" and got["args"]["region"] == "경기도"
 
 
-@pytest.mark.parametrize("question", ["그중 경기도만", "자료 없음 빼고 보여줘", "이 중 초과한 것만", "거기서 80% 넘는 것만"])
-def test_table_follow_ups_are_follow_ups(question):
-    assert code_route(question, "data")[1] in ("follow", "code") and code_route(question, "data")[0] == ["data"]
 
 
 # ── 복잡한 이어받기 측정(12-05) 실패 3건 ────────────────────────

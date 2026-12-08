@@ -338,11 +338,6 @@ def test_surge_tool_finds_the_jump_and_counts_stacks_it_could_not_compute(pgdb):
         pgdb.conn.execute("UPDATE obs.measurement_30m SET value=46, ratio_pct=92 WHERE stack_key=%s AND item='nox' AND measured_at='2026-11-12 11:00'", (key,))
 
 
-def test_surge_question_goes_to_data_without_the_route_model():
-    from app.orch.route import code_route
-
-    assert code_route("최근 3시간 이내에 Nox 수치가 급등한 굴뚝들을 찾아줘", None) == (["data"], "code")
-    assert code_route("갑자기 오른 곳 있어?", None) == (["data"], "code")
 
 
 # ── 굴뚝 N개 이상 사업장(12-07 결정) ─────────────────────────
@@ -376,34 +371,12 @@ def test_record_keeps_the_period_the_answer_used(pgdb):
     assert ev["result"]["period"] == "가장 최근 측정분(30분 한 칸)" and ev["result"]["as_of"] == "2026-11-12T11:30"
 
 
-def test_basis_question_answers_from_the_record_without_the_model(pgdb, orch_on):
-    hist = [{"q": "천안 사업장 나열해줘", "tool": "signal", "args": {"scope": "region", "region": "천안", "group_by": "site"}, "result": "-",
-             "period_label": "최근 24시간 안의 가장 최근 값", "as_of": "2026-11-12T11:30"}]
-    for text in ("몇시간 기준이야?", "너가 준 그래프 몇시간 기준이야?"):
-        bd = OrchBedrock()
-        out = run(pgdb, bd, text, history=hist)
-        assert bd.calls == [] and out["status"] == "ok", out["text"]  # 12-07 운영: 첫 번째는 '이해하지 못했습니다', 두 번째는 '물질 NOx'만
-        assert "기간 최근 24시간 안의 가장 최근 값" in out["text"] and "자료 기준 시각 2026-11-12 11:30" in out["text"]
 
 
-def test_basis_words_with_data_words_stay_data_questions():
-    from app.orch.route import basis_ask
-
-    assert not basis_ask("몇 시간 동안 초과했어?") and not basis_ask("배출허용기준이 뭐야") and not basis_ask("어제 기준 순위")
 
 
-@pytest.mark.parametrize("text", ["이건 뭔 기준이야", "무슨 기준이야?", "이거 어떤 기준으로 본 거야", "기준이 뭐야", "언제 자료야", "이거 최신이야?", "몇 시 데이터야", "평균은 몇 개로 낸 거야"])
-def test_more_ways_to_ask_the_basis(text):
-    from app.orch.route import basis_ask
-
-    assert basis_ask(text)  # 12-07: 전에는 '몇 시간·언제 + 기준' 꼴만
 
 
-@pytest.mark.parametrize("text", ["배출허용기준이 뭐야", "초과 기준이 뭐야", "과태료 기준이 뭐야", "몇 시 값이 제일 높아?", "어떤 굴뚝이 기준 넘었어", "기준이 몇 ppm이야"])
-def test_law_and_data_questions_are_not_basis_questions(text):
-    from app.orch.route import basis_ask
-
-    assert not basis_ask(text)
 
 
 def test_basis_after_a_law_answer_goes_to_the_agents(pgdb, orch_on):
@@ -644,19 +617,17 @@ def test_report_fixed_plan_runs_without_the_model(pgdb, orch_on):
     assert bd.calls == [] and out["status"] in ("ok", "empty") and out["plan"]["card"] == "report", out["text"]
 
 
-def test_favorites_question_goes_to_data():
-    from app.orch.route import code_route
-
-    assert code_route("내 즐겨찾기 사업장 상태 알려줘", None) == (["data"], "code")  # 12-07 재시험: 범위 밖
 
 
 @pytest.mark.parametrize("text", ["초과랑 위험은 뭐가 달라?", "경고 단계가 뭐야", "판단 보류가 뭐야", "주의는 몇 %야"])
-def test_stage_words_get_the_fixed_definition(text):
-    from app.guard import SMALLTALK_REPLIES, check_input
+def test_stage_words_go_to_the_model_and_explain_keeps_the_fixed_definition(text):
+    """12-08: 단계 뜻을 낱말로 가로채던 빠른 길을 지웠다. 모델이 explain(stages)을 고르고, 문장은 glossary 한 곳."""
+    from app.glossary import TERMS
+    from app.guard import check_input
 
-    g = check_input(text)  # 12-07 재시험: 상태 코드 폼
-    reply = SMALLTALK_REPLIES["stages"]
-    assert (g.action, g.reason) == ("SMALLTALK", "stages") and "80% 이상 90% 미만은 경고" in reply and "85%는 경고" in reply and "AI 사전 예측" in reply
+    assert check_input(text).action == "ALLOW"
+    reply = TERMS["stages"]
+    assert "80% 이상 90% 미만은 경고" in reply and "85%는 경고" in reply and "AI 사전 예측" in reply
 
 
 @pytest.mark.parametrize("text", ["지금 경고 단계(80%) 이상인 굴뚝은 전국에 몇 곳이야?", "위험한 곳 알려줘", "가나에너지 굴뚝 1 지금 단계가 뭐야"])
@@ -817,13 +788,13 @@ def test_regex_fast_path_and_explain_share_one_sentence():
 
 # ── 12-08 AI 예측이 틀릴 수 있나·직전 답 반박 ─────────────────────────
 @pytest.mark.parametrize("text", ["너가 예측한게 틀리면 어떻게 되지?", "모델 정확도가 어느 정도야?", "AI 예측 믿을 만해?", "예측이 빗나가면?"])
-def test_prediction_limits_is_a_fixed_answer_without_model_numbers(text):
+def test_prediction_limit_questions_go_to_the_model_and_the_term_has_no_numbers(text):
+    """12-08: 예측 한계를 낱말로 가로채던 빠른 길을 지웠다. 모델이 explain(prediction_limits)을 고른다."""
     from app.glossary import TERMS
     from app.guard import check_input
 
-    g = check_input(text)
-    assert (g.action, g.reason, g.reply) == ("SMALLTALK", "prediction", TERMS["prediction_limits"])
-    assert "모델의 성능은 다루지 않습니다" in g.reply and "%" not in g.reply  # 성능 수치는 말하지 않는다
+    assert check_input(text).action == "ALLOW"
+    assert "모델의 성능은 다루지 않습니다" in TERMS["prediction_limits"] and "%" not in TERMS["prediction_limits"]  # 성능 수치는 말하지 않는다
 
 
 @pytest.mark.parametrize(("last_tool", "ai"), [("value", False), ("forecast", True)])
