@@ -19,3 +19,9 @@ variable "ivs_budget_usd" {
   type        = number
   default     = 50
 }
+
+variable "smoke_live_user_names" {
+  description = "본인 IAM 사용자로 연기 라이브를 콘솔에서 보고 로컬에서 시험할 사용자 이름 (비밀 아님). 그룹 tms-smoke-live-users"
+  type        = list(string)
+  default     = ["de-ai-08"]
+}
