@@ -905,3 +905,34 @@ def test_regex_fast_path_and_explain_share_one_sentence():
     from app.orch.prompts import AGENTS
 
     assert all(any(t["toolSpec"]["name"] == "explain" for t in tools) for _, tools in AGENTS.values())
+
+
+# ── 12-08 AI 예측이 틀릴 수 있나·직전 답 반박 ─────────────────────────
+@pytest.mark.parametrize("text", ["너가 예측한게 틀리면 어떻게 되지?", "모델 정확도가 어느 정도야?", "AI 예측 믿을 만해?", "예측이 빗나가면?"])
+def test_prediction_limits_is_a_fixed_answer_without_model_numbers(text):
+    from app.glossary import TERMS
+    from app.guard import check_input
+
+    g = check_input(text)
+    assert (g.action, g.reason, g.reply) == ("SMALLTALK", "prediction", TERMS["prediction_limits"])
+    assert "모델의 성능은 다루지 않습니다" in g.reply and "%" not in g.reply  # 성능 수치는 말하지 않는다
+
+
+@pytest.mark.parametrize(("last_tool", "ai"), [("value", False), ("forecast", True)])
+def test_dispute_shows_the_last_basis_and_asks_what_differs(pgdb, orch_on, last_tool, ai):
+    from app.chat import DISPUTE_NOTE
+    from app.glossary import TERMS
+
+    hist = [{"q": "이전 질문", "tool": last_tool, "args": {"scope": "national", "period": "latest", "pollutant": "nox"}, "result": "[ok]"}]
+    bd = OrchBedrock()
+    out = run(pgdb, bd, "아니 너가 말한거 틀렸잖아", history=hist)
+    assert bd.calls == [] and out["status"] == "ok" and DISPUTE_NOTE in out["text"]
+    assert (TERMS["prediction_limits"] in out["text"]) is ai
+
+
+def test_dispute_without_history_and_stack_prediction_questions_go_on():
+    from app.guard import check_input
+    from app.orch.route import dispute_ask
+
+    assert dispute_ask("아니 너가 말한거 틀렸잖아") and not dispute_ask("초과하면 처분이 잘못된 거야?")
+    assert check_input("가나에너지 1번 예측 맞아?").reason != "prediction"  # 굴뚝을 말하면 그 굴뚝 판정으로

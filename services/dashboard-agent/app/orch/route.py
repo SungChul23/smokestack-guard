@@ -48,6 +48,15 @@ _CALC_ASK = re.compile(r"(?:몇\s*(?:개|건|칸)\s*으?로|어떻게)\s*(?:계�
 _LAW_NOUN = re.compile(r"허용|배출\s*기준|법|규정|과태료|위반|의무|시행|처분")
 
 
+# 직전 답에 대한 반박('틀렸잖아·아닌데·잘못 나왔어', 12-08 결정): 모델 없이 직전 답의 기준을 다시 보이고 어디가 다른지 묻는다
+_DISPUTE = re.compile(r"틀렸|틀린\s*(?:거|것|듯|데|게)|틀리잖|아닌데|아니잖|잘못\s*(?:됐|된|나왔|말|알려|본)|이상한데|말이\s*안\s*(?:돼|되)|사실이\s*아니")
+
+
+def dispute_ask(question: str) -> bool:
+    q = question.strip()
+    return len(q) <= 40 and bool(_DISPUTE.search(q)) and not _LAW_NOUN.search(q)
+
+
 def basis_ask(question: str) -> bool:
     q = question.strip()
     if len(q) > 40 or _LAW_NOUN.search(q):

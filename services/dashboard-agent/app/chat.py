@@ -73,6 +73,7 @@ CHAIN_FAIL = "죄송합니다. 앞 결과에서 이어 볼 대상을 찾지 못�
 # 폼(12-06 결정): 대상을 몰라서 연 폼은 사과를 붙이고, 모델 도구에 없는 기능의 카드 폼은 안내만 한다
 FORM_SORRY = "어느 굴뚝·사업장을 볼지 아래 폼에서 골라 주시거나 이름을 알려 주십시오."  # 질문은 알아들었고 대상만 필요하다(12-07: 사과 문구가 '이해 못함'처럼 읽혔다)
 FORM_FILL = "아래 폼에서 빈 칸을 채워 주십시오."
+DISPUTE_NOTE = "어느 부분이 다른지(굴뚝·시각·값) 알려 주시면 그 조건으로 다시 찾아보겠습니다."
 SCOPE_ASK = "전국에서 볼까요, 내 즐겨찾기에서 볼까요?"
 FAV_WORDS = re.compile(r"즐겨\s*찾기|즐찾|관심\s*(?:있는|가는|둔)?\s*(?:굴뚝|사업장)|내\s*(?:굴뚝|사업장|목록)|(?:내가|제가|우리가?)\s*(?:관리|담당|맡은|맡고|보는)|저장(?:한|해\s*둔)")  # 12-08 질의 100선: '내가 관리하는 사업장'·'관심 있는 굴뚝들'
 FORM_CHOOSE = "아래 폼에서 볼 내용을 골라 주십시오. 기본값 그대로 [보기]를 눌러도 됩니다."
@@ -604,6 +605,11 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
                 calls = [{"tool": "request_form", "args": {"card": "value", "missing": ["name"], "known": {"pollutant": poll} if poll else {}}, "id": "basis_form"}]
         if basis_called:
             out["basis"] = basis_text(inp.history) or "직전 답이 없어 기준을 말씀드릴 수 없습니다."
+            if orch is not None and orch.dispute:  # 직전 답에 대한 반박(12-08): 맞다·틀리다고 단정하지 않고 기준을 보이고 어디가 다른지 묻는다
+                from app.glossary import TERMS
+
+                ai = _last_tool(inp) in ("forecast", "decision_status")
+                out["basis"] = " ".join([out["basis"], *([TERMS["prediction_limits"]] if ai else []), DISPUTE_NOTE])
         calls = [c for c in calls if c["tool"] not in ("cannot", "last_basis")]
         if any(c["tool"] == "again" for c in calls):  # 이어지는 질문: 직전 호출 + 바뀐 칸(12-05)
             calls = [_again(c, _turns(inp), db) if c["tool"] == "again" else c for c in calls]
