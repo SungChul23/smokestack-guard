@@ -35,3 +35,23 @@ def test_search_law_tool_offers_situations_by_meaning():
 
     prop = LAW["toolSpec"]["inputSchema"]["json"]["properties"]["situation"]
     assert prop["items"]["enum"] == list(ls.SITUATIONS) and "falsify=측정값 조작·거짓 기록" in prop["description"]
+
+
+def test_law_agent_sees_only_the_law_bordering_service_terms():
+    """12-08 측정: 법령 Agent가 '정도검사 주기'·'무효자료 기준'에 서비스 용어 explain을 골랐다. 법령 Agent에는 두 말만 보인다."""
+    from app.orch.prompts import AGENTS
+
+    _rules, tools = AGENTS["law"]
+    ex = next(t for t in tools if t.get("toolSpec", {}).get("name") == "explain")
+    assert ex["toolSpec"]["inputSchema"]["json"]["properties"]["term"]["enum"] == ["exceed_vs_violation", "tms"]
+
+
+def test_situation_chunks_are_kept_even_past_the_cap():
+    """12-08 측정: 8.5천 자짜리 별표 3(부착 대상)이 상한에 걸려 빠졌다. 상황이 넣은 조각은 상한과 상관없이 넣는다."""
+    from app.docs_search import CAP_CHARS, DocSearch
+    from tests.test_docs_search import FakeBr, FakeRt, hit
+
+    big = hit("시행령 별표 3 부착대상 " + "다" * (CAP_CHARS + 500), doc_id="air-decree_appx-03")
+    br = FakeBr("부착 대상입니다 [1].")
+    DocSearch(FakeRt([big]), br, "KB1").search("측정기기 부착대상", question="굴뚝 자동측정 대상 사업장은?", situations=["no_device"])
+    assert "시행령 별표 3 부착대상" in br.calls[0]["messages"][0]["content"][0]["text"]

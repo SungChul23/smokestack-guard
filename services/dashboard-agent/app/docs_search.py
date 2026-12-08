@@ -164,8 +164,8 @@ class DocSearch:
         mapped_docs = {h.doc_id for h in mapped}
         searched = [h for h in res.hits[: self.top] if h.doc_id not in mapped_docs]  # 규칙 ①
         hits, seen, total = [], set(), 0
-        for h in mapped + searched:  # 규칙 ③: 상황 마디 → 별표 → 일반 검색 순, 넘치면 뒤에서 뺀다
-            if h.text in seen or (hits and total + len(h.text) > CAP_CHARS):
+        for h in mapped + searched:  # 규칙 ③: 상황 마디·그 별표는 늘 넣고, 일반 검색 조각은 상한 안에서만(12-08 측정: 8.5천 자 별표 3이 상한에 걸려 빠졌다)
+            if h.text in seen or (h.target != "situation" and hits and total + len(h.text) > CAP_CHARS):
                 continue
             seen.add(h.text)
             hits.append(h)

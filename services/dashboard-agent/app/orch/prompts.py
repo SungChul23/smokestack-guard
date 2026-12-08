@@ -100,6 +100,10 @@ LAW = _tool("search_law", "법령 문서 검색", {"query": _st(), "pollutant": 
                                           "docs": {"type": "array", "items": {"type": "string"}, "description": "[문서 목록]의 id 1~3개"}}, ["query"])
 EXPLAIN = _tool("explain", "이 서비스 용어·기준의 뜻만 물을 때(자료 조회 아님). 답 문장은 시스템이 정해 둔 것을 쓴다",
                 {"term": _st(list(TERM_HINTS), "; ".join(f"{k}={v}" for k, v in TERM_HINTS.items()))}, ["term"])  # 12-08, app/glossary.py
+# 법령 Agent의 explain(12-08 측정: Haiku가 '초과하면 어떻게 돼?'·'정도검사 주기'·'무효자료 기준'에 법령 검색 대신 서비스 용어 explain을 골랐다).
+# 법령 Agent에는 법과 맞닿은 서비스 말 두 개만 보인다. 나머지 서비스 말(단계·지금·상태 코드 등)은 데이터·판정 Agent 몫
+EXPLAIN_LAW = _tool("explain", "이 서비스가 정한 말의 뜻만(초과와 법적 위반이 같은 말인지·TMS란). 법·규정이 정한 것(처분·해야 할 일·주기·기준·판정 방식·처리 절차)은 search_law",
+                    {"term": _st(["exceed_vs_violation", "tms"], "exceed_vs_violation=" + TERM_HINTS["exceed_vs_violation"] + "; tms=" + TERM_HINTS["tms"])}, ["term"])
 ROUTE = _tool("route", "분야", {"d": {"type": "array", "items": _st(["data", "decision", "law", "other", "out"])}}, ["d"])
 
 
@@ -128,7 +132,7 @@ R_DATA = """- 범위 말 없는 목록은 전국. 목록·개수·순위에 [직
 R_DEC = """- AI 판정·AI 사전 예측(60분 안 기준 90% 진입 예측)·'곧 넘을'은 이 분야. 여러 곳 목록('곧 넘을 곳')은 forecast, 굴뚝·사업장 하나는 예측(60분 뒤 비율·진입 확률)도 decision_status.
 - '왜'는 view=cause. 내일·다음 주처럼 60분보다 먼 앞날은 cannot(future).
 - '지금 주의·경고·위험 단계(인/이상) 몇 곳'·'N% 이상 몇 곳'처럼 지금 측정값을 묻는 말은 이 분야가 아니다(pass to=data)."""
-R_LAW = "질문 중 법·규정이 정해 둔 것을 묻는 부분(그러면 어떻게 되나·해야 할 일·처분·과태료·의무·대상인가·법의 기준·규정이 있나·조문 원문)은 search_law를 꼭 부른다(나머지는 다른 Agent). 글로 설명하지 않는다. 말 안 한 조항·수치는 넣지 않는다. 단계·AI 사전 예측·초과와 위반의 차이처럼 이 서비스 말의 뜻은 explain. 법·규정을 묻는 부분이 하나도 없을 때만 pass."
+R_LAW = "질문 중 법·규정이 정해 둔 것을 묻는 부분(그러면 어떻게 되나·해야 할 일·처분·과태료·의무·대상인가·법의 기준·규정이 있나·조문 원문)은 search_law를 꼭 부른다(나머지는 다른 Agent). 글로 설명하지 않는다. 말 안 한 조항·수치는 넣지 않는다. 초과와 법적 위반이 같은 말인지·TMS란 같은 이 서비스 말의 뜻만 explain. 법·규정을 묻는 부분이 하나도 없을 때만 pass."
 # 법령 Agent만: 지식 기반 문서 목록에서 답할 문서를 고른다(12-06 검색 시험: 사용자 말과 법령 말이 달라 엉뚱한 문서가 오던 것. 문서 제목에 법령 말이 있다)
 _LAW_DOCS = """
 - 상황(무엇을 했나·무엇이 넘었나·무엇을 안 했나)을 물으면 situation에서 맞는 뜻을 0~2개 고른다. 법 자체(조문·별표·규정이 있나·원문)를 물으면 비운다.
@@ -155,7 +159,7 @@ def _general_rules() -> str:
 AGENTS: dict[str, tuple[str, list[dict]]] = {
     "data": (R_COMMON + "\n" + R_DATA, [_dispatcher(DATA_TOOLS, DATA_ONLY), AGAIN, FORM, CANNOT, BASIS, EXPLAIN, PASS]),
     "decision": (R_COMMON + "\n" + R_DEC, [_dispatcher(DECISION_TOOLS, DEC_ONLY), AGAIN, FORM, CANNOT, BASIS, EXPLAIN, PASS]),
-    "law": (R_LAW + _LAW_DOCS, [LAW, EXPLAIN, PASS]),
+    "law": (R_LAW + _LAW_DOCS, [LAW, EXPLAIN_LAW, PASS]),
     "general": (_general_rules() + _LAW_DOCS, [_dispatcher({**DATA_TOOLS, **DECISION_TOOLS}, {**DATA_ONLY, "view": _st(["status", "cause"])}), AGAIN, LAW, FORM, CANNOT, BASIS, EXPLAIN]),
 }
 TOOL_DOMAIN = {**{k: "data" for k in DATA_TOOLS}, **{k: "decision" for k in (*DECISION_TOOLS, *JUDGE_ALIASES)}, "search_law": "law",
