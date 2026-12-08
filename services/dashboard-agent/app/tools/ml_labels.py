@@ -18,7 +18,20 @@ RULE_KO = {
     "current_warn": "지금 비율이 기준의 80% 이상",
     "current_danger": "지금 비율이 기준의 90% 이상",
     "current_exceed": "지금 비율이 기준의 100% 이상",
+    # 판정 규칙 v2(E #123, 운영 2026-12-07 18:32~). v1 이름(status_not_ok·insufficient_history)은 그 전 판정 행에 남아 있어 지우지 않는다
+    "observation_invalid": "측정 상태 이상 또는 값 없음(점검·교정·미수신 등)",
+    "model_entry": "AI가 60분 안에 기준 90% 진입을 예측함",
 }
+AI_WARN_RULES = frozenset({"model_entry"})  # 단계를 모델 예측이 정한 규칙(v2부터). 실측 규칙보다 앞에 있어 지금 80~90%인 굴뚝도 여기로 온다
+
+
+def stage_label(stage: str | None, rule: str | None) -> str:
+    """단계 + 무엇이 정했나(12-07 v2: '경고'가 두 종류). AI 사전 경고 / 경고(실측 80% 이상). 나머지 단계는 그대로."""
+    if str(rule or "") in AI_WARN_RULES:
+        return f"{stage}(AI 사전 경고)"
+    if rule == "current_warn":
+        return f"{stage}(실측 80% 이상)"
+    return str(stage or "-")
 
 # 피처 → (문구, 단위). 단위가 '%'면 기준 대비 비율, ''면 값 그대로(시간 주기 등은 값을 보이지 않는다: None)
 FEATURE_KO: dict[str, tuple[str, str | None]] = {

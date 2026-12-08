@@ -11,12 +11,14 @@ from datetime import datetime, timedelta
 
 from app.tools.core import ITEM_LABEL, ITEMS, Db, Meta, Scope, ToolResult, col
 from app.tools.ml_labels import (
+    AI_WARN_RULES,
     ALERT_STAGES,
     BASIS_NOTE,
     PROB_NOTE,
     STAGE_ORDER,
     feature_text,
     rule_ko,
+    stage_label,
 )
 
 STALE = timedelta(minutes=60)  # 판정 기준 시각이 최신 측정보다 이보다 늦으면 알린다(예약 :20·:50, 적재 :15·:45 → 보통 0~30분)
@@ -103,21 +105,22 @@ def decision_status(db: Db, scope: Scope, item: str | None, view: str, obs_as_of
                    ORDER BY (slot = %s) DESC, slot, rank LIMIT 3""",
                 [r["measured_at"], r["stack_key"], r["item"], f"{r['item']}_clf"],
             )
-            base = {"stack_key": r["stack_key"], "stack": f"{r['display_name']} 굴뚝 {r['stack_code']}", "item": ITEM_LABEL[r["item"]], "stage": r["stage"], "rule": rule_ko(r["rule"])}
+            base = {"stack_key": r["stack_key"], "stack": f"{r['display_name']} 굴뚝 {r['stack_code']}", "item": ITEM_LABEL[r["item"]], "stage": r["stage"],
+                    "stage_label": stage_label(r["stage"], r["rule"]), "rule_id": r["rule"], "rule": rule_ko(r["rule"])}
             if not ex:
                 out.append({**base, "n": None, "basis": "모델 설명 없음"})
             for e in ex:
                 out.append({**base, "n": e["rank"], "basis": feature_text(e["feature"], e["value"], e["contribution"])})
         summary["has_explanation"] = any(x["n"] is not None for x in out)
-        cols = [col("stack", "굴뚝"), col("item", "물질"), col("stage", "단계"), col("rule", "판정 이유(규칙)"), col("n", "순위"), col("basis", "모델이 본 근거 후보")]
+        cols = [col("stack", "굴뚝"), col("item", "물질"), col("stage_label", "단계"), col("rule", "판정 이유(규칙)"), col("n", "순위"), col("basis", "모델이 본 근거 후보")]
         return ToolResult(tool, "ok", title=title, columns=cols, rows=out, summary=summary, meta=meta, notices=[BASIS_NOTE, *notices])
     has_pred = any(r["pred_ratio_60m"] is not None for r in rows)
     out = [{
         "stack_key": r["stack_key"], "stack": f"{r['display_name']} 굴뚝 {r['stack_code']}", "item": ITEM_LABEL[r["item"]], "stage": r["stage"], "rule": rule_ko(r["rule"]),
-        "ratio_pct": r["ratio_pct"], "prob_pct": None if r["entry_prob_60m"] is None else round(r["entry_prob_60m"] * 100),
+        "stage_label": stage_label(r["stage"], r["rule"]), "rule_id": r["rule"], "ratio_pct": r["ratio_pct"], "prob_pct": None if r["entry_prob_60m"] is None else round(r["entry_prob_60m"] * 100),
         **({"pred_pct": r["pred_ratio_60m"]} if has_pred else {}), "at": r["measured_at"],
     } for r in rows]
-    cols = [col("stack", "굴뚝"), col("item", "물질"), col("stage", "단계"), col("rule", "판정 이유(규칙)"), col("ratio_pct", "지금 비율(실측)", "%"),
+    cols = [col("stack", "굴뚝"), col("item", "물질"), col("stage_label", "단계"), col("rule", "판정 이유(규칙)"), col("ratio_pct", "지금 비율(실측)", "%"),
             col("prob_pct", "60분 안 진입 확률(모델 추정)", "%"), *([col("pred_pct", "60분 뒤 예측 비율(모델)", "%")] if has_pred else []), col("at", "기준 시각")]
     return ToolResult(tool, "ok", title=title, columns=cols, rows=out, summary=summary, meta=meta, notices=[*notices, PROB_NOTE])
 
@@ -140,8 +143,9 @@ def forecast(db: Db, scope: Scope, item: str, top_n: int, obs_as_of: datetime | 
         f"""WITH {_SCOPE_STACKS.format(where=where)}
             SELECT count(*) AS n, count(*) FILTER (WHERE d.stage = ANY(%s)) AS n_alert,
                    count(*) FILTER (WHERE d.entry_prob_60m >= %s) AS n_prob,
-                   count(*) FILTER (WHERE d.stage = '판단 보류') AS n_hold {base}""",
-        [*sp, list(ALERT_STAGES), threshold, t, item],
+                   count(*) FILTER (WHERE d.stage = '판단 보류') AS n_hold,
+                   count(*) FILTER (WHERE d.rule = ANY(%s)) AS n_ai_warn {base}""",
+        [*sp, list(ALERT_STAGES), threshold, sorted(AI_WARN_RULES), t, item],
     )[0]
     rows = db.query(
         f"""WITH {_SCOPE_STACKS.format(where=where)}
@@ -151,7 +155,7 @@ def forecast(db: Db, scope: Scope, item: str, top_n: int, obs_as_of: datetime | 
             LIMIT %s""",
         [*sp, t, item, top_n],
     )
-    summary = {"n": cnt["n"], "n_alert": cnt["n_alert"], "n_prob": cnt["n_prob"], "threshold_pct": round(threshold * 100), "top_n": top_n}
+    summary = {"n": cnt["n"], "n_alert": cnt["n_alert"], "n_prob": cnt["n_prob"], "n_ai_warn": cnt["n_ai_warn"], "threshold_pct": round(threshold * 100), "top_n": top_n}
     notices = [*_stale_notice(t, obs_as_of), PROB_NOTE]
     if not rows:  # 비었다고 안전하다는 뜻은 아니다: 판정이 없거나 판단 보류(측정 상태 이상)뿐이면 그렇게 말한다(12-07 감중: 가동중지 굴뚝에 '없습니다')
         at = f"{t:%Y-%m-%d %H:%M} 기준 {scope.label}"
@@ -164,8 +168,9 @@ def forecast(db: Db, scope: Scope, item: str, top_n: int, obs_as_of: datetime | 
             head = f"{at}에 주의 이상이거나 진입 확률이 있는 굴뚝이 없습니다.{hold}"
         return ToolResult(tool, "empty", title=title, summary={**summary, "n_hold": cnt["n_hold"]}, meta=meta, notices=[head, *notices])
     out = [{"rank": i, "stack_key": r["stack_key"], "subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack": f"{r['display_name']} 굴뚝 {r['stack_code']}", "region": r["region_sido"], "stage": r["stage"],
-            "prob_pct": None if r["entry_prob_60m"] is None else round(r["entry_prob_60m"] * 100), "ratio_pct": r["ratio_pct"], "rule": rule_ko(r["rule"])}
+            "prob_pct": None if r["entry_prob_60m"] is None else round(r["entry_prob_60m"] * 100), "ratio_pct": r["ratio_pct"], "rule": rule_ko(r["rule"]),
+            "stage_label": stage_label(r["stage"], r["rule"]), "rule_id": r["rule"]}
            for i, r in enumerate(rows, start=1)]
-    cols = [col("rank", "순위"), col("stack", "굴뚝"), col("region", "지역"), col("stage", "단계"), col("prob_pct", "60분 안 진입 확률(모델 추정)", "%"),
+    cols = [col("rank", "순위"), col("stack", "굴뚝"), col("region", "지역"), col("stage_label", "단계"), col("prob_pct", "60분 안 진입 확률(모델 추정)", "%"),
             col("ratio_pct", "지금 비율(실측)", "%"), col("rule", "판정 이유(규칙)")]
     return ToolResult(tool, "ok", title=title, columns=cols, rows=out, summary=summary, meta=meta, notices=notices)

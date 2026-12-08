@@ -93,7 +93,7 @@ def test_cause_shows_top3_as_candidates_and_keeps_unknown_feature_names(pgdb):
     r = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S1:1", "pollutant": "nox", "view": "cause"})
     assert [x["basis"] for x in r.rows] == ["최근 3시간 최고 비율 95%(확률을 높임)", "최근 3시간 비율 기울기 4.2%p/시간(확률을 높임)", "mystery_feature 1(확률을 낮춤)"]
     text = render(r)
-    assert "원인 확정이 아니라 모델이 본 근거 후보" in text and "판정 경고: 지금 비율이 기준의 80% 이상(규칙)" in text
+    assert "원인 확정이 아니라 모델이 본 근거 후보" in text and "판정 경고(실측 80% 이상): 지금 비율이 기준의 80% 이상(규칙)" in text
 
 
 def test_cause_without_explanation_falls_back_to_rule(pgdb):
@@ -130,7 +130,7 @@ def test_forecast_orders_by_stage_then_probability_and_counts(pgdb):
     r = call(pgdb, "forecast", {"scope": "national", "pollutant": "nox"})
     assert [x["stage"] for x in r.rows] == ["초과", "경고", "주의", "정상"]  # 판단 보류는 뺀다, 정상은 확률이 있을 때만
     assert r.rows[0]["prob_pct"] is None and r.rows[3]["prob_pct"] == 55
-    assert r.summary == {"n": 5, "n_alert": 3, "n_prob": 3, "threshold_pct": 50, "top_n": 10}
+    assert r.summary == {"n": 5, "n_alert": 3, "n_prob": 3, "n_ai_warn": 0, "threshold_pct": 50, "top_n": 10}
     assert "주의 이상 3곳, 60분 안 진입 확률 50% 이상 3곳(모델 추정, 참고)" in render(r)
 
 
@@ -256,3 +256,40 @@ def test_why_alert_shows_only_alert_items(pgdb):
     _seed(pgdb)
     r = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S1:1", "view": "cause"})
     assert {x["item"] for x in r.rows} == {"NOx"}  # SOx는 정상이라 '왜 경고야'에 넣지 않는다
+
+
+# ── 판정 규칙 v2(E #123, 운영 2026-12-07 18:32~): observation_invalid·model_entry ─────────────
+def test_v2_rules_have_korean_reasons_and_old_names_stay():
+    from app.tools.ml_labels import rule_ko, stage_label
+
+    assert rule_ko("observation_invalid") == "측정 상태 이상 또는 값 없음(점검·교정·미수신 등)"
+    assert rule_ko("model_entry") == "AI가 60분 안에 기준 90% 진입을 예측함"
+    assert rule_ko("status_not_ok").startswith("측정 상태 이상") and rule_ko("insufficient_history") == "판정에 필요한 이력이 부족함"  # 18:30 전 행
+    assert (stage_label("경고", "model_entry"), stage_label("경고", "current_warn"), stage_label("위험", "current_danger")) == ("경고(AI 사전 경고)", "경고(실측 80% 이상)", "위험")
+
+
+V2_ROWS = [
+    ("S1", "1", "nox", "경고", "model_entry", 62.0, 0.71, None),  # 지금 62%인데 AI가 경고로 올림
+    ("S1", "2", "nox", "경고", "current_warn", 84.0, 0.30, None),  # 실측 80% 이상
+    ("S2", "1", "nox", "판단 보류", "observation_invalid", None, None, None),
+    ("S3", "1", "nox", "경고", "model_entry", 85.0, 0.66, None),  # 지금 80~90%도 AI 규칙이 먼저라 model_entry
+]
+
+
+def test_two_kinds_of_warning_are_told_apart_with_the_current_percent(pgdb):
+    _seed(pgdb, rows=V2_ROWS)
+    r = call(pgdb, "decision_status", {"scope": "site_named", "name": "가나에너지"})
+    by = {x["stack"]: x for x in r.rows}
+    assert by["가나에너지(주) 굴뚝 1"]["stage_label"] == "경고(AI 사전 경고)" and by["가나에너지(주) 굴뚝 2"]["stage_label"] == "경고(실측 80% 이상)"
+    text = render(r)
+    assert "가나에너지(주) 굴뚝 1 · NOx: AI 사전 경고 — 지금 62%(실측)이지만 모델이 60분 안 기준 90% 진입을 예측했습니다(진입 확률 71%, 모델 추정)" in text
+    assert "가나에너지(주) 굴뚝 2 · NOx: 경고(실측 80% 이상) — 지금 비율이 기준의 80% 이상. 지금 비율 84%(실측)" in text
+
+
+def test_forecast_counts_ai_warnings_and_hold_reason_is_v2(pgdb):
+    _seed(pgdb, rows=V2_ROWS)
+    r = call(pgdb, "forecast", {"scope": "national", "pollutant": "nox"})
+    assert r.summary["n_ai_warn"] == 2 and "주의 이상 3곳(그중 AI 사전 경고 2곳)" in render(r)
+    assert {x["stage_label"] for x in r.rows} == {"경고(AI 사전 경고)", "경고(실측 80% 이상)"}
+    hold = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S2:1"})
+    assert hold.rows[0]["rule"] == "측정 상태 이상 또는 값 없음(점검·교정·미수신 등)"

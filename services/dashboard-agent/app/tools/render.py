@@ -266,14 +266,18 @@ def _decision_lines(r: ToolResult) -> list[str]:
         groups: dict[tuple, list[dict]] = {}
         for x in r.rows:
             groups.setdefault((x["stack"], x["item"], x["stage"], x["rule"]), []).append(x)
-        for (stack, item, stage, rule), xs in list(groups.items())[:6]:
-            out.append(f"{stack} · {item} 판정 {stage}: {rule}(규칙).")
+        for (stack, item, _stage, rule), xs in list(groups.items())[:6]:
+            out.append(f"{stack} · {item} 판정 {xs[0].get('stage_label') or _stage}: {rule}(규칙).")
             got = [x for x in xs if x["n"] is not None]
             out.append("모델이 본 근거 후보: " + " ".join(f"{'①②③'[i]} {x['basis']}" for i, x in enumerate(got[:3])) if got else "(모델 설명 없음, 규칙 판정 이유만)")
         return out
     for x in r.rows[:8]:
         pred = f" · 60분 뒤 예측 {_pct(x['pred_pct'])}(모델)" if "pred_pct" in x else ""
-        out.append(f"{x['stack']} · {x['item']}: {x['stage']} — {x['rule']}. 지금 비율 {_pct(x['ratio_pct'])}(실측) · 60분 안 진입 확률 {_pct(x['prob_pct'])}(모델 추정){pred}")
+        if x.get("rule_id") == "model_entry":  # 판정 규칙 v2(12-07): 모델이 단계를 정한 경고는 실측 경고와 나눠 말하고 지금 %를 앞에 둔다
+            out.append(f"{x['stack']} · {x['item']}: AI 사전 경고 — 지금 {_pct(x['ratio_pct'])}(실측)이지만 모델이 60분 안 기준 90% 진입을 예측했습니다"
+                       f"(진입 확률 {_pct(x['prob_pct'])}, 모델 추정){pred}")
+            continue
+        out.append(f"{x['stack']} · {x['item']}: {x.get('stage_label') or x['stage']} — {x['rule']}. 지금 비율 {_pct(x['ratio_pct'])}(실측) · 60분 안 진입 확률 {_pct(x['prob_pct'])}(모델 추정){pred}")
     if len(r.rows) > 8:
         out.append(f"(나머지 {len(r.rows) - 8}건은 표에)")
     models = ", ".join(s.get("model_ids") or []) or "없음"
@@ -583,7 +587,8 @@ def render(r: ToolResult) -> str:
     elif r.tool == "forecast":
         if r.status == "ok":
             lines.append(
-                f"{r.meta.item} 주의 이상 {s['n_alert']}곳, 60분 안 진입 확률 {s['threshold_pct']}% 이상 {s['n_prob']}곳(모델 추정, 참고)입니다. "
+                f"{r.meta.item} 주의 이상 {s['n_alert']}곳" + (f"(그중 AI 사전 경고 {s['n_ai_warn']}곳)" if s.get("n_ai_warn") else "")
+                + f", 60분 안 진입 확률 {s['threshold_pct']}% 이상 {s['n_prob']}곳(모델 추정, 참고)입니다. "
                 f"(표 {len(r.rows)}곳, 단계·확률 높은 순)"
             )
     elif r.tool == "find":
