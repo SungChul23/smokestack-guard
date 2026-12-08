@@ -53,3 +53,10 @@ def test_real_tool_result_from_the_test_db_becomes_facts(pgdb):
 def test_a_single_value_gets_its_stage_from_code():
     r = ToolResult("stack_value", "ok", title="가나에너지(주) 굴뚝 1", summary={"value": 42.5, "limit_value": 50.0, "ratio_pct": 85.0})
     assert facts(r)["핵심 값"] == {"측정값(ppm)": 42.5, "허용기준(ppm)": 50.0, "기준 대비(%)": 85.0, "단계": "경고"}
+
+
+
+def test_rows_become_a_markdown_table_with_headers_once():
+    t = facts_text(_result())
+    assert "| 굴뚝 | 기간 중 최고 비율(%) | 최고 시각 |" in t and "|---|---|---|" in t
+    assert "| 가나에너지(주) 굴뚝 1 | 120.04 | 2026-11-11 12:30 |" in t and "| 다라화학 굴뚝 2 | 값 없음 | 값 없음 |" in t

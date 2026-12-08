@@ -89,6 +89,11 @@ def facts(res: ToolResult | dict, max_rows: int = MAX_ROWS) -> dict[str, Any]:
     return out
 
 
+def _cell(v: Any) -> str:
+    """마크다운 표 칸: 칸 나눔(|)·줄바꿈이 표를 깨지 않게."""
+    return str(v).replace("|", "/").replace("\n", " ")
+
+
 def facts_text(res: ToolResult | dict, max_rows: int = MAX_ROWS, max_chars: int = 3000) -> str:
     """사실 묶음을 모델·기록에 넣을 짧은 글로(키: 값 줄). 길면 자른다(자른 표시를 남긴다)."""
     f = facts(res, max_rows)
@@ -98,8 +103,11 @@ def facts_text(res: ToolResult | dict, max_rows: int = MAX_ROWS, max_chars: int 
             lines.append(f"{k}: " + ", ".join(f"{a}={b}" for a, b in f[k].items()))
     if "정해진 글" in f:
         lines.append("정해진 글: " + f["정해진 글"])
-    for i, row in enumerate(f.get("행", []), 1):
-        lines.append(f"{i}. " + ", ".join(f"{a}={b}" for a, b in row.items()))
+    rows = f.get("행", [])
+    if rows:  # 12-08: 행은 마크다운 표로(칸 이름을 한 번만 써 짧고, 모델이 표를 표로 읽는다)
+        heads = list(dict.fromkeys(k for row in rows for k in row))
+        lines += ["| " + " | ".join(heads) + " |", "|" + "---|" * len(heads)]
+        lines += ["| " + " | ".join(_cell(row.get(h, "")) for h in heads) + " |" for row in rows]
     if "잘림" in f:
         lines.append(f["잘림"])
     for n in f.get("반드시 전할 것", []):
