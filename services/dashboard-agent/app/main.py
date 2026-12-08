@@ -385,7 +385,7 @@ def ask_agent(req: AskRequest, user: CurrentUser, conn: Annotated[object, Depend
     from app.tools.core import PsycopgDb
 
     sub = user.get("sub")
-    limited = ratelimit.check(sub, conn, _now_kst(), use_db=store_enabled(sub))  # 사용자별 분당·하루 상한: 넘으면 모델을 부르지 않는다
+    limited = ratelimit.check(sub, conn, _now_kst(), use_db=store_enabled(sub), question=req.message)  # 사용자별 분당·하루 상한·잠깐 멈춤: 넘으면 모델을 부르지 않는다
     if limited:
         return {"status": "limited", "text": limited, "results": [], "trace": {"steps": [{"kind": "code", "stage": "호출 상한", "detail": limited}]}}
     db = PsycopgDb(conn)
@@ -414,6 +414,10 @@ def ask_agent(req: AskRequest, user: CurrentUser, conn: Annotated[object, Depend
                    selection_changed=req.context.selectionChanged, prev_domain=(opened[1] or {}).get("last_domain") if opened else None)
     out = ask(inp, db=db, bedrock=bedrock, now=_now_kst(), favorites=favorites, guardrail=get_guardrail(), docs=get_docsearch(), load=load, model_id="local-bridge" if os.environ.get("AGENT_LOCAL_BRIDGE_DIR") else (os.environ.get("AGENT_MODEL_ID") or "global.anthropic.claude-haiku-4-5-20251001-v1:0"))
     ledger = out.pop("_ledger", {}) or {}
+    from app.chat import is_abuse
+
+    if is_abuse(out):  # 욕설로 막히거나 거절됨: 10분 안에 2번이면 1분 멈춤(12-07, Bedrock 낭비 줄이기)
+        ratelimit.note_abuse(sub)
     if opened:
         cid, state, _ = opened
         status = str(out.get("status") or "")

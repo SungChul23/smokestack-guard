@@ -19,7 +19,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app import dashboard, invite, logging_mw, smoke_live
+from app import dashboard, forecasts, invite, logging_mw, smoke_live
 from app.auth import LoggedInUser, is_member
 from app.db import DbUnavailable
 from app.logging_mw import log_activity
@@ -46,6 +46,7 @@ async def db_unavailable(_req: Request, e: DbUnavailable) -> JSONResponse:
 
 
 app.include_router(dashboard.router)  # 화면용 읽기 라우트·즐겨찾기 (로그인 회원만)
+app.include_router(forecasts.router)  # AI 예측 (A, spec 021)
 app.include_router(smoke_live.router)
 
 

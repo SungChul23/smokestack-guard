@@ -1,0 +1,38 @@
+name: ops-collect
+
+# 팀 운영 현황판 요약 수집 Lambda(A, 020): 누락률·Silver/계약 기록·에이전트 활동·비용 → JSONL 변환 시험.
+# 가짜 S3·Logs·비용 탐색기만 쓴다(AWS를 부르지 않음). 배포는 사람이 Terraform으로 한다.
+on:
+  push:
+    paths:
+      - "services/ops-collect/**"
+      - ".github/workflows/ops-collect.yml"
+  pull_request:
+    paths:
+      - "services/ops-collect/**"
+      - ".github/workflows/ops-collect.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/ops-collect
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install pytest ruff
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Test
+        run: pytest -q

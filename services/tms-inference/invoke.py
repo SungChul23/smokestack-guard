@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import common
 
@@ -60,7 +61,7 @@ def request_rows(rows: list[dict], item: str, kind: str) -> list[dict]:
     return out
 
 
-PARTIAL_SLOTS = {"sox_clf"}  # E: 부분 이력은 SOx 분류(partial-history-tw-v2 모델)만
+PARTIAL_SLOTS = common.PARTIAL_SLOTS
 
 
 def partial_rows(rows: list[dict], slot: str) -> list[dict]:
@@ -131,6 +132,47 @@ def run_slot(runtime, slot: str, cfg: dict, rows: list[dict], sleep=time.sleep) 
     return {"model_id": model_ids.pop() if model_ids else None, "predictions": preds}
 
 
+def _one_slot(runtime, s3, run_id: str | None, slot: str, cfg: dict, feature_rows: list[dict], sleep) -> dict:
+    """슬롯 하나: 완전 이력 묶음 → (있으면) 부분 이력 묶음 → 응답을 gold/predictions/<슬롯>.json으로. 예외를 밖으로 내지 않는다."""
+    s0 = time.monotonic()
+    rows = request_rows(feature_rows, cfg["item"], common.slot_kind(slot))
+    partial = partial_rows(feature_rows, slot)
+    if not rows and not partial:
+        return {"status": "skipped", "rows": 0, "reason": "no_eligible_rows"}
+    info, model_ids, preds = {"rows": len(rows)}, set(), []
+    try:
+        if rows:
+            body = run_slot(runtime, slot, cfg, rows, sleep)
+            model_ids.add(body["model_id"])
+            preds.extend(body["predictions"])
+        info["status"] = "ok"
+    except Exception as err:  # noqa: BLE001 - 슬롯 하나 실패는 기록하고 다른 슬롯은 그대로
+        info.update(status="failed", error=f"{type(err).__name__}: {str(err)[:200]}")
+    if partial:  # 부분 이력은 따로: 실패해도 완전 이력 결과는 그대로
+        info["partial_rows"] = len(partial)
+        try:
+            body = run_slot(runtime, slot, cfg, partial, sleep)
+            if model_ids and body["model_id"] not in model_ids:
+                raise SlotError(f"부분 이력 model_id가 다르다: {body['model_id']}")
+            model_ids.add(body["model_id"])
+            preds.extend(body["predictions"])
+            info["partial_status"] = "ok"
+        except Exception as err:  # noqa: BLE001
+            info.update(partial_status="failed", partial_error=f"{type(err).__name__}: {str(err)[:200]}")
+        if not rows and info["partial_status"] == "ok":
+            info["status"] = "ok"
+    try:
+        if preds:
+            model_id = model_ids.pop()
+            info["model_id"] = model_id
+            info["uri"] = common.put_json(s3, common.RESULTS_BUCKET, common.gold_key("predictions", run_id, f"{slot}.json"),
+                                          {"model_id": model_id, "predictions": preds})
+    except Exception as err:  # noqa: BLE001 - 저장 실패도 그 슬롯만 실패로
+        info.update(status="failed", error=f"{type(err).__name__}: {str(err)[:200]}")
+    info["ms"] = round((time.monotonic() - s0) * 1000)
+    return info
+
+
 def handler(event, context=None, s3=None, runtime=None, sleep=time.sleep):
     t0 = time.monotonic()
     run_id = event.get("run_id")
@@ -153,43 +195,12 @@ def handler(event, context=None, s3=None, runtime=None, sleep=time.sleep):
     if features is None:
         raise RuntimeError(f"피처 파일이 없다: {event['features_uri']}")
 
-    out = {}
-    for slot, cfg in sorted(slots.items()):
-        s0 = time.monotonic()
-        rows = request_rows(features["rows"], cfg["item"], slot.split("_")[1])
-        partial = partial_rows(features["rows"], slot)
-        if not rows and not partial:
-            out[slot] = {"status": "skipped", "rows": 0, "reason": "no_eligible_rows"}
-            continue
-        info, model_ids, preds = {"rows": len(rows)}, set(), []
-        try:
-            if rows:
-                body = run_slot(runtime, slot, cfg, rows, sleep)
-                model_ids.add(body["model_id"])
-                preds.extend(body["predictions"])
-            info["status"] = "ok"
-        except Exception as err:  # noqa: BLE001 - 슬롯 하나 실패는 기록하고 다음 슬롯으로
-            info.update(status="failed", error=f"{type(err).__name__}: {str(err)[:200]}")
-        if partial:  # 부분 이력은 따로: 실패해도 완전 이력 결과는 그대로
-            info["partial_rows"] = len(partial)
-            try:
-                body = run_slot(runtime, slot, cfg, partial, sleep)
-                if model_ids and body["model_id"] not in model_ids:
-                    raise SlotError(f"부분 이력 model_id가 다르다: {body['model_id']}")
-                model_ids.add(body["model_id"])
-                preds.extend(body["predictions"])
-                info["partial_status"] = "ok"
-            except Exception as err:  # noqa: BLE001
-                info.update(partial_status="failed", partial_error=f"{type(err).__name__}: {str(err)[:200]}")
-            if not rows and info["partial_status"] == "ok":
-                info["status"] = "ok"
-        if preds:
-            model_id = model_ids.pop()
-            info["model_id"] = model_id
-            info["uri"] = common.put_json(s3, common.RESULTS_BUCKET, common.gold_key("predictions", run_id, f"{slot}.json"),
-                                          {"model_id": model_id, "predictions": preds})
-        info["ms"] = round((time.monotonic() - s0) * 1000)
-        out[slot] = info
+    # 슬롯마다 엔드포인트가 따로라 동시에 부른다(T050, 2026-12-04). 서버리스 콜드 스타트(약 22초)를 슬롯 수만큼
+    # 기다리지 않는다. boto3 클라이언트는 스레드 사이에 같이 써도 된다. 슬롯 하나가 실패해도 나머지는 그대로다.
+    with ThreadPoolExecutor(max_workers=len(slots)) as pool:
+        futures = {slot: pool.submit(_one_slot, runtime, s3, run_id, slot, cfg, features["rows"], sleep)
+                   for slot, cfg in sorted(slots.items())}
+    out = {slot: f.result() for slot, f in futures.items()}
 
     statuses = {v["status"] for v in out.values()}
     result = "ok" if statuses <= {"ok", "skipped"} and "ok" in statuses else (

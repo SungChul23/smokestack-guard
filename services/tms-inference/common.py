@@ -26,7 +26,28 @@ STAGES = ["정상", "주의", "경고", "위험", "초과"]  # 순서 있는 단
 HOLD = "판단 보류"                                  # 순서 없음 — 비교하지 않는다
 ALL_STAGES = [*STAGES, HOLD]
 ITEMS = ("nox", "sox")
-SLOTS = {"nox_clf": "nox", "sox_clf": "sox", "nox_reg": "nox", "sox_reg": "sox"}
+# 슬롯 → 물질. 이름이 _clf로 끝나면 분류, _reg로 끝나면 회귀(현황판 뷰도 이 끝말로 나눈다).
+# {item}_reg는 직접 회귀(판정 행의 pred_ratio_60m), {item}_delta_reg는 변화량 회귀(2026-12-04 추가, 예측 기록·채점만).
+SLOTS = {"nox_clf": "nox", "sox_clf": "sox", "nox_reg": "nox", "sox_reg": "sox",
+         "nox_delta_reg": "nox", "sox_delta_reg": "sox"}
+# 부분 이력(6칸 부족) 행을 따로 보내는 슬롯. E: SOx 분류만(S3-C partial-history-tw-v2, S5.1-C sox-partial-v2 같은 정책)
+PARTIAL_SLOTS = {"sox_clf"}
+
+
+def prediction_uri(slot: str, info: dict) -> str | None:
+    """호출 결과 → 읽을 예측 파일 경로. 완전 이력이 성공했거나, 부분 이력 슬롯에서 부분 이력이 성공했으면 쓴다.
+    판정(④)과 저장(⑤)이 같은 규칙을 써야 판정에 쓴 예측이 ml.prediction·채점에서 빠지지 않는다."""
+    ok = info.get("status") == "ok" or (slot in PARTIAL_SLOTS and info.get("partial_status") == "ok")
+    return info.get("uri") if ok else None
+
+
+def slot_kind(slot: str) -> str:
+    """슬롯 이름 → clf | reg (가운데 말이 있어도 끝말로 정한다)."""
+    if slot.endswith("_clf"):
+        return "clf"
+    if slot.endswith("_reg"):
+        return "reg"
+    raise ValueError(f"슬롯 종류를 알 수 없다: {slot}")
 
 # 엔드포인트로 보내는 피처 22개 (계약 inference-endpoint.md §2, PR #61 결과의 칸 이름 그대로)
 FEATURE_COLUMNS = [

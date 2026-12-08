@@ -153,7 +153,7 @@ def list_by_condition(
     base = [item, period.start, period.end, *sp]
     latest = period.id == "latest"
     if latest:
-        # '지금': 굴뚝마다 기간(최근 24시간) 안의 가장 최근 정상 값 하나로 가른다(signal·화면 첫 카드 숫자와 같은 정의).
+        # '지금': 굴뚝마다 기간(최근 3시간, core.LATEST_HOURS) 안의 가장 최근 정상 값 하나로 가른다(signal·화면 첫 카드 숫자와 같은 정의).
         # 기간 중 한 번이라도 넘은 곳은 '오늘'·'최근 24시간' 같은 기간으로 본다(아래 max 갈래).
         cond = "lv.ratio_pct >= %s" + (" AND lv.ratio_pct < %s" if high is not None else "")
         cond_params = [low] + ([high] if high is not None else [])
@@ -246,10 +246,26 @@ def rank_stacks(
     db: Db, scope: Scope, item: str, period: Period, measure: str, metric: str, direction: str, top_n: int, as_of: datetime | None
 ) -> ToolResult:
     _check_item(item)
-    if measure not in MEASURES or direction not in DIRECTIONS or metric not in METRICS:
+    if (measure not in MEASURES and measure != "last") or direction not in DIRECTIONS or metric not in METRICS:
         raise ValueError("지원하지 않는 집계·방향·지표입니다.")
     top_n = max(1, min(int(top_n), MAX_ROWS))
     where, sp = scope.sql()
+    if measure == "last":  # 굴뚝마다 기간 안 마지막 정상 값(12-07: '지금 가장 높은 곳')
+        rows = db.query(
+            f"""
+            WITH lastv AS (
+              SELECT DISTINCT ON (s.stack_key) s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu,
+                     {METRICS[metric]} AS score, v.limit_value, v.is_extreme, v.measured_at
+              {FROM_VALID}
+              WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where} AND {METRICS[metric]} IS NOT NULL
+              ORDER BY s.stack_key, v.measured_at DESC
+            )
+            SELECT *, 1 AS n_used, CASE WHEN is_extreme THEN 1 ELSE 0 END AS n_extreme FROM lastv
+            ORDER BY score {DIRECTIONS[direction]}, stack_key LIMIT %s
+            """,
+            [item, period.start, period.end, *sp, top_n],
+        )
+        return _rank_result(rows, scope, item, period, measure, metric, direction, top_n, as_of)
     agg = f"{MEASURES[measure]}({METRICS[metric]})"
     rows = db.query(
         f"""
@@ -263,6 +279,10 @@ def rank_stacks(
         """,
         [item, period.start, period.end, *sp, top_n],
     )
+    return _rank_result(rows, scope, item, period, measure, metric, direction, top_n, as_of)
+
+
+def _rank_result(rows: list[dict], scope: Scope, item: str, period: Period, measure: str, metric: str, direction: str, top_n: int, as_of: datetime | None) -> ToolResult:
     unit = "%" if metric == "ratio" else "ppm"
     meta = _meta(item, period, as_of)
     out = [
@@ -276,15 +296,17 @@ def rank_stacks(
             "n_used": int(r["n_used"]),
             "limit_value": _round(r["limit_value"]),
             "extreme": int(r["n_extreme"]) > 0,
+            **({"at": r["measured_at"]} if measure == "last" else {}),
         }
         for i, r in enumerate(rows, start=1)
     ]
-    word = {"max": "최댓값", "mean": "평균", "min": "최솟값"}[measure]
+    word = {"max": "최댓값", "mean": "평균", "min": "최솟값", "last": "지금 값"}[measure]
     what = "기준 대비 " if metric == "ratio" else ""
     res = ToolResult(
         "rank_stacks", "ok" if out else "empty",
         f"{scope.label} {ITEM_LABEL[item]} {what}{word} {'높은' if direction == 'high' else '낮은'} 순서",
-        [col("rank", "순위"), col("subject", "굴뚝"), col("score", f"{what}{word}", unit), col("n_used", "사용 건수"), col("limit_value", "허용기준", "ppm"), col("extreme", "극단값")],
+        [col("rank", "순위"), col("subject", "굴뚝"), col("score", f"{what}{word}", unit),
+         *([col("at", "측정 시각")] if measure == "last" else [col("n_used", "사용 건수")]), col("limit_value", "허용기준", "ppm"), col("extreme", "극단값")],
         out, {"measure": measure, "metric": metric, "direction": direction, "top_n": top_n, "unit": unit}, meta,
     )
     if not out:
@@ -391,15 +413,17 @@ def site_info(db: Db, scope: Scope) -> ToolResult:
 NEAR_PCT = 90.0  # 근접 기준(%). 초과(100%)와 섞지 않는다
 
 
-GROUP_BY = ("status", "sido", "sigungu", "site")
+GROUP_BY = ("status", "sido", "sigungu", "site", "stack")
 
 
-def signal(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | None, tool: str = "signal", near_pct: float = NEAR_PCT, group_by: str = "status") -> ToolResult:
+def signal(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | None, tool: str = "signal", near_pct: float = NEAR_PCT, group_by: str = "status",
+           min_stacks: int | None = None) -> ToolResult:
     """범위의 굴뚝을 초과(비율 ≥ 100)·근접(≥ near_pct)·정상·자료 없음으로 센다. latest 기간은 가장 최근 정상 값, 나머지는 기간 중 최대 비율로 가른다.
-    group_by: status 상태별 개수 + 정상이 아닌 굴뚝 · sigungu 시군구별 · site 사업장별 묶음(굴뚝을 나열하지 않고 묶어서 센다, 2026-12-05)."""
+    group_by: status 상태별 개수 + 정상이 아닌 굴뚝 · sigungu 시군구별 · site 사업장별 묶음(굴뚝을 나열하지 않고 묶어서 센다, 2026-12-05)
+    · stack 사업장별 묶음 + 그 안의 굴뚝 전부를 상태와 함께(12-07 운영: '이천시 굴뚝들 리스트'가 3번 실패. 굴뚝마다 한 줄이면 경기도 417줄이라 사업장 줄 안에 적는다)."""
     _check_item(item)
     if group_by not in GROUP_BY:
-        raise ValueError("묶는 기준은 상태·시군구·사업장 중 하나입니다.")
+        raise ValueError("묶는 기준은 상태·시군구·사업장·굴뚝 중 하나입니다.")
     where, sp = scope.sql()
     if period.id == "latest":
         pick = "(SELECT v.ratio_pct FROM obs.v_valid_measurement v WHERE v.stack_key = s.stack_key AND v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND v.ratio_pct IS NOT NULL ORDER BY v.measured_at DESC LIMIT 1)"
@@ -414,6 +438,12 @@ def signal(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | No
         [item, period.start, period.end, *sp],
     )
 
+    if min_stacks and group_by in ("site", "stack"):  # 굴뚝 N개 이상 사업장만(12-07). 표를 자르기 전에 거른다(범위 안 굴뚝 수 기준)
+        per_site: dict[str, int] = {}
+        for r in rows:
+            per_site[r["site_id"]] = per_site.get(r["site_id"], 0) + 1
+        rows = [r for r in rows if per_site[r["site_id"]] >= min_stacks]
+
     def level(r: dict) -> str:
         if r["ratio"] is None:
             return "자료 없음"
@@ -423,7 +453,12 @@ def signal(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | No
     for r in rows:
         counts[level(r)] += 1
     if group_by != "status":
-        return _signal_groups(rows, level, counts, scope, item, period, as_of, group_by, near_pct)
+        res = _signal_groups(rows, level, counts, scope, item, period, as_of, group_by, near_pct, by_count=bool(min_stacks))
+        if min_stacks:
+            res.summary["min_stacks"] = min_stacks
+            res.title = res.title.replace(" 사업장별", f" 굴뚝 {min_stacks}개 이상 사업장별", 1)
+            res.notices = [n for n in res.notices if n != "이 범위에 굴뚝이 없습니다."]  # 굴뚝은 있는데 조건에 맞는 사업장이 없다(문장은 render)
+        return res
     order = {"초과": 0, "근접": 1, "자료 없음": 2, "정상": 3}
     listed = sorted((r for r in rows if level(r) != "정상"), key=lambda r: (order[level(r)], -(r["ratio"] or 0), r["stack_key"]))
     limited = len(listed) > MAX_ROWS
@@ -444,11 +479,17 @@ def signal(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | No
     return res
 
 
-def _signal_groups(rows: list[dict], level: Any, counts: dict, scope: Scope, item: str, period: Period, as_of: datetime | None, group_by: str, near_pct: float) -> ToolResult:
+def _code_key(code: Any) -> tuple:
+    """굴뚝 번호 정렬('2' < '10', '15-2'는 15 다음)."""
+    return tuple(int(p) if p.isdigit() else 0 for p in str(code).split("-"))
+
+
+def _signal_groups(rows: list[dict], level: Any, counts: dict, scope: Scope, item: str, period: Period, as_of: datetime | None, group_by: str, near_pct: float,
+                   by_count: bool = False) -> ToolResult:
     """신호등을 시군구별·사업장별로 묶는다. 묶음 행은 초과 → 근접 → 자료 없음 → 굴뚝 수 순, 최대 MAX_ROWS."""
     groups: dict[tuple, dict] = {}
     for r in rows:
-        if group_by == "site":
+        if group_by in ("site", "stack"):
             key = (r["site_id"],)
             name = r["display_name"]
         elif group_by == "sido":
@@ -458,29 +499,35 @@ def _signal_groups(rows: list[dict], level: Any, counts: dict, scope: Scope, ite
             key = (r["region_sido"] or "", r["region_sigungu"] or "")
             name = " ".join(x for x in key if x) or "지역 정보 없음"
         g = groups.setdefault(key, {"group": name, "region": " ".join(x for x in (r["region_sido"], r["region_sigungu"]) if x), "n_sites": set(),
-                                    "n_stacks": 0, "초과": 0, "근접": 0, "정상": 0, "자료 없음": 0, "site_id": r["site_id"] if group_by == "site" else None, "ratios": []})
+                                    "n_stacks": 0, "초과": 0, "근접": 0, "정상": 0, "자료 없음": 0, "site_id": r["site_id"] if group_by in ("site", "stack") else None, "ratios": [], "stacks": []})
         g["n_stacks"] += 1
+        g["stacks"].append((r["stack_code"], level(r), r["ratio"]))
         if r["ratio"] is not None:
             g["ratios"].append(float(r["ratio"]))
         g["n_sites"].add(r["site_id"])
         g[level(r)] += 1
-    ordered = sorted(groups.values(), key=lambda g: (-g["초과"], -g["근접"], -g["자료 없음"], -g["n_stacks"], g["group"]))
+    if by_count:  # 굴뚝 수 조건을 물었다: 굴뚝 많은 순(12-07)
+        ordered = sorted(groups.values(), key=lambda g: (-g["n_stacks"], -g["초과"], g["group"]))
+    else:
+        ordered = sorted(groups.values(), key=lambda g: (-g["초과"], -g["근접"], -g["자료 없음"], -g["n_stacks"], g["group"]))
     out = []
     for g in ordered[:MAX_ROWS]:
         rs = g["ratios"]
         row = {"group": g["group"], "n_stacks": g["n_stacks"], "exceed": g["초과"], "near": g["근접"], "normal": g["정상"], "no_data": g["자료 없음"],
                "mean_ratio": _round(sum(rs) / len(rs), 1) if rs else None, "max_ratio": _round(max(rs), 1) if rs else None}
-        if group_by == "site":
+        if group_by in ("site", "stack"):
             row.update(site_id=g["site_id"], region=g["region"])
+        if group_by == "stack":
+            row["stacks"] = " · ".join(f"{code}({lv}{'' if ratio is None else f' {_round(ratio, 1)}%'})" for code, lv, ratio in sorted(g["stacks"], key=lambda x: _code_key(x[0])))
         else:
             row["n_sites"] = len(g["n_sites"])
         out.append(row)
-    word = {"site": "사업장", "sido": "시도"}.get(group_by, "시군구")
-    cols = [col("group", word)] + ([col("region", "지역")] if group_by == "site" else [col("n_sites", "사업장 수")]) + [
+    word = {"site": "사업장", "stack": "사업장", "sido": "시도"}.get(group_by, "시군구")
+    cols = [col("group", word)] + ([col("region", "지역")] if group_by in ("site", "stack") else [col("n_sites", "사업장 수")]) + ([col("stacks", "굴뚝(상태 기준 대비)")] if group_by == "stack" else []) + [
         col("n_stacks", "굴뚝 수"), col("exceed", "초과"), col("near", "근접"), col("normal", "정상"), col("no_data", "자료 없음"),
         col("mean_ratio", "기준 대비 평균", "%"), col("max_ratio", "기준 대비 최고", "%")]
     res = ToolResult(
-        "signal_groups", "ok" if rows else "empty", f"{scope.label} {ITEM_LABEL[item]} {word}별 상태", cols, out,
+        "signal_groups", "ok" if rows else "empty", f"{scope.label} {ITEM_LABEL[item]} " + ("사업장별 굴뚝 목록" if group_by == "stack" else f"{word}별 상태"), cols, out,
         {"n_stacks": len(rows), "n_sites": len({r['site_id'] for r in rows}), "n_groups": len(groups), "group_by": group_by, "counts": counts, "near_pct": near_pct,
          "basis": "latest" if period.id == "latest" else "max", "limited": len(groups) > MAX_ROWS}, _meta(item, period, as_of),
     )

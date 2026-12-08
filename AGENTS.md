@@ -40,6 +40,7 @@ Claude Code는 `.claude/CLAUDE.md`를 통해, Codex는 이 파일을 직접 읽�
 - **브랜치는 사람이 만든다.** Spec Kit의 git 확장은 설치하지 않았다. spec 폴더와 브랜치는 서로 독립이며, 브랜치는 PR 단위로 아래 Git 규칙대로 이슈에서 만든다. 작은 spec 여러 개를 한 브랜치에 넣어도 된다.
 - **PR에는 spec·plan·tasks와 코드를 함께 올린다.** 리뷰어는 `spec.md`부터 읽는다.
 - `/speckit-implement`를 포함한 모든 Spec Kit 명령은 이 파일의 금지 사항을 그대로 따른다. (예: `terraform apply` 금지)
+- `.specify/feature.json`(지금 작업 중인 spec 표시)은 각자 로컬 상태라 커밋하지 않는다(`.gitignore`). 브랜치마다 값이 달라 머지 때마다 충돌했다.
 - **Spec Kit이 설치한 파일은 직접 고치지 않는다:** `.specify/scripts/`, `.specify/templates/`, `.specify/workflows/`, `.specify/integrations/`, `.claude/skills/speckit-*`, `.agents/skills/speckit-*`. 업그레이드하면 덮어써진다. 바꿔야 하면 A에게 요청한다.
 - Spec Kit 스크립트는 `python3`로 실행된다 (Python 3.11 이상). Windows에서 Codex를 쓰면 WSL 안에서 실행하거나 `python3` 명령이 동작하는지 먼저 확인한다.
 
@@ -71,7 +72,9 @@ infra/
 │   ├── tms-dashboard-load/  # 대시보드용 K-TMS 관측 RDS 적재: 30분·매일 예약 실행 + 상태 머신 + VPC Lambda (012)
 │   ├── tms-inference/    # 추론 파이프라인 틀: 결과 버킷 + 30분 예약(처음 꺼짐) + 상태 머신 + Lambda 5개(확인·피처·호출·판정·저장) + 슬롯별 SageMaker 서버리스(코드·슬롯 있을 때만) + 단계 변경 SNS (019)
 │   ├── tms-log-search/   # 서비스 로그 수집·분석: OpenSearch 도메인 + 라우터 Lambda + Firehose 3개 + 구독 필터 + 실패분 버킷 (014)
-│   └── tms-rag/          # RAG 근거 문서: 문서 버킷 + Bedrock 지식 기반·데이터 소스(벡터는 tms-logs의 rag-docs) + 서비스 역할 + 에이전트 서버 Retrieve 권한 + 팀원 로컬 검색 그룹 (016)
+│   ├── tms-ops-dashboard/ # 팀 운영 현황판(Quick Sight): VPC 연결 + 읽기 전용 DB 비밀(값은 사람) + RDS·Athena 데이터 소스 + 데이터셋·SPICE 갱신 + 요약 수집 Lambda(매일) + 현황판 버킷·Glue tms_ops (020)
+│   ├── tms-rag/          # RAG 근거 문서: 문서 버킷 + Bedrock 지식 기반·데이터 소스(벡터는 tms-logs의 rag-docs) + 서비스 역할 + 에이전트 서버 Retrieve 권한 + 팀원 로컬 검색 그룹 (016)
+│   └── tms-smoke-live/   # 연기 라이브 시연(B 105): IVS 비공개 채널·재생 공개 키 + 기록 버킷 + 작업자 IAM 사용자 + 서버 역할 추가 정책 + API 설정값(/tms/app/config/smoke-live-*) + IVS 예산 (022)
 └── modules/
     ├── raw-archive/          # 원본 보존 버킷
     └── scheduled-collector/  # 주기 실행 함수 (Lambda + 역할 + 스케줄 + 로그 + 알람), 수집기·누락률 리포트가 함께 사용
@@ -81,10 +84,12 @@ services/
 ├── tms-eda/              # JSONL → Parquet 변환 Glue 스크립트 + 백필 명령
 ├── tms-silver/           # Silver Glue 진입 스크립트 + 계약 검사 Lambda + 일괄 실행 명령 (TW CEMS, K-TMS)
 ├── agent-guard/          # 가드레일 응답 해석 규칙(guard_result, 에이전트도 같은 규칙) + 시험 문장·시험 도구 (A, 017)
-├── dashboard-{api,agent}/  # 대시보드 API·에이전트 서버 (D). 화면은 별도 저장소 SungChul23/smokestack-guard-web-v2(#94)
+├── dashboard-{api,agent}/  # 대시보드 API·에이전트 서버 (D). API 중 AI 예측 `app/forecasts.py`는 A(021). 화면은 별도 저장소 SungChul23/smokestack-guard-web-v3(#94, 12-07 v2에서 옮김)
 ├── dashboard-load/       # 관측 RDS 적재 Lambda + DB 마이그레이션 SQL + 사람 명령(migrate·load-ref·backfill) (A, 012)
 ├── tms-inference/        # 추론 흐름 Lambda 5개(확인·피처·호출·판정·저장) + 판정 규칙 rules.json(내용은 E). 피처는 012 읽기 + C 규칙 그대로, 추론 로직(inference.py)은 E (A, 019)
 ├── log-search/           # 로그 라우터 Lambda + OpenSearch 설정 정의·스크립트 + Dashboards 저장 객체 (A, 014)
+├── ops-collect/          # 현황판 요약 수집 Lambda: 수집 누락률·Silver/계약 실행 기록·에이전트 활동·비용 → 한 줄 JSON (A, 020)
+├── ops-dashboard/        # 팀 운영 현황판 문서·기준선 SQL·대시보드 백업 (A, 020)
 └── rag-docs/            # RAG 문서 원장 + PDF→md 변환·검사 + 메타데이터 + 검색 규칙(rag_query)·질문 도구·시험 질문 (A, 016)
 k_tms_synthetic/          # 평가·시연용 합성 생성기 (B, specs/b-collection/102)
 archive/                  # 쓰지 않는 참고용 코드(배포·CI 대상 아님). dashboard-web: 옮기기 전 화면(#94)
@@ -137,7 +142,9 @@ smokestack-tms-raw-952900391026/
   - 읽는 법과 버전 고정: `specs/a-platform/008-ktms-silver-pipeline/contracts/ktms-tables.md`
 - **문서 버킷 `smokestack-tms-rag-952900391026`은 원본 버킷과 따로다.** RAG 근거 문서(로컬에서 변환·검사한 md)와 `<파일>.metadata.json`만 `laws/`·`handbook/`에 둔다(다른 파일은 문서로 색인된다). 버전 관리, 지난 버전 30일 뒤 삭제. 원본 PDF는 저장소·버킷에 두지 않는다 (`specs/a-platform/016-rag-knowledge-base/`)
 - **로그 버킷 `smokestack-tms-logs-952900391026`은 원본 버킷과 따로다.** Firehose 전달 실패분만 두고 28일 뒤 지운다(버려도 되는 운영 데이터라 수명 주기 규칙을 둔다). 서비스 로그 원본은 CloudWatch Logs, 검색용 사본은 OpenSearch `tms-logs`(14일·활동 28일) (`specs/a-platform/014-log-opensearch/`)
+- **현황판 버킷 `smokestack-tms-ops-952900391026`은 원본과 따로다.** 요약 수집 Lambda만 `ops/<테이블>/dt=YYYY-MM-DD/part.jsonl`에 쓰고 Quick·Athena(`tms_ops`)가 읽는다. 원본 버킷은 그 Lambda가 읽기만 한다. Athena 결과 `athena-results/`는 7일 뒤 삭제 (`specs/a-platform/020-team-ops-dashboard/`)
 - **추론 결과 버킷 `smokestack-tms-inference-952900391026`은 원본·학습 버킷과 따로다.** `gold/features/`(판정 대상, 원본에서 다시 계산 가능해 90일 뒤 삭제), `gold/predictions/`(모델 응답)·`gold/decisions/`(최종 판정, 정본이라 지우지 않음), `state/`, `code/<버전>/`(E의 추론 코드, 덮어쓰지 않음). 최종 판정은 모델이 아니라 판정 단계가 규칙 파일로 한다. RDS `ml`은 복사본 (`specs/a-platform/019-inference-pipeline/`)
+- **연기 라이브 기록 버킷 `smokestack-vision-live-952900391026`은 원본 버킷과 따로다.** `smoke-live/` 아래 B의 계약 경로(`status/`·`runs/`·`events/`·`snapshots/`는 작업자 사용자만 쓰고, `control/viewers/`는 사이트 API만 쓴다). 사진 30일·시청 신호 1일 뒤 지우는 수명 주기를 둔다(시연용 데이터). 영상은 IVS 비공개 채널로만 나가고 저장하지 않는다 (`specs/a-platform/022-smoke-live-infra/`)
 - **RDS(PostgreSQL)는 서비스용 복사본이다.** 정본은 S3 Silver다. 대시보드 관측(`obs`)·기준 정보(`ref`)는 `tms-dashboard-load`가 원본에서 C의 Silver 규칙으로 채우고, 언제든 `backfill`로 다시 만들 수 있다. 측정값이 없는 칸은 0이 아니라 null + 상태 번호로 둔다. (`specs/a-platform/012-dashboard-rds-load/`)
 
 ## Terraform 규칙

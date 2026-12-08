@@ -1,5 +1,7 @@
 from datetime import datetime
 
+import pytest
+
 import common
 
 
@@ -70,3 +72,15 @@ def test_gold_key_rejects_unknown_kind():
         pass
     else:
         raise AssertionError("gold 아래 정해진 경로만")
+
+
+@pytest.mark.parametrize("slot,info,want", [
+    ("nox_clf", {"status": "ok", "uri": "s3://b/k"}, "s3://b/k"),
+    ("nox_clf", {"status": "failed", "uri": "s3://b/k"}, None),
+    ("sox_clf", {"status": "failed", "partial_status": "ok", "uri": "s3://b/k"}, "s3://b/k"),  # 완전 실패·부분 성공
+    ("sox_clf", {"status": "failed", "partial_status": "failed"}, None),
+    ("nox_reg", {"status": "failed", "partial_status": "ok", "uri": "s3://b/k"}, None),  # 부분 이력 슬롯이 아님
+    ("nox_clf", {"status": "skipped"}, None),
+])
+def test_prediction_uri_same_rule_for_decide_and_save(slot, info, want):
+    assert common.prediction_uri(slot, info) == want

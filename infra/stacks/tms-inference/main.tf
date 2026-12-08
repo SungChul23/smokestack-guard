@@ -125,7 +125,7 @@ locals {
         "certs/global-bundle.pem" = "${local.load_dir}/certs/global-bundle.pem"
       }
       memory  = 512
-      timeout = 120
+      timeout = 300 # 2026-12-04 120→300: 2슬롯 평균 25초·최대 35초, 6슬롯(설명 행 3배)이면 100초 안팎 예상. 넘기면 회차 전체 롤백
       vpc     = true
       layers  = [var.pandas_layer_arn, data.aws_lambda_layer_version.pg8000.arn]                                                # db.py가 pandas를 import
       env     = merge({ DB_USER = "tms_inference" }, var.inference_code_uri == "" ? {} : { CODE_URI = var.inference_code_uri }) # 빈 값은 Lambda가 저장하지 않아 매번 바뀜으로 잡힘

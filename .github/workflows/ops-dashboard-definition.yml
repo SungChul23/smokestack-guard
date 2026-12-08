@@ -1,0 +1,38 @@
+name: ops-dashboard-definition
+
+# 팀 운영 현황판 정의(A, 020 research R13): Quick 분석·대시보드 정의 JSON의 안쪽 참조 검사.
+# AWS를 부르지 않는다. 배포(deploy.py)는 사람이 한다.
+on:
+  push:
+    paths:
+      - "services/ops-dashboard/definition/**"
+      - ".github/workflows/ops-dashboard-definition.yml"
+  pull_request:
+    paths:
+      - "services/ops-dashboard/definition/**"
+      - ".github/workflows/ops-dashboard-definition.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/ops-dashboard/definition
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install pytest ruff boto3
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Test
+        run: pytest -q

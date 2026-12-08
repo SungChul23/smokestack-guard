@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from app.site_names import decide, near, parse
@@ -58,7 +58,8 @@ class PlanError(ValueError):
 # ── 범위 해석 ─────────────────────────────────────────────────
 # '3호'·'3호 굴뚝'도 번호다. 법령 표기 '제3호'는 번호가 아니므로 '제' 뒤는 뺀다(이름 905개에 숫자+호는 없다: 대호·금호·삼호처럼 호 앞이 글자다).
 _N = r"(\d{1,3}(?:-\d{1,2})?)"  # 겹치는 번호는 화면처럼 '15-2'(core.site_screen_codes)
-_CODE = re.compile(_N + r"\s*번\s*굴뚝|굴뚝\s*" + _N + r"|" + _N + r"\s*호기|" + _N + r"\s*번|(?<!제)(?<!\d)" + _N + r"\s*호(?:\s*굴뚝)?(?![가-힣])")
+_COUNT_AFTER = r"(?!\d|\s*(?:개|곳|기|대|군데))"  # '굴뚝 5개'·'굴뚝 3곳'의 숫자는 개수다(12-07: '굴뚝 개수가 5개 이상')
+_CODE = re.compile(_N + r"\s*번\s*굴뚝|굴뚝\s*" + _N + _COUNT_AFTER + r"|" + _N + r"\s*호기|" + _N + r"\s*번|(?<!제)(?<!\d)" + _N + r"\s*호(?:\s*굴뚝)?(?![가-힣])")
 
 
 _BARE_TAIL = re.compile(r"^(.*\S)\s+" + _N + r"$")  # 끝에 띄어 쓴 번호만: 이름으로 못 찾을 때만 쓴다
@@ -179,9 +180,16 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
         if not region:
             return ToolResult(tool, "error", notices=["지역을 입력해 주십시오."])
         sc = Scope("region", region, region=region)
-        _, sp = sc.sql()  # 지역 조건의 바인딩 값(별칭 적용: 충북 → 충청북도)
-        n = db.query("SELECT count(*) AS n FROM ref.site si WHERE si.region_sido LIKE %s OR si.region_sigungu LIKE %s", sp)[0]["n"]
+        where, sp = sc.sql()  # 지역 조건(별칭 적용: 충북 → 충청북도, '경기 이천' → 경기 + 이천)
+        n = db.query(f"SELECT count(*) AS n FROM ref.site si WHERE {where}", sp)[0]["n"]
         if not n:
+            words = region.split()
+            if len(words) >= 2:  # 시·도와 시·군·구가 어긋남('강원도 이천시', 12-07 운영): 시·군·구가 있는 시·도를 알려 준다
+                rest = " ".join(words[1:])
+                at = db.query("SELECT DISTINCT si.region_sido AS sido, si.region_sigungu AS sgg FROM ref.site si WHERE si.region_sigungu LIKE %s ORDER BY 1 LIMIT 3", [f"{rest}%"])
+                if at:
+                    where_ = ", ".join(f"{x['sgg']}({x['sido']})" for x in at)
+                    return ToolResult(tool, "error", notices=[f"'{_short(region)}' 지역은 없습니다. {where_}에 있습니다. 시·군·구 이름만으로 물어보셔도 됩니다."])
             return ToolResult(tool, "error", notices=[f"'{_short(region)}' 지역의 사업장을 찾지 못했습니다. 시·도 또는 시·군·구 이름으로 입력해 주십시오."])
         return sc
     if kind == "national":
@@ -261,7 +269,8 @@ RANGE_KEYS = ("date_from", "date_to", "time_from", "time_to")
 def _period(ctx: Ctx, args: dict, default: str, key: str = "period", date_key: str = "date"):
     """기간. 세세한 날짜·시각 범위(date_from·date_to·time_from·time_to)를 말했을 때만 그 범위(최대 31일, 2026-12-05)."""
     if key == "period" and any(args.get(k) for k in RANGE_KEYS):
-        day = args.get("date_from") or args.get("date") or ctx.now.date().isoformat()
+        base = ctx.now.date() - timedelta(days=1) if args.get("period") == "yesterday" else ctx.now.date()  # '어제 12시'(12-07 측정: 오늘 12시로 찾아 '아직 자료가 없는 시각')
+        day = args.get("date_from") or args.get("date") or base.isoformat()
         return rr.range_period(day, args.get("date_to") or day, args.get("time_from"), args.get("time_to"), ctx.now, latest_as_of(ctx.db, ctx.now))
     return resolve_period(str(args.get(key) or default), ctx.now, latest_as_of(ctx.db, ctx.now), args.get(date_key))
 
@@ -278,12 +287,18 @@ def _card_attention(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_value(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
-    return q.stack_value(ctx.db, scope, _item(a), _period(ctx, a, "latest"), str(a.get("measure") or "last"), _asof(ctx))
+    measure = str(a.get("measure") or "last")
+    period = _period(ctx, a, "latest")
+    if period.id == "latest" and measure != "last":  # '최근 값'의 창(24시간)에서 최댓값·평균: 기간 이름을 '최근 24시간'으로(12-07 감중: 최댓값을 '가장 최근 값'이라 말함)
+        period = resolve_period("h24", ctx.now, _asof(ctx))
+    return q.stack_value(ctx.db, scope, _item(a), period, measure, _asof(ctx))
 
 
 def _card_rank(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     metric = "ratio" if a.get("metric") == "ratio" else "value"  # '비율 높은 곳'은 기준 대비 % 순(12-04 운영: ppm 순으로 답함)
-    return q.rank_stacks(ctx.db, scope, _item(a), _period(ctx, a, "yesterday"), str(a.get("measure") or "max"), metric, str(a.get("direction") or "high"), int(a.get("top_n") or 5), _asof(ctx))
+    period = _period(ctx, a, "yesterday")
+    measure = "last" if period.id == "latest" else str(a.get("measure") or "max")  # '지금 가장 높은 곳'은 굴뚝마다 지금 값으로(12-07 재시험: 최댓값 174 ppm인데 지금 값은 103 ppm)
+    return q.rank_stacks(ctx.db, scope, _item(a), period, measure, metric, str(a.get("direction") or "high"), int(a.get("top_n") or 5), _asof(ctx))
 
 
 def _card_site_view(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -320,6 +335,8 @@ def _card_limit_status(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
             raise PlanError("기준 시점을 다시 선택해 주십시오.")
         start, end = qm.overnight_window(since, ctx.now, as_of)
         period = Period("range", f"{start:%m-%d %H:%M} ~ {end:%m-%d %H:%M}", start, end, max(int((end - start) / SLOT), 0))
+    elif look == "now":  # '지금 넘은 곳'은 기간 말과 상관없이 최근 3시간 안 마지막 값(12-07 재시험: period=today와 함께 와서 03:30 값까지 '지금 초과' 17곳)
+        period = resolve_period("latest", ctx.now, as_of)
     else:
         period = _period(ctx, a, "today")
     cond = str(a.get("condition") or "exceed")
@@ -331,7 +348,21 @@ def _card_limit_status(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 def _card_empty_cells(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     from app.tools.queries_empty import empty_cells
 
-    return empty_cells(ctx.db, scope, _item(a), _period(ctx, a, "today"), str(a.get("focus") or "empty"), _asof(ctx))
+    return empty_cells(ctx.db, scope, _item(a), _period(ctx, a, "today"), str(a.get("focus") or "empty"), _asof(ctx), top_n=a.get("top_n"))
+
+
+def _card_why_now(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    """'왜 지금 초과로 나와?'(12-07): 판단 근거(최근 값·기준·언제부터·직전 빈 구간). 고정 계획에서만 부른다."""
+    from app.tools.queries_why import why_now
+
+    return why_now(ctx.db, scope, _item(a), ctx.now, _asof(ctx))
+
+
+def _card_surge(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    """급등(12-07): 최근 N시간(기본 3, 최대 24)."""
+    from app.tools.queries_surge import surge
+
+    return surge(ctx.db, scope, _item(a), a.get("hours"), ctx.now, _asof(ctx))
 
 
 def _card_hour_pattern(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -352,10 +383,10 @@ def _card_stack_summary(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     item = _item(a)
     as_of = _asof(ctx)
     now_r = q.stack_value(ctx.db, scope, item, resolve_period("latest", ctx.now, as_of), "last", as_of)
-    today_max = q.stack_value(ctx.db, scope, item, resolve_period("today", ctx.now, as_of), "max", as_of)
+    today_max = q.stack_value(ctx.db, scope, item, resolve_period("today", ctx.now, as_of), "peak_time", as_of)  # 최고값과 그 시각(같은 값이 여럿이면 처음 시각, 12-07)
     yday_mean = q.stack_value(ctx.db, scope, item, resolve_period("yesterday", ctx.now, as_of), "mean", as_of)
     rows = []
-    for label, r, extra in (("지금 값", now_r, "at"), ("오늘 최고", today_max, None), ("어제 평균", yday_mean, None)):
+    for label, r, extra in (("지금 값", now_r, "at"), ("오늘 최고", today_max, "at"), ("어제 평균", yday_mean, None)):
         s = r.summary
         rows.append({"label": label, "value": s.get("value"), "ratio_pct": s.get("ratio_pct"), "n_used": s.get("n_used"), "n_excluded": s.get("n_excluded"), "n_missing": s.get("n_missing"), "at": s.get(extra) if extra else None})
     out = ToolResult(
@@ -382,7 +413,11 @@ def _card_status_help(ctx: Ctx, a: dict, _scope: Scope | None) -> ToolResult:
 
 
 def _card_signal(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
-    return q.signal(ctx.db, scope, _item(a), _period(ctx, a, "latest"), _asof(ctx), group_by=str(a.get("group_by") or "status"))
+    min_stacks = a.get("min_stacks")
+    group_by = str(a.get("group_by") or "status")
+    if min_stacks and group_by not in ("site", "stack"):  # 굴뚝 수 조건은 사업장 단위(12-07)
+        group_by = "site"
+    return q.signal(ctx.db, scope, _item(a), _period(ctx, a, "latest"), _asof(ctx), group_by=group_by, min_stacks=int(min_stacks) if min_stacks else None)
 
 
 def _card_exceed_history(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -528,7 +563,8 @@ HANDLERS: dict[str, Handler] = {
     "trend": _h(_card_trend, "stack", "pollutant", "period", "date", "grain", "date_from", "date_to", "time_from", "time_to"),
     "last_ok": _h(_card_last_ok, "stack", "pollutant", "view"),
     "limit_status": _h(_card_limit_status, "any", "pollutant", "period", "date", "look", "condition", "threshold", "since", "date_from", "date_to", "time_from", "time_to"),
-    "empty_cells": _h(_card_empty_cells, "any", "pollutant", "period", "date", "focus", "date_from", "date_to", "time_from", "time_to"),
+    "empty_cells": _h(_card_empty_cells, "any", "pollutant", "period", "date", "focus", "top_n", "date_from", "date_to", "time_from", "time_to"),
+    "surge": _h(_card_surge, "any", "pollutant", "hours"),
     "hour_pattern": _h(_card_hour_pattern, "any", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to"),
     "margin": _h(_card_margin, "stack", "pollutant", "period"),
     "stack_summary": _h(_card_stack_summary, "stack", "pollutant"),
@@ -544,7 +580,7 @@ HANDLERS: dict[str, Handler] = {
 # 카드 전용 도구: 화면 카드로만 실행하고 모델이 고르는 도구 목록(llm_schema)에는 넣지 않는다.
 # (목록에 넣으면 캐시된 프롬프트와 도구 선택 정확도가 바뀌어 평가를 다시 해야 한다. 자유 입력에 열 때 평가 후 옮긴다.)
 CARD_ONLY: dict[str, Handler] = {
-    "signal": _h(_card_signal, "any", "pollutant", "period", "date", "group_by", "date_from", "date_to", "time_from", "time_to"),
+    "signal": _h(_card_signal, "any", "pollutant", "period", "date", "group_by", "min_stacks", "date_from", "date_to", "time_from", "time_to"),
     "exceed_history": _h(_card_exceed_history, "any", "pollutant", "period", "date"),
     "exceed_duration": _h(_card_exceed_duration, "stack", "pollutant", "period", "date"),
     "excluded": _h(_card_excluded, "any", "pollutant", "period", "date", "status", "group_by", "date_from", "date_to", "time_from", "time_to"),
@@ -555,10 +591,11 @@ CARD_ONLY: dict[str, Handler] = {
     "report": _h(_card_report, "any", "kind", "date", "date_from", "date_to", "time_from", "time_to"),
     "month_card": _h(_card_month_card, "any", "pollutant", "period"),
     "complaint": _h(_card_complaint, "site", "pollutant", "period", "date"),
+    "why_now": _h(_card_why_now, "stack", "pollutant"),  # 고정 계획 전용(route.WHY_ASK), 모델 도구 아님
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}
-AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
+AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status", "surge", "why_now"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
 
 
 FILTERABLE = frozenset({"attention", "rank", "reception", "site_view", "signal", "exceed_history"})

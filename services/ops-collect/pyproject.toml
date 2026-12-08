@@ -1,0 +1,20 @@
+[project]
+name = "tms-ops-collect"
+version = "0.1.0"
+description = "팀 운영 현황판 요약 수집 Lambda: 수집·계약·에이전트·비용 → JSONL (spec 020)"
+requires-python = ">=3.11"
+dependencies = []  # Lambda는 표준 라이브러리 + boto3(런타임 내장)
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[tool.setuptools]
+py-modules = []
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"

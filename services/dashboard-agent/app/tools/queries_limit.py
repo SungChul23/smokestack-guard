@@ -28,6 +28,38 @@ from app.tools.queries import (
 FOCUS = ("now", "any", "count", "duration", "new")
 
 
+def _by_site(res: ToolResult, matched: list[dict], focus: str) -> None:
+    """지역 범위: 해당 굴뚝을 사업장별로 묶고, 사업장 줄에는 그 기간에 해당한 굴뚝 번호만 적는다(12-07 결정: '지난주 경기도 초과 굴뚝'.
+    굴뚝마다 한 줄이면 경기도 82곳이 40줄에서 잘렸다). 사업장 순서는 굴뚝 순서(focus의 줄 세우기)에서 처음 나온 순서."""
+    def fact(x: dict) -> str:
+        if focus == "count":
+            return f"{x['n_events']}번"
+        if focus == "duration":
+            return f"{x['longest_minutes']}분"
+        v = x["latest_ratio_pct"] if focus == "now" else x["max_ratio_pct"]
+        return "-" if v is None else f"{v}%"
+
+    groups: dict[str, dict] = {}
+    for x in matched:
+        g = groups.setdefault(x["site_id"], {"group": x["site_name"], "site_id": x["site_id"], "region": x["region"], "n_hit": 0, "stacks": [], "max_ratio_pct": None, "extreme": False})
+        g["n_hit"] += 1
+        g["stacks"].append(f"{x['stack_code']}({fact(x)})")
+        if x["max_ratio_pct"] is not None and (g["max_ratio_pct"] is None or x["max_ratio_pct"] > g["max_ratio_pct"]):
+            g["max_ratio_pct"] = x["max_ratio_pct"]
+        g["extreme"] = g["extreme"] or x["extreme"]
+    rows = [{**g, "stacks": " · ".join(g["stacks"])} for g in groups.values()]
+    what = {"count": "초과 횟수", "duration": "가장 긴 초과", "now": "지금 기준 대비"}.get(focus, "기간 최대 기준 대비")
+    res.columns = [col("group", "사업장"), col("region", "지역"), col("n_hit", "해당 굴뚝 수"), col("stacks", f"굴뚝 번호({what})"), col("max_ratio_pct", "사업장 최고 기준 대비", "%")]
+    res.rows = rows[:MAX_ROWS]
+    res.title += " (사업장별)"
+    res.summary.update(group_by="site", n_sites_matched=len(rows), n_listed=len(res.rows), top=matched[0])
+    res.notices = [n for n in res.notices if "곳만 보여 드립니다" not in n]  # 굴뚝 줄이 잘렸다는 안내는 묶음에는 맞지 않다
+    if any(x["extreme"] for x in matched) and EXTREME_NOTE not in res.notices:
+        res.notices.append(EXTREME_NOTE)
+    if len(rows) > MAX_ROWS:
+        res.notices.append(f"해당하는 사업장 {len(rows)}곳 중 {MAX_ROWS}곳만 보여 드립니다.")
+
+
 def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | None, condition: str, threshold: float | None, as_of: datetime | None) -> ToolResult:
     _check_item(item)
     focus = focus or ("now" if period.id == "latest" else "any")
@@ -82,15 +114,17 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
         runs_by.setdefault(r["stack_key"], []).append(r)
     latest_basis = period.id == "latest"
     out = []
+    raw: dict[str, tuple] = {}  # 반올림 전 비율: 고르기와 상태 개수가 같은 값을 본다(12-07 운영: 99.96%가 목록에는 초과, 개수에는 근접 → 83곳 vs 초과 82)
     for r in rows:
         runs = _exceed_runs(runs_by.get(r["stack_key"], []))
         longest = max(runs, key=lambda x: (x["slots"], x["start"]), default=None)
         lr, mr = r["latest_ratio"], r["max_ratio"]
+        raw[r["stack_key"]] = (lr, mr)
         cur = runs[-1] if runs and lr is not None and lr >= 100 and runs[-1]["last"] == r["latest_at"] else None
         basis = lr if latest_basis else mr
         state = "자료 없음" if basis is None else ("초과" if basis >= 100 else ("근접" if basis >= near else "정상"))
         x = {
-            "subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack_key": r["stack_key"], "site_id": r["site_id"],
+            "subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack_key": r["stack_key"], "site_id": r["site_id"], "site_name": r["display_name"], "stack_code": r["stack_code"],
             "sido": r["region_sido"], "region": " ".join(v for v in (r["region_sido"], r["region_sigungu"]) if v),
             "latest_ratio_pct": _round(lr, 1), "latest_value": _round(r["latest_value"]), "latest_at": r["latest_at"],
             "max_ratio_pct": _round(mr, 1), "max_value": _round(r["max_value"]), "max_at": r["max_at"], "limit_value": _round(r["limit_value"]),
@@ -107,8 +141,8 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
         return v is not None and v >= low and (high is None or v < high)
 
     pick = {
-        "now": (lambda x: hit(x["latest_ratio_pct"]), lambda x: (-(x["latest_ratio_pct"] or 0), x["subject"])),
-        "any": (lambda x: hit(x["max_ratio_pct"]), lambda x: (-(x["max_ratio_pct"] or 0), x["subject"])),
+        "now": (lambda x: hit(raw[x["stack_key"]][0]), lambda x: (-(x["latest_ratio_pct"] or 0), x["subject"])),
+        "any": (lambda x: hit(raw[x["stack_key"]][1]), lambda x: (-(x["max_ratio_pct"] or 0), x["subject"])),
         "count": (lambda x: x["n_events"] > 0, lambda x: (-x["n_events"], -x["n_exceed_slots"], x["subject"])),
         "duration": (lambda x: x["longest_minutes"] > 0, lambda x: (-x["longest_minutes"], x["subject"])),
         "new": (lambda x: x["n_exceed_slots"] > 0 and (x["before_ratio_pct"] is None or x["before_ratio_pct"] < 100), lambda x: (x["first_exceed_at"], x["subject"])),
@@ -144,6 +178,8 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
         res.notices.append(f"해당하는 굴뚝 {len(matched)}곳 중 {MAX_ROWS}곳만 보여 드립니다.")
     if any(x["extreme"] for x in listed):
         res.notices.append(EXTREME_NOTE)
+    if scope.kind == "region" and matched:
+        _by_site(res, matched, focus)
     if scope.kind == "stack" and out:  # 굴뚝 하나: 거르지 않고 그 굴뚝의 사실을 그대로(초과가 없어도 보인다)
         res.rows = out[:1]
         if out[0]["n_events"]:

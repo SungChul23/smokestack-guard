@@ -5,7 +5,7 @@
 **정한 것**
 
 1. 피처는 이름 붙은 22개로 보낸다(순서 어긋남 방지). 값이 없으면 `null`.
-2. 추론 코드는 확률·예측값·설명을 돌려준다. 임계값을 적용한 `entry_pred_60m`·`threshold`도 오지만 파이프라인은 **참고로만 보관**하고, 단계는 `rules.json`이 정한다.
+2. 추론 코드는 확률·예측값·설명을 돌려준다. 모델별 저장 임계값으로 생성한 `entry_pred_60m`은 판정 v2의 AI 경고에 사용한다. 단계 우선순위는 `rules.json`이 정한다.
 3. 설명(SHAP)은 `shap.top3`로 받아 `ml.explanation`에 저장한다. 화면 문구 매핑은 A·D가 한다. **분류 기여도 단위는 log-odds**다(확률 %가 아님).
 4. SOx 분류만 부분 이력 행을 받는다(회의 결정). 부분 이력 행은 `history` 증빙을 붙여 완전 이력 행과 **따로 묶어** 보낸다.
 
@@ -65,7 +65,7 @@
 }
 ```
 
-- 보내는 조건: SOx · 6칸 미달 · 현재·30분 전 관측 ok · 현재 비율 < 90 · 관측 칸 기준치 같음. 아니면 보내지 않고 판단 보류.
+- 보내는 조건: SOx · 6칸 미달 · 현재·30분 전 관측 ok · 현재 비율 < 90 · 관측 칸 기준치 같음. 조건을 충족하지 않으면 부분 이력 추론을 생략한다. 현재 관측이 유효하면 실측 기준으로 판정한다.
 - `history` 순서: 현재, -30, -60, -90, -120, -150분. ok가 아니거나 없는 칸은 `null`(피처 lag도 null). `unit`은 K-TMS Silver에 칼럼이 없어 학습과 같이 `ppm`.
 - `ratio_pct`는 피처와 같은 계산(Silver `ratio × 100`)이라 E 검사(lag와 정확히 같은지)를 통과한다.
 
@@ -97,7 +97,8 @@
 | `history_cohort` | `ml.prediction.history_cohort` (complete · partial) |
 | `shap.status`·`contribution_unit`·`base_value`·`raw_margin` | `ml.prediction` 같은 이름 칸 |
 | `shap.top3[]` | `ml.explanation` 순위 1~3 (`feature`, `value`, `value_unit`, `contribution`) |
-| 그 밖(`entry_pred_60m`, `threshold`, `model_version`) | `ml.prediction.values`에 참고로 보관. 판정에 쓰지 않음 |
+| `entry_pred_60m` | 모델별 임계값을 적용한 **정수** 0·1(JSON `0`·`1`). 1이면 판정 v2에서 AI 경고 조건에 해당. 결과가 없으면 null. `true`·`1.0` 같은 다른 형은 판정이 null로 보아 AI 경고가 켜지지 않는다 |
+| `threshold`, `model_version` | `ml.prediction.values`에 보관 |
 
 - 요청과 응답의 행이 다르거나 `model_id`가 없거나 여러 개면 그 묶음을 실패로 적는다. 판정은 그 슬롯 결과 없이 한다.
 - SHAP을 지원하지 않는 모델(RandomForest 등)은 `shap.status = unsupported_model`, `top3 = []`.

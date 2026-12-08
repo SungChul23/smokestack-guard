@@ -1,21 +1,21 @@
 """④ 판정 = 룰 엔진 (spec 019 FR-014~FR-020, research R11, data-model §3).
 
 판정 대상 전체(데이터 부족·상태 이상 포함)에 대해 규칙 파일(rules.json)의 규칙을 위에서부터 보고
-처음 맞는 규칙의 단계로 정한다. 모델 응답은 숫자(분류 확률·회귀 예측값)만 쓰고,
-응답에 단계 같은 판정 칸이 있어도 쓰지 않는다(FR-018). 판정 결과는 결과 버킷 gold/decisions/(정본).
+처음 맞는 규칙의 단계로 정한다. 분류는 모델 임계값이 적용된 entry_pred_60m을 쓴다.
+회귀 예측과 모델이 반환한 자체 단계는 판정에 사용하지 않는다. 판정 결과는 결과 버킷 gold/decisions/(정본).
 """
 from __future__ import annotations
 
 import json
+import math
 import time
 from pathlib import Path
 
 import common
 
 RULES_PATH = Path(__file__).resolve().parent / "rules.json"
-CONDITIONS = {"status_not_ok", "eligible", "has_model", "ratio_gte", "ratio_lt",
-              "prob_gte", "prob_lt", "pred_gte", "pred_lt"}
-BOOL_CONDITIONS = {"status_not_ok", "eligible", "has_model"}
+BOOL_CONDITIONS = {"observation_invalid", "entry_positive"}
+CONDITIONS = BOOL_CONDITIONS | {"ratio_gte", "ratio_lt"}
 
 
 def load_rules(path: Path | str = RULES_PATH) -> dict:
@@ -23,6 +23,12 @@ def load_rules(path: Path | str = RULES_PATH) -> dict:
     rules = json.loads(Path(path).read_text(encoding="utf-8"))
     if not rules.get("version") or not isinstance(rules.get("rules"), list) or not rules["rules"]:
         raise ValueError("규칙 파일에 version과 rules가 있어야 한다")
+    primary_reg = rules.get("primary_reg", {})
+    if not isinstance(primary_reg, dict):
+        raise ValueError("primary_reg는 객체여야 한다")
+    for item, slot in primary_reg.items():
+        if not isinstance(slot, str) or common.SLOTS.get(slot) != item or common.slot_kind(slot) != "reg":
+            raise ValueError(f"primary_reg는 같은 물질의 회귀 슬롯이어야 한다: {item} → {slot!r}")
     names = set()
     for r in rules["rules"]:
         name, when, stage = r.get("name"), r.get("when"), r.get("stage")
@@ -44,24 +50,30 @@ def load_rules(path: Path | str = RULES_PATH) -> dict:
     return rules
 
 
-def _cmp(value, op: str, limit) -> bool:
-    if value is None:  # 값이 없으면 비교 조건은 맞지 않는다
-        return False
-    return value >= limit if op == "gte" else value < limit
+def primary_reg_slots(rules: dict) -> dict[str, str]:
+    """물질별 주 회귀 슬롯(판정 행 pred_ratio_60m에 쓰는 슬롯). 규칙 파일 primary_reg가 없으면 직접 회귀 {item}_reg.
+    운영은 물질별 분류 1개 + 회귀 1개다. 직접·변화량 중 선정된 회귀를 설정으로 고른다(#106 E 리뷰, 2026-12-07)."""
+    items = sorted(set(common.SLOTS.values()))
+    return {it: (rules.get("primary_reg") or {}).get(it, f"{it}_reg") for it in items}
+
+
+def _finite(value) -> float | None:
+    number = common.num(value)
+    return number if number is not None and math.isfinite(number) else None
 
 
 def matches(when: dict, row: dict) -> bool:
+    ratio = row["ratio_pct"]
     for k, v in when.items():
-        if k == "status_not_ok":
-            ok = (row["status"] != "ok") == v
-        elif k == "eligible":
-            ok = bool(row["inference_eligible"]) == v
-        elif k == "has_model":
-            ok = (row["entry_prob_60m"] is not None or row["pred_ratio_60m"] is not None) == v
+        if k == "observation_invalid":
+            ok = (row["status"] != "ok" or ratio is None) == v
+        elif k == "entry_positive":
+            decision = row["entry_pred_60m"]
+            ok = decision is not None and (decision == 1) == v
+        elif k == "ratio_gte":
+            ok = ratio is not None and ratio >= v
         else:
-            field, op = k.rsplit("_", 1)
-            value = {"ratio": row["ratio_pct"], "prob": row["entry_prob_60m"], "pred": row["pred_ratio_60m"]}[field]
-            ok = _cmp(value, op, v)
+            ok = ratio is not None and ratio < v
         if not ok:
             return False
     return True
@@ -74,28 +86,35 @@ def judge(rules: dict, row: dict) -> tuple[str, str]:
     raise AssertionError("마지막 규칙이 항상 맞으므로 오지 않는다")
 
 
-def model_values(predictions: dict[str, dict]) -> dict[tuple, dict]:
-    """슬롯별 응답 → {(stack_key, item, measured_at): {entry_prob_60m, pred_ratio_60m, model_ids}}.
-    분류 슬롯은 확률만, 회귀 슬롯은 예측값만 쓴다. 그 밖의 칸(단계 등)은 보지 않는다."""
+def model_values(predictions: dict[str, dict], primary_reg: dict[str, str] | None = None) -> dict[tuple, dict]:
+    """Extract classifier outputs and the already-restored primary regression forecast."""
+    primary_reg = primary_reg or {}
     out: dict[tuple, dict] = {}
     for slot, body in predictions.items():
-        kind = slot.split("_")[1]
-        field = "entry_prob_60m" if kind == "clf" else "pred_ratio_60m"
+        item = common.SLOTS[slot]
+        classifier = common.slot_kind(slot) == "clf"
         for p in body.get("predictions", []):
             key = (p["stack_key"], p["item"], p["measured_at"])
-            v = out.setdefault(key, {"entry_prob_60m": None, "pred_ratio_60m": None, "model_ids": {}})
-            v[field] = common.num(p.get(field))
+            v = out.setdefault(key, {"model_ids": {}})
+            if classifier:
+                v["entry_prob_60m"] = _finite(p.get("entry_prob_60m"))
+                decision = p.get("entry_pred_60m")
+                v["entry_pred_60m"] = decision if type(decision) is int and decision in (0, 1) else None
+            elif slot == primary_reg.get(item, f"{item}_reg"):
+                v["pred_ratio_60m"] = _finite(p.get("pred_ratio_60m"))
             v["model_ids"][slot] = body.get("model_id")
     return out
 
 
 def decide_rows(rules: dict, targets: list[dict], predictions: dict[str, dict]) -> list[dict]:
-    values = model_values(predictions)
+    values = model_values(predictions, primary_reg_slots(rules))
     out = []
     for t in targets:
         m = values.get((t["stack_key"], t["item"], t["measured_at"]), {})
         row = {
             **t,
+            "ratio_pct": _finite(t.get("ratio_pct")),
+            "entry_pred_60m": m.get("entry_pred_60m"),
             "entry_prob_60m": m.get("entry_prob_60m"),
             "pred_ratio_60m": m.get("pred_ratio_60m"),
         }
@@ -103,7 +122,8 @@ def decide_rows(rules: dict, targets: list[dict], predictions: dict[str, dict]) 
         out.append({
             "stack_key": t["stack_key"], "item": t["item"], "measured_at": t["measured_at"],
             "stage": stage, "rule": rule, "rules_version": rules["version"],
-            "ratio_pct": t["ratio_pct"], "entry_prob_60m": row["entry_prob_60m"],
+            "ratio_pct": row["ratio_pct"], "entry_prob_60m": row["entry_prob_60m"],
+            "entry_pred_60m": row["entry_pred_60m"],
             "pred_ratio_60m": row["pred_ratio_60m"], "model_ids": m.get("model_ids", {}),
         })
     return out
@@ -121,8 +141,8 @@ def handler(event, context=None, s3=None, rules_path: Path | str = RULES_PATH):
         raise RuntimeError(f"피처 파일이 없다: {event['features_uri']}")
     predictions = {}
     for slot, info in (event.get("slots") or {}).items():
-        if info.get("status") == "ok" and info.get("uri"):  # 실패한 슬롯은 결과 없이 판정한다
-            predictions[slot] = common.get_json(s3, *common.split_uri(info["uri"])) or {}
+        if uri := common.prediction_uri(slot, info):  # 실패한 슬롯은 결과 없이 판정한다
+            predictions[slot] = common.get_json(s3, *common.split_uri(uri)) or {}
     rows = decide_rows(rules, features["rows"], predictions)
     counts: dict[str, int] = {}
     for r in rows:

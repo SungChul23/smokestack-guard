@@ -56,45 +56,41 @@ code/<버전>/sourcedir.tar.gz                          추론 코드 (E, 덮어
 |---|---|
 | `stack_key`, `item`, `measured_at` | 키 |
 | `stage` | 정상 · 주의 · 경고 · 위험 · 초과 · 판단 보류 |
-| `rule` | 맞은 규칙 이름 (예: `current_exceed`, `insufficient_history`) |
+| `rule` | 맞은 규칙 이름 (예: `current_exceed`, `observation_invalid`) |
 | `rules_version` | 규칙 파일 버전 |
 | `ratio_pct` | 현재 비율 |
 | `entry_prob_60m` | 분류 슬롯 확률 (없으면 null) |
-| `pred_ratio_60m` | 회귀 슬롯 예측값 (없으면 null) |
+| `entry_pred_60m` | 모델별 임계값으로 판정한 분류 결과 (정수 0·1, 없으면 null). 다른 형(`true`·`1.0`)은 null로 보아 AI 경고가 켜지지 않는다. Gold 판정 행에만 있고 RDS `ml.decision`에는 열이 없다(아래 §ml.decision) |
+| `pred_ratio_60m` | 대표 회귀 슬롯의 60분 후 기준대비율 (없으면 null) |
 | `model_ids` | 쓴 슬롯 → 모델 ID (없으면 `{}`) |
 
-## 3. 규칙 파일 (`services/tms-inference/rules.json`)
+## 3. 판정 규칙 v2
 
-```json
-{
-  "version": "v1",
-  "rules": [
-    {"name": "status_not_ok",        "when": {"status_not_ok": true},  "stage": "판단 보류"},
-    {"name": "insufficient_history", "when": {"eligible": false, "has_model": false}, "stage": "판단 보류"},
-    {"name": "current_exceed",       "when": {"ratio_gte": 100},       "stage": "초과"},
-    {"name": "current_danger",       "when": {"ratio_gte": 90},        "stage": "위험"},
-    {"name": "current_warn",         "when": {"ratio_gte": 80},        "stage": "경고"},
-    {"name": "current_caution",      "when": {"ratio_gte": 70},        "stage": "주의"},
-    {"name": "normal",               "when": {},                       "stage": "정상"}
-  ]
-}
-```
+[규칙 파일](../../../services/tms-inference/rules.json)의 위에서부터 처음 맞는 규칙을 적용한다.
 
-- v1(2026-12-01): `insufficient_history`에 `has_model: false`를 더해, 모델 결과가 온 SOx 부분 이력 행은 판단 보류로 끝내지 않는다.
-- 위에서부터 보고 처음 맞는 규칙으로 정한다. `when`의 조건은 모두 만족해야 맞는다. 빈 `when`은 항상 맞는다(마지막 줄).
-- 조건 칸(이 밖의 칸이면 판정 실패):
-
-| 칸 | 값 | 뜻 |
+| 우선순위 | 조건 | 단계 |
 |---|---|---|
-| `status_not_ok` | bool | `status != ok` |
-| `eligible` | bool | `inference_eligible` |
-| `has_model` | bool | 이 항목의 분류 또는 회귀 결과가 있음 |
-| `ratio_gte` · `ratio_lt` | 수 | 현재 비율 |
-| `prob_gte` · `prob_lt` | 수 | 분류 확률 (결과 없으면 이 조건은 안 맞음) |
-| `pred_gte` · `pred_lt` | 수 | 회귀 예측값 (결과 없으면 안 맞음) |
+| 1 | 현재 관측 상태가 정상(ok)이 아니거나 기준대비율이 결측·비유한 | 판단 보류 |
+| 2 | 현재 100% 이상 | 초과 |
+| 3 | 현재 90% 이상 | 위험 |
+| 4 | 분류 응답의 `entry_pred_60m = 1` | 경고 |
+| 5 | 현재 80% 이상 | 경고 |
+| 6 | 현재 70% 이상 | 주의 |
+| 7 | 그 외 유효 관측 | 정상 |
 
-- 모델 규칙 예(E가 정하면 `current_danger` 위 등에 더함): `{"name": "model_entry", "when": {"prob_gte": 0.318}, "stage": "위험"}`, `{"name": "model_ratio_warn", "when": {"pred_gte": 80, "pred_lt": 90}, "stage": "경고"}`.
-- 분류 모델은 현재 비율 < 90인 행으로만 학습했다(`label_entry_60m`는 이미 90 이상이면 비어 있음). 그래서 90 이상은 현재 값 규칙이 먼저 판정하는 것이 학습과 맞다.
+실측이 유효하면 추론 부적격이거나 슬롯이 실패해도 현재 비율로 판정한다.
+판정 단위는 `(stack_key, item, measured_at)`이다. 분류 확률 및 판정값이 누락되면 각각 `null`로 기록한다.
+
+| 물질 | 분류 모델 | 대표 회귀 슬롯 | 회귀 모델 |
+|---|---|---|---|
+| NOx | N5.2-C | `nox_delta_reg` | N6.2-R |
+| SOx | S5.1-C | `sox_reg` | S6.3-R |
+
+분류 결과는 엔드포인트가 모델별 저장 임계값을 적용해 산출한다. 대표 회귀 슬롯의
+`pred_ratio_60m`은 60분 후 기준대비율(%)이며 참고 정보로 제공한다. N6.2-R은
+엔드포인트에서 현재값을 더해 복원한 결과를 제공한다. 대표 회귀 슬롯이 실패하면 예측값은 `null`이다.
+`primary_reg`에는 물질과 일치하는 회귀 슬롯을 지정한다. 설정이 생략된 물질은 직접 회귀 슬롯을 사용한다.
+그 밖의 활성 회귀 슬롯은 예측 기록과 채점에 사용한다.
 
 ## 4. RDS (`009_ml.sql`)
 
@@ -109,7 +105,7 @@ code/<버전>/sourcedir.tar.gz                          추론 코드 (E, 덮어
 | `n_targets` | integer | 판정 대상 행 |
 | `n_eligible` | integer | 추론 조건 만족 |
 | `stage_counts` | jsonb | `{단계: 수}` |
-| `slots` | jsonb | `{slot: {model_id, status, rows, ms}}` (status: ok · skipped · failed) |
+| `slots` | jsonb | `{slot: {model_id, status, rows, ms}}` (status: ok · skipped · failed). SOx 분류는 부분 이력 결과 `partial_status`·`partial_rows`도 둔다. 판정·저장은 `status = ok`이거나 부분 이력 슬롯의 `partial_status = ok`인 슬롯의 예측 파일을 같은 규칙(`common.prediction_uri`)으로 읽는다 |
 | `code_uri` | text | 추론 코드 위치(없으면 null) |
 | `rules_version` | text | |
 | `result` | text | `ok` · `skipped_no_model` · `partial` |
@@ -117,11 +113,11 @@ code/<버전>/sourcedir.tar.gz                          추론 코드 (E, 덮어
 
 ### `ml.decision` — (기준 시각, 굴뚝, 항목)마다 1행. 다시 실행하면 덮어씀
 
-PK `(measured_at, stack_key, item)`. 칸은 §2 판정 행 + `run_id`, `written_at`. `stage`는 6개 값 중 하나(CHECK).
+PK `(measured_at, stack_key, item)`. 칸은 §2 판정 행 + `run_id`, `written_at`. `stage`는 6개 값 중 하나(CHECK). 단, `entry_pred_60m`은 열로 두지 않는다(#124 결정): 같은 값이 `ml.prediction."values"`(분류 슬롯)에 있고 현황판 채점 뷰도 거기서 읽는다. AI 사전 경고 여부는 `rule = 'model_entry'`로 구분한다.
 
 ### `ml.prediction` — (기준 시각, 굴뚝, 항목, 슬롯)마다 1행
 
-PK `(measured_at, stack_key, item, slot)`. 칸 `run_id`, `model_id`, `"values"` jsonb(확률·예측값·`entry_pred_60m`·`threshold` 등 응답 칸, 판정 칸은 참고로만), `written_at`. 마이그레이션 010(2026-12-01): `history_cohort`(complete·partial), `shap_status`, `contribution_unit`(분류 log_odds · 회귀 ratio_pct), `base_value`, `raw_margin`.
+PK `(measured_at, stack_key, item, slot)`. 칸 `run_id`, `model_id`, `"values"` jsonb(확률·예측값·`entry_pred_60m`·`threshold` 등 응답 칸), `written_at`. 마이그레이션 010(2026-12-01): `history_cohort`(complete·partial), `shap_status`, `contribution_unit`(분류 log_odds · 회귀 ratio_pct), `base_value`, `raw_margin`.
 
 ### `ml.explanation` — 예측 1행에 설명 여러 행
 

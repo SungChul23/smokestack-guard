@@ -115,24 +115,94 @@ def _validate_history(row, at, values):
         raise ValueError("과거 슬롯 누락으로 설명되지 않는 결측 Feature")
 
 
+def _is_catboost(estimator):
+    return type(estimator).__module__.split(".")[0] == "catboost"
+
+
+def _is_lightgbm(estimator):
+    return type(estimator).__module__.split(".")[0] == "lightgbm"
+
+
+# 2026-12-04 A 추가(E 요청): metadata.prediction_transform. 변화량 회귀(N6.2-R·S6.2-R)는 학습 목표가
+# label_ratio_60m - ratio_pct라서 모델 출력 + 현재 ratio_pct = 60분 뒤 비율이다. 직접 회귀·분류는 identity.
+_TRANSFORMS = ("identity", "add_feature")
+
+
+def _prediction_transform(metadata, task):
+    spec = metadata.get("prediction_transform") or {"type": "identity"}
+    if not isinstance(spec, dict) or spec.get("type") not in _TRANSFORMS:
+        raise ValueError("미지원 prediction_transform")
+    if spec["type"] == "add_feature":
+        if task != "regression" or spec.get("feature") not in FEATURE_COLUMNS:
+            raise ValueError("add_feature는 회귀에서 Feature 하나를 더할 때만 쓴다")
+    contract = metadata.get("output_contract")
+    if task == "regression" and contract is not None and contract.get("field") != "pred_ratio_60m":
+        raise ValueError("회귀 출력 계약(field) 불일치")
+    return spec
+
+
+def _partial_history_supported(metadata, model, pollutant, task):
+    """SOx 분류의 부분 이력(현재·30분 전 필수, 60~150분 전 결측과 그 파생 Feature NaN 허용, 보간·0 대체 없음).
+
+    옛 표시: candidate = partial-history-tw-v2 (XGBoost, S3-C).
+    2026-12-04 A 추가(E 확인): inference_contract.history = sox-partial-v2 (CatBoost, S5.1-C). 입력 정책은 같고
+    결측 처리는 각 라이브러리 내부 방식이다.
+    """
+    if pollutant != "sox" or task != "classification":
+        return False
+    if metadata.get("candidate") == "partial-history-tw-v2" and callable(getattr(model, "get_booster", None)):
+        return True
+    contract = metadata.get("inference_contract") or {}
+    return isinstance(contract, dict) and contract.get("history") == "sox-partial-v2"
+
+
+def _catboost_loss(estimator):
+    return str(estimator.get_all_params().get("loss_function", "")).split(":")[0]
+
+
 def _shap_top3(x, model):
-    """XGBoost TreeSHAP를 배치 계산. bias 제외 절댓값 상위 3개, 원 부호 유지."""
+    """트리 모델 SHAP을 배치 계산(XGBoost TreeSHAP · CatBoost ShapValues). bias 제외 절댓값 상위 3개, 원 부호 유지.
+
+    두 라이브러리 모두 [피처 22개 기여도 …, 출발점] 모양을 돌려주므로 순위·응답 모양은 같다.
+    """
     estimator = model["model"]
-    if not callable(getattr(estimator, "get_booster", None)):
+    if _is_catboost(estimator):
+        # 2026-12-02 A 추가(E 확인 필요): N5.1-C(CatBoostClassifier) 서빙. 분류(Logloss)는 log-odds 단위.
+        from catboost import Pool
+        contributions = np.asarray(estimator.get_feature_importance(
+            data=Pool(x, feature_names=list(FEATURE_COLUMNS)), type="ShapValues"))
+        if contributions.shape != (len(x), len(FEATURE_COLUMNS)+1) or not np.isfinite(contributions).all():
+            raise ValueError("CatBoost SHAP 출력 형태/유한값 오류")
+        loss = _catboost_loss(estimator)
+        if model["task"] == "classification" and loss != "Logloss":
+            raise ValueError("분류 SHAP 단위가 확인되지 않은 loss_function")
+        scale = "log_odds" if model["task"] == "classification" else (
+            "ratio_pct" if loss in ("RMSE", "MAE", "Huber") else "raw_margin")
+    elif _is_lightgbm(estimator):
+        # 2026-12-04 A 추가: LightGBM(N6.2-R·S6.2-R 변화량 회귀) TreeSHAP. 마지막 칸이 출발점.
+        # 변화량 모델의 기여도는 변화량(%p) 단위이고, 출발점·raw_margin도 변화량이다(ratio_pct를 더하기 전).
+        contributions = np.asarray(estimator.booster_.predict(x, pred_contrib=True))
+        if contributions.shape != (len(x), len(FEATURE_COLUMNS)+1) or not np.isfinite(contributions).all():
+            raise ValueError("LightGBM SHAP 출력 형태/유한값 오류")
+        if model["task"] != "regression":
+            raise ValueError("LightGBM은 회귀만 승인")
+        scale = "delta_pct" if model["transform"]["type"] == "add_feature" else "ratio_pct"
+    elif callable(getattr(estimator, "get_booster", None)):
+        import xgboost as xgb
+        booster = estimator.get_booster()
+        config = json.loads(booster.save_config())
+        objective = config["learner"]["objective"]["name"]
+        matrix = xgb.DMatrix(x, feature_names=list(FEATURE_COLUMNS), missing=np.nan)
+        contributions = np.asarray(booster.predict(matrix, pred_contribs=True, validate_features=True))
+        if contributions.shape != (len(x), len(FEATURE_COLUMNS)+1) or not np.isfinite(contributions).all():
+            raise ValueError("XGBoost SHAP 출력 형태/유한값 오류")
+        if model["task"] == "classification" and objective != "binary:logistic":
+            raise ValueError("분류 SHAP 단위가 확인되지 않은 objective")
+        scale = "log_odds" if model["task"] == "classification" else "raw_margin"
+        if objective in ("reg:squarederror", "reg:absoluteerror", "reg:pseudohubererror"):
+            scale = "ratio_pct"
+    else:
         return None  # RF 등은 SHAP 구현 선택 전이며 값을 만들어 넣지 않는다.
-    import xgboost as xgb
-    booster = estimator.get_booster()
-    config = json.loads(booster.save_config())
-    objective = config["learner"]["objective"]["name"]
-    matrix = xgb.DMatrix(x, feature_names=list(FEATURE_COLUMNS), missing=np.nan)
-    contributions = np.asarray(booster.predict(matrix, pred_contribs=True, validate_features=True))
-    if contributions.shape != (len(x), len(FEATURE_COLUMNS)+1) or not np.isfinite(contributions).all():
-        raise ValueError("XGBoost SHAP 출력 형태/유한값 오류")
-    if model["task"] == "classification" and objective != "binary:logistic":
-        raise ValueError("분류 SHAP 단위가 확인되지 않은 objective")
-    scale = "log_odds" if model["task"] == "classification" else "raw_margin"
-    if objective in ("reg:squarederror", "reg:absoluteerror", "reg:pseudohubererror"):
-        scale = "ratio_pct"
     units = {c: "%" for c in FEATURE_COLUMNS if c == "ratio_pct" or c.startswith("ratio_lag_") or "mean" in c or "max" in c}
     units.update({c: "%p" for c in ("headroom_pct", "ratio_diff_30m", "ratio_diff_60m", "ratio_acceleration", "ratio_rolling_std_3h", "ratio_range_3h")})
     units.update({c: "dimensionless" for c in ("hour_sin", "hour_cos", "month_sin", "month_cos")})
@@ -190,11 +260,34 @@ def model_fn(model_dir):
             raise ValueError(f"미지원 데이터 계약 버전: {key}")
     # joblib은 코드 실행이 가능한 형식이므로 배포자가 신뢰한 아티팩트만 사용한다.
     model = joblib.load(paths[0])
-    if getattr(model, "n_features_in_", None) != len(FEATURE_COLUMNS):
-        raise ValueError("모델 Feature 수 불일치")
-    names = getattr(model, "feature_names_in_", None)
-    if names is None or tuple(names) != FEATURE_COLUMNS:
-        raise ValueError("모델 내부 Feature 순서를 확인할 수 없거나 불일치")
+    transform = _prediction_transform(metadata, task)
+    if _is_lightgbm(model):
+        # 2026-12-04 A 추가(E 요청): LightGBM 회귀. 학습·서빙 버전(metadata lightgbm_version)이 같아야 한다.
+        saved_lightgbm = metadata.get("lightgbm_version")
+        if not saved_lightgbm or version("lightgbm") != saved_lightgbm:
+            raise ValueError("학습/서빙 LightGBM 버전 불일치")
+        if getattr(model, "n_features_in_", None) != len(FEATURE_COLUMNS):
+            raise ValueError("모델 Feature 수 불일치")
+        if tuple(model.booster_.feature_name()) != FEATURE_COLUMNS:
+            raise ValueError("LightGBM 내부 Feature 순서 불일치")
+        if task != "regression":
+            raise ValueError("LightGBM은 회귀만 승인")
+    elif _is_catboost(model):
+        # 2026-12-02 A 추가(E 확인 필요): CatBoost는 sklearn 속성(n_features_in_·feature_names_in_)을 채우지 않고
+        # feature_names_에 순서를 둔다. 학습 버전(metadata catboost_version)과 서빙 버전이 같아야 한다.
+        saved_catboost = metadata.get("catboost_version")
+        if not saved_catboost or version("catboost") != saved_catboost:
+            raise ValueError("학습/서빙 CatBoost 버전 불일치")
+        if tuple(getattr(model, "feature_names_", None) or ()) != FEATURE_COLUMNS:
+            raise ValueError("CatBoost 내부 Feature 순서를 확인할 수 없거나 불일치")
+        if task == "classification" and _catboost_loss(model) != "Logloss":
+            raise ValueError("미지원 이진 분류 loss_function")
+    else:
+        if getattr(model, "n_features_in_", None) != len(FEATURE_COLUMNS):
+            raise ValueError("모델 Feature 수 불일치")
+        names = getattr(model, "feature_names_in_", None)
+        if names is None or tuple(names) != FEATURE_COLUMNS:
+            raise ValueError("모델 내부 Feature 순서를 확인할 수 없거나 불일치")
     if task == "classification":
         if not callable(getattr(model, "predict_proba", None)) or set(model.classes_) != {0, 1}:
             raise ValueError("이진 분류 모델 계약 불일치")
@@ -211,10 +304,8 @@ def model_fn(model_dir):
             raise ValueError("미지원 이진 분류 objective")
     return dict(model=model, metadata=metadata, metrics=metrics, model_id=model_id,
                 model_version=metadata.get("model_version"), task=task,
-                pollutant=pollutant, threshold=threshold,
-                partial_history_supported=(pollutant == "sox" and task == "classification"
-                    and metadata.get("candidate") == "partial-history-tw-v2"
-                    and callable(getattr(model, "get_booster", None))))
+                pollutant=pollutant, threshold=threshold, transform=transform,
+                partial_history_supported=_partial_history_supported(metadata, model, pollutant, task))
 
 
 def input_fn(request_body, request_content_type):
@@ -297,9 +388,11 @@ def predict_fn(input_data, model):
             raise ValueError("분류 확률 출력 오류")
         values = probability[:, classes.index(1)]
     else:
-        values = np.asarray(model["model"].predict(x))
+        values = np.asarray(model["model"].predict(x), dtype=float)
         if values.shape != (len(x),) or not np.isfinite(values).all():
             raise ValueError("회귀 출력 오류")
+        if model["transform"]["type"] == "add_feature":  # 변화량 + 현재 값 = 60분 뒤 비율
+            values = values + x[model["transform"]["feature"]].to_numpy(dtype=float)
     explanations = _shap_top3(x, model)
     result = []
     for i, (row, value) in enumerate(zip(rows, values)):
@@ -311,7 +404,7 @@ def predict_fn(input_data, model):
         prediction["history_cohort"] = "partial" if partial[i] else "complete"
         prediction["shap"] = (explanations[i] if explanations is not None else
                               {"status": "unsupported_model", "top3": [],
-                               "reason": "XGBoost 이외 모델의 SHAP 구현은 미확정"})
+                               "reason": "XGBoost·CatBoost·LightGBM 이외 모델의 SHAP 구현은 미확정"})
         result.append(prediction)
     return {"predictions": result}
 

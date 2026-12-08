@@ -32,9 +32,12 @@ def _hhmm(text: str, *, end: bool) -> timedelta:
         h, m = (int(x) for x in t.split(":"))
     except ValueError as e:
         raise RangeError("시각은 HH:MM으로 주십시오(예: 09:00).") from e
-    if m not in (0, 30) or not (0 <= h <= 24) or (h == 24 and m) or (h == 24 and not end):
+    if not (0 <= h <= 24 and 0 <= m < 60) or (h == 24 and m) or (h == 24 and not end):
         raise RangeError("시각은 30분 단위(00:00 ~ 24:00)로 주십시오.")
-    return timedelta(hours=h, minutes=m)
+    # 30분 칸에 맞춘다: 시작은 그 칸의 처음으로, 끝은 그 칸을 덮도록 올림(12-07 운영: '12시 NOx'를 모델이 12:00~12:59로 줘서 오류)
+    minutes = h * 60 + m
+    minutes = -(-minutes // 30) * 30 if end else minutes // 30 * 30
+    return timedelta(minutes=min(minutes, 24 * 60))
 
 
 def _day(text: object, what: str) -> date:
