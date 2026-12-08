@@ -141,10 +141,8 @@ def handler(event, context=None, s3=None, rules_path: Path | str = RULES_PATH):
         raise RuntimeError(f"피처 파일이 없다: {event['features_uri']}")
     predictions = {}
     for slot, info in (event.get("slots") or {}).items():
-        complete_ok = info.get("status") == "ok"
-        partial_ok = slot == "sox_clf" and info.get("partial_status") == "ok"
-        if info.get("uri") and (complete_ok or partial_ok):
-            predictions[slot] = common.get_json(s3, *common.split_uri(info["uri"])) or {}
+        if uri := common.prediction_uri(slot, info):  # 실패한 슬롯은 결과 없이 판정한다
+            predictions[slot] = common.get_json(s3, *common.split_uri(uri)) or {}
     rows = decide_rows(rules, features["rows"], predictions)
     counts: dict[str, int] = {}
     for r in rows:

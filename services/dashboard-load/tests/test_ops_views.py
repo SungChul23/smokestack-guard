@@ -151,6 +151,36 @@ def test_coverage_reasons(ops_seed):
     }  # s|H|1(이미 95%)은 빠진다. sox는 실제 진입이 없어 행이 없다
 
 
+def test_coverage_reason_v2_rule_names(ops_seed):
+    """015: v2의 observation_invalid도 상태 이상으로 센다(v1 status_not_ok와 함께). AI 사전 경고는 사례의 rule로 거른다."""
+    for key, rule, ratio, prob in (("s|K|1", "observation_invalid", None, None), ("s|L|1", "model_entry", 60.0, 0.7)):
+        ops_seed.run(
+            "INSERT INTO ml.decision (measured_at, stack_key, item, stage, rule, rules_version, ratio_pct,"
+            " entry_prob_60m, model_ids, run_id, written_at) VALUES (CAST(:t AS timestamp), :k, 'nox', :st, :ru, 'v2',"
+            " :ra, :p, '{}'::jsonb, :r, now())",
+            t=T, k=key, st="판단 보류" if ratio is None else "경고", ru=rule, ra=ratio, p=prob, r=RUN,
+        )
+        if prob is not None:
+            ops_seed.run(
+                "INSERT INTO ml.prediction (measured_at, stack_key, item, slot, run_id, model_id, \"values\","
+                " written_at) VALUES (CAST(:t AS timestamp), :k, 'nox', 'nox_clf', :r, 'N5.2-C',"
+                " '{\"entry_prob_60m\": 0.7, \"entry_pred_60m\": 1}'::jsonb, now())",
+                t=T, k=key, r=RUN,
+            )
+        ops_seed.run(
+            "INSERT INTO obs.measurement_30m (stack_key, item, measured_at, value, limit_value, ratio_pct,"
+            " status_code, load_path, loaded_at) VALUES (:k, 'nox', CAST(:t AS timestamp) + interval '30 minutes',"
+            " 95, 100, 95, 0, 'recent', now())",
+            k=key, t=T,
+        )
+    cov = {r[0]: (r[1], r[2]) for r in _rows(
+        ops_seed, "SELECT reason, n_entered, n_caught FROM ml.v_ops_coverage WHERE item = 'nox'")}
+    assert cov["상태 이상"] == (2, 0)  # s|F|1(v1) + s|K|1(v2)
+    assert cov["모델이 봄"] == (3, 2)  # s|L|1 AI 사전 경고가 잡음으로 더해진다
+    ai = _rows(ops_seed, "SELECT stack_key, case_type FROM ml.v_ops_cases WHERE rule = 'model_entry'")
+    assert [tuple(r) for r in ai] == [("s|L|1", "잡음")]
+
+
 def test_cases_types(ops_seed):
     rows = _rows(ops_seed, "SELECT stack_key, item, case_type, region, facility, stack_no, model_id, slot,"
                  " actual_ratio_30m, actual_ratio_60m FROM ml.v_ops_cases ORDER BY stack_key")

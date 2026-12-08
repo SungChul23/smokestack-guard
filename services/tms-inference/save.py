@@ -205,8 +205,8 @@ def handler(event, context=None, s3=None, conn=None):
         raise RuntimeError(f"판정 파일이 없다: {event['decisions_uri']}")
     predictions = {}
     for slot, info in ((event.get("invoke") or {}).get("slots") or {}).items():
-        if info.get("status") == "ok" and info.get("uri"):
-            predictions[slot] = common.get_json(s3, *common.split_uri(info["uri"])) or {}
+        if uri := common.prediction_uri(slot, info):  # 판정(④)과 같은 규칙: SOx 부분 이력 성공분도 저장
+            predictions[slot] = common.get_json(s3, *common.split_uri(uri)) or {}
     own = conn is None
     if own:
         import db
