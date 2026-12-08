@@ -587,7 +587,7 @@ def render(r: ToolResult) -> str:
     elif r.tool == "forecast":
         if r.status == "ok":
             lines.append(
-                f"{r.meta.item} 주의 이상 {s['n_alert']}곳" + (f"(그중 AI 사전 예측 {s['n_ai_warn']}곳)" if s.get("n_ai_warn") else "")
+                f"{r.meta.item} 주의 이상 {s['n_alert']}곳(실측)" + (f", AI 사전 예측 {s['n_ai_warn']}곳(모델이 60분 안 기준 90% 진입 예측)" if s.get("n_ai_warn") else "")
                 + f", 60분 안 진입 확률 {s['threshold_pct']}% 이상 {s['n_prob']}곳(모델 추정, 참고)입니다. "
                 f"(표 {len(r.rows)}곳, 단계·확률 높은 순)"
             )

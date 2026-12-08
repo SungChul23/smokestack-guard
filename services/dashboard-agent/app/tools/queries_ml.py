@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from app.tools.core import ITEM_LABEL, ITEMS, Db, Meta, Scope, ToolResult, col
+from app.tools.core import GRADES, ITEM_LABEL, ITEMS, Db, Meta, Scope, ToolResult, col
 from app.tools.ml_labels import (
     AI_WARN_RULES,
     ALERT_STAGES,
@@ -139,13 +139,16 @@ def forecast(db: Db, scope: Scope, item: str, top_n: int, obs_as_of: datetime | 
     meta.as_of = t
     where, sp = scope.sql()
     base = """FROM st JOIN ml.decision d ON d.measured_at = %s AND d.stack_key = st.stack_key AND d.item = %s"""
+    # 주의 이상은 실측만(12-07 결정 가): 모델이 올린 판정(model_entry)은 stage가 '경고'여도 지금 실측 비율의 등급(주의 70 이상)으로 센다.
+    # AI 사전 예측은 n_ai_warn으로 따로 센다
     cnt = db.query(
         f"""WITH {_SCOPE_STACKS.format(where=where)}
-            SELECT count(*) AS n, count(*) FILTER (WHERE d.stage = ANY(%s)) AS n_alert,
+            SELECT count(*) AS n,
+                   count(*) FILTER (WHERE (d.rule <> ALL(%s) AND d.stage = ANY(%s)) OR (d.rule = ANY(%s) AND d.ratio_pct >= %s)) AS n_alert,
                    count(*) FILTER (WHERE d.entry_prob_60m >= %s) AS n_prob,
                    count(*) FILTER (WHERE d.stage = '판단 보류') AS n_hold,
                    count(*) FILTER (WHERE d.rule = ANY(%s)) AS n_ai_warn {base}""",
-        [*sp, list(ALERT_STAGES), threshold, sorted(AI_WARN_RULES), t, item],
+        [*sp, sorted(AI_WARN_RULES), list(ALERT_STAGES), sorted(AI_WARN_RULES), dict(GRADES)["주의"], threshold, sorted(AI_WARN_RULES), t, item],
     )[0]
     rows = db.query(
         f"""WITH {_SCOPE_STACKS.format(where=where)}

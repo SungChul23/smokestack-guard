@@ -131,7 +131,7 @@ def test_forecast_orders_by_stage_then_probability_and_counts(pgdb):
     assert [x["stage"] for x in r.rows] == ["초과", "경고", "주의", "정상"]  # 판단 보류는 뺀다, 정상은 확률이 있을 때만
     assert r.rows[0]["prob_pct"] is None and r.rows[3]["prob_pct"] == 55
     assert r.summary == {"n": 5, "n_alert": 3, "n_prob": 3, "n_ai_warn": 0, "threshold_pct": 50, "top_n": 10}
-    assert "주의 이상 3곳, 60분 안 진입 확률 50% 이상 3곳(모델 추정, 참고)" in render(r)
+    assert "주의 이상 3곳(실측), 60분 안 진입 확률 50% 이상 3곳(모델 추정, 참고)" in render(r)
 
 
 def test_forecast_region_and_top_n(pgdb):
@@ -289,7 +289,9 @@ def test_two_kinds_of_warning_are_told_apart_with_the_current_percent(pgdb):
 def test_forecast_counts_ai_warnings_and_hold_reason_is_v2(pgdb):
     _seed(pgdb, rows=V2_ROWS)
     r = call(pgdb, "forecast", {"scope": "national", "pollutant": "nox"})
-    assert r.summary["n_ai_warn"] == 2 and "주의 이상 3곳(그중 AI 사전 예측 2곳)" in render(r)
+    # 주의 이상은 실측만: 84%(실측 경고)와 85%(AI 판정이지만 실측 등급 경고) = 2곳. 62% AI 판정은 실측 주의 미만이라 빠지고 AI 사전 예측으로만 센다
+    assert r.summary["n_alert"] == 2 and r.summary["n_ai_warn"] == 2
+    assert "NOx 주의 이상 2곳(실측), AI 사전 예측 2곳(모델이 60분 안 기준 90% 진입 예측)" in render(r)
     assert {x["stage_label"] for x in r.rows} == {"AI 사전 예측", "경고(실측 80% 이상)"}
     hold = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S2:1"})
     assert hold.rows[0]["rule"] == "측정 상태 이상 또는 값 없음(점검·교정·미수신 등)"
