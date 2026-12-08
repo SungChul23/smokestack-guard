@@ -145,5 +145,5 @@ def ssm_stream_key(profile, param):
     '''
     import boto3
     ssm = boto3.Session(profile_name = profile).client("ssm")
-    return ssm.get_parameter(Name = param, WithDecryption = True)["parameter"]["Value"]
+    return ssm.get_parameter(Name = param, WithDecryption = True)["Parameter"]["Value"]
 
