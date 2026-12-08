@@ -627,21 +627,7 @@ def test_decision_status_for_many_places_becomes_forecast():
 
     (got,), _ = fix_calls("곧 경고 단계에 들어갈 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "decision_status", "args": {"scope": "national", "view": "status"}}], set())
     assert got["tool"] == "forecast" and got["args"] == {"scope": "national"}  # 앞일(곧): AI 판정 목록
-    (now,), _ = fix_calls("지금 경고 단계 이상인 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "forecast", "args": {"scope": "national"}}], set())
-    assert now["tool"] == "limit_status" and now["args"]["grade"] == "경고" and now["args"]["or_above"] is True  # 12-07: 의도는 지금 값(경고 이상 = 80~, 등급제)
-
-
-def test_a_stated_percent_counts_measured_ratio_not_ai_stages(pgdb):
-    """12-07 측정: '지금 경고 단계(80%) 이상 전국 몇 곳' → forecast(주의 이상 100곳·확률 50% 이상 19곳). 숫자 %를 말하면 측정값 기준 대비 N% 이상(초과 포함)."""
-    from app.orch.fixups import fix_calls
-
-    for tool in ("forecast", "decision_status"):
-        (got,), _ = fix_calls("지금 경고 단계(80%) 이상인 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": tool, "args": {"scope": "national", "top_n": 10}}], set())
-        assert got["tool"] == "limit_status" and got["args"] == {"scope": "national", "look": "now", "period": "latest", "condition": "near", "threshold": 80, "at_least": True}
-    (got,), _ = fix_calls("지금 100% 넘은 곳 몇 곳", [{"id": "x", "tool": "forecast", "args": {"scope": "national"}}], set())
-    assert got["args"]["condition"] == "exceed" and "at_least" not in got["args"]
-    r = _tool(pgdb, "limit_status", {"scope": "national", "look": "now", "period": "latest", "condition": "near", "threshold": 80, "at_least": True})
-    assert r.summary["at_least"] and render(r).splitlines()[1].startswith("지금(11:30 측정분) 기준의 80% 이상인(초과 포함) 굴뚝은 1곳(사업장 1곳)입니다.")
+    # 12-08: '지금 경고 단계'를 코드가 낱말로 읽어 도구를 바꾸던 보정은 지웠다(모델이 limit_status grade를 고른다)
 
 
 def test_a_judgment_without_a_target_is_the_national_forecast():
@@ -813,28 +799,6 @@ def test_said_favorites_runs_without_asking(pgdb, orch_on):
     assert out["status"] != "needs_input" and out["pick"] is None
 
 
-def test_one_hour_later_is_not_a_forecast_word():
-    """12-07 결정: '1시간 뒤'는 자료가 늦어 실시간으로 맞출 수 없는 애매한 말이라 앞일 신호로 쓰지 않는다('지금 경고 단계'는 지금 값)."""
-    from app.orch.fixups import fix_calls
-
-    (got,), _ = fix_calls("지금 경고 단계 이상인 굴뚝 1시간 뒤에도 그럴까", [{"id": "x", "tool": "forecast", "args": {"scope": "national"}}], set())
-    assert got["tool"] == "limit_status" and got["args"]["threshold"] == 80
-
-
-@pytest.mark.parametrize(("text", "args"), [
-    ("지금 주의 이상인 굴뚝 몇 곳", {"grade": "주의", "or_above": True}),  # 주의 이상 = 주의·경고·위험·초과(70~)
-    ("지금 주의인 굴뚝 몇 곳", {"grade": "주의", "or_above": False}),  # 주의 = 주의 등급만(70~80)
-    ("지금 경고 단계인 굴뚝", {"grade": "경고", "or_above": False}),
-    ("현재 위험 단계 이상 굴뚝", {"grade": "위험", "or_above": True}),
-])
-def test_stage_is_a_band_and_stage_or_above_is_open(text, args):
-    """12-07 결정: '주의' = 70~80, '주의 이상' = 70~ (rules.json v1: 주의 70·경고 80·위험 90·초과 100)."""
-    from app.orch.fixups import fix_calls
-
-    (got,), _ = fix_calls(text, [{"id": "x", "tool": "forecast", "args": {"scope": "national"}}], set())
-    assert got["tool"] == "limit_status" and {k: got["args"].get(k) for k in args} == args and got["args"]["condition"] == "near"
-
-
 def test_grades_have_one_level_per_value_and_a_grade_column(pgdb):
     """12-07 결정: 등급제. 값 하나는 넘은 가장 높은 등급 하나(85% = 경고). 표에 등급 칸."""
     from app.tools.core import grade_of, grade_range
@@ -957,3 +921,28 @@ def test_latest_time_question_without_history_says_the_latest_data_time(pgdb, or
     out = run(pgdb, OrchBedrock(route=DATA, data=[[tu("last_basis")]]), "최신 값이 언제 거야?")
     assert out["status"] == "ok" and out["text"].startswith("지금 가장 최근 자료는 11-12 11:30 측정분입니다.")
     assert "직전 답이 없어" not in out["text"]
+
+
+# ── 12-08 정규식 정리 1묶음: 등급·초과 포함은 모델이 고르는 칸(낱말 보정 없음) ─────────
+@pytest.mark.parametrize("args", [{"grade": "경고", "or_above": True}, {"grade": "주의"}, {"condition": "near", "threshold": 80, "at_least": True}])
+def test_model_can_choose_grade_and_at_least_and_the_check_accepts_them(args):
+    from app.tools.llm_schema import validate_call
+
+    assert validate_call("limit_status", {"scope": "national", "look": "now", **args}) == []
+    assert validate_call("limit_status", {"scope": "national", "grade": "매우위험"})  # 정해 둔 등급 밖은 막는다
+
+
+def test_fixups_no_longer_rewrite_a_forecast_by_words():
+    from app.orch.fixups import fix_calls
+
+    (got,), _ = fix_calls("지금 경고 단계(80%) 이상인 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "forecast", "args": {"scope": "national"}}], set())
+    assert got["tool"] == "forecast"  # 질문 낱말로 모델이 고른 도구를 바꾸지 않는다(도구 선택은 모델, 설명은 prompts·llm_schema)
+
+
+def test_the_model_facing_descriptions_carry_the_grade_rule():
+    from app.orch.prompts import AGENTS, DATA_TOOLS, R_DEC
+
+    assert "grade" in DATA_TOOLS["limit_status"] and "at_least" in DATA_TOOLS["limit_status"]
+    q = next(t for t in AGENTS["data"][1] if t["toolSpec"]["name"] == "q")
+    props = q["toolSpec"]["inputSchema"]["json"]["properties"]
+    assert {"grade", "or_above", "at_least"} <= set(props) and "pass to=data" in R_DEC

@@ -72,6 +72,10 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
     "top_n": {"type": "integer", "minimum": 1, "maximum": 40, "description": "몇 곳. '하나만'·'가장 높은 곳 하나'는 1."},
     "condition": {"type": "string", "enum": ["exceed", "near"], "description": "exceed 허용기준 초과, near 기준에 가까움(threshold 이상, 초과 미만)."},
     "threshold": {"type": "number", "minimum": 50, "maximum": 100, "description": "condition=near일 때 기준 대비 몇 % 이상(기본 90)."},
+    # 12-08: 낱말 보정(fixups) 대신 모델이 고른다. 등급은 core.GRADES(주의 70·경고 80·위험 90·초과 100, 측정값)
+    "grade": {"type": "string", "enum": ["주의", "경고", "위험", "초과"], "description": "지금 측정값의 단계(등급)로 셀 때. '주의인 굴뚝'은 grade=주의(70~80), '주의 이상'은 or_above와 함께."},
+    "or_above": {"type": "boolean", "description": "grade 단계 이상 전부(예: '경고 이상' = 경고·위험·초과)."},
+    "at_least": {"type": "boolean", "description": "'N% 이상·넘은'처럼 숫자로 물을 때 threshold=N과 함께: 초과까지 포함해 센다."},
     "grain": {"type": "string", "enum": ["slot", "hour", "day"], "description": "추이 단위: slot 30분, hour 1시간, day 하루."},
     "view": {"type": "string", "enum": ["missing", "rate"], "description": "missing 값이 한 번도 안 들어온 굴뚝, rate 굴뚝별 수신률."},
     "query": {"type": "string", "description": "찾을 이름 또는 지역 일부."},
@@ -143,7 +147,7 @@ TOOL_DOCS: dict[str, str] = {
 _REQUIRED: dict[str, list[str]] = {name: (["scope"] if h.want and "scope" not in DEFAULTS.get(name, {}) else []) for name, h in HANDLERS.items()}
 _REQUIRED["find"] = ["query"]
 
-LLM_ONLY_ARGS = {"target", "at_least", "grade", "or_above"}  # 시스템(코드)이 넣는 칸. LLM에게 보이지 않는다(at_least: 'N% 이상' 초과 포함, 12-07)
+LLM_ONLY_ARGS = {"target"}  # 시스템이 넣는 칸. LLM에게 보이지 않는다
 
 # 이어 보기(then): 목록 도구의 결과에서 N번째 굴뚝을 골라 굴뚝 하나 도구로 이어서 본다('제일 높은 곳의 추이').
 # 모델 호출을 늘리지 않으려고 모델은 첫 응답에 then 칸만 채우고, 행을 고르고 대상을 넘기는 일은 코드가 한다(chat._run_then).
@@ -305,7 +309,7 @@ def validate_call(tool: str, args: dict[str, Any]) -> list[str]:
     spec = {"inputSchema": {"json": schema}}
     schema = spec["inputSchema"]["json"]
     props = schema["properties"]
-    code_only = {"request_form": {"prefill"}, "limit_status": {"at_least", "grade", "or_above"}}.get(tool, set())  # 코드만 넣는 칸(직전 대상 범위 기본값, 12-07). 모델 도구 설명에는 없다
+    code_only = {"request_form": {"prefill"}}.get(tool, set())  # 코드만 넣는 칸(직전 대상 범위 기본값, 12-07). 모델 도구 설명에는 없다
     problems = [f"받지 않는 칸: {k}" for k in args if k not in props and k not in code_only]
     problems += [f"필수 칸 없음: {k}" for k in schema.get("required", []) if args.get(k) in (None, "")]
     for k, v in args.items():

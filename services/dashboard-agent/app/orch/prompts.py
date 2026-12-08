@@ -18,7 +18,7 @@ from app.tools.llm_schema import CHAIN_TO, POLLUTANTS, SCOPES, build_tools
 
 DOMAINS = ("data", "decision", "law", "video")
 DATA_TOOLS = {
-    "limit_status": "기준 대비 현황: 넘은·가까운 곳(지금 look=now·기간 중 any), 초과 횟수·초과가 가장 많은 굴뚝(count), 오래 이어진 초과(duration), 새로 넘음(new+since). 근접은 condition=near",
+    "limit_status": "기준 대비 현황(측정값): 넘은·가까운 곳(지금 look=now·기간 중 any), 초과 횟수·초과가 가장 많은 굴뚝(count), 오래 이어진 초과(duration), 새로 넘음(new+since). 근접은 condition=near. '지금 주의·경고·위험 단계(인/이상) 몇 곳'은 grade(+or_above), 'N% 이상 몇 곳'은 threshold=N+at_least",
     "rank": "기준 대비 %(기본)·측정값(ppm, metric=value)이 높은·낮은 순위만. 빈 칸·가동중지·초과 횟수가 많은 순은 그 도구",
     "empty_cells": "빈 칸 현황: 끊김·공백·미수신·안 들어옴·가동중지·점검·보수·값 없음·왜 비었나·언제부터·마지막 정상. 이것들이 가장 많은 굴뚝·많은 순도 이 도구(이유를 말했으면 focus)",
     "value": "굴뚝 하나 숫자(measure)",
@@ -77,6 +77,9 @@ DATA_ONLY = {"measure": _st(["last", "mean", "max", "min", "median", "stddev", "
              "min_stacks": {"type": "integer", "description": "굴뚝 N개 이상 사업장만(signal)"},
              "direction": _st(["high", "low"]), "metric": _st(["value", "ratio"]), "top_n": {"type": "integer"}, "query": _st(),
              "look": _st(["now", "any", "count", "duration", "new"], "기준 대비 현황에서 볼 것(말한 것만)"),
+             "grade": _st(["주의", "경고", "위험", "초과"], "지금 측정값 단계로 셀 때(주의 70·경고 80·위험 90·초과 100%)"),
+             "or_above": {"type": "boolean", "description": "grade 단계 이상 전부('경고 이상')"},
+             "at_least": {"type": "boolean", "description": "'N% 이상' 숫자로 물을 때 threshold=N과 함께(초과 포함)"},
              "focus": _st(["empty", "stopped", "no_signal", "maintenance", "inspection", "checking", "not_monitored", "null_value", "no_row", "breaks"], "빈 칸 현황에서 사용자가 말한 것만(끊김 breaks, 가동중지 stopped, 미수신 no_signal, 점검 inspection, 보수 maintenance)"),
              "group_by": _st(["status", "sido", "sigungu", "site", "stack", "reason"]),
              "filter": {"type": "object", "properties": {  # 칸을 정의해 둔다(12-05: 자유 객체라 {only: no_data}로 뒤집어 씀)
@@ -121,7 +124,8 @@ R_DATA = """- 범위 말 없는 목록은 전국. 막연하면 stack_summary. �
 - 직전 답을 조건만 바꿔 다시 보는 말('그중 80% 넘는 것만'·'경기도만'·'SOx로'·'어제로'·'중앙값은?')은 again{set: 바뀐 칸}(거르기는 filter).
 - 농도 합계만 cannot(sum). 초과 횟수 합계는 limit_status(look=count). 내일·다음 주처럼 먼 앞날의 값·예측은 cannot(unsupported)(AI 판정은 60분 안만). 'N일~M일'·'오전만·N시부터'처럼 세세한 범위만 date_from·date_to·time_from·time_to, 아니면 period."""
 R_DEC = """- AI 판정·AI 사전 예측(60분 안 기준 90% 진입 예측)·'곧 넘을'은 이 분야. 여러 곳 목록('곧 넘을 곳')은 forecast, 굴뚝·사업장 하나는 예측(60분 뒤 비율·진입 확률)도 decision_status.
-- '왜'는 view=cause."""
+- '왜'는 view=cause.
+- '지금 주의·경고·위험 단계(인/이상) 몇 곳'·'N% 이상 몇 곳'처럼 지금 측정값을 묻는 말은 이 분야가 아니다(pass to=data)."""
 R_LAW = "질문 중 기준·의무·절차·기한·처분·조치·용어 뜻 부분만(나머지는 다른 Agent) 법령·고시 용어 구로 search_law에. 그런 부분이 있으면 글로 설명하지 말고 꼭 부른다. 말 안 한 조항·수치는 넣지 않는다. 단계·AI 사전 예측·초과와 위반의 차이처럼 이 서비스 말의 뜻은 explain. 내 분야가 하나도 없으면 pass."
 # 법령 Agent만: 지식 기반 문서 목록에서 답할 문서를 고른다(12-06 검색 시험: 사용자 말과 법령 말이 달라 엉뚱한 문서가 오던 것. 문서 제목에 법령 말이 있다)
 _LAW_DOCS = """

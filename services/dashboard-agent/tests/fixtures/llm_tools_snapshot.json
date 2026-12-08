@@ -1066,6 +1066,10 @@
     "json": {
      "additionalProperties": false,
      "properties": {
+      "at_least": {
+       "description": "'N% 이상·넘은'처럼 숫자로 물을 때 threshold=N과 함께: 초과까지 포함해 센다.",
+       "type": "boolean"
+      },
       "condition": {
        "description": "exceed 허용기준 초과, near 기준에 가까움(threshold 이상, 초과 미만). [비우면 기본값 exceed]",
        "enum": [
@@ -1086,6 +1090,16 @@
        "description": "세세한 기간의 끝 날짜 YYYY-MM-DD(그날 포함). 사용자가 날짜 범위를 말했을 때만.",
        "type": "string"
       },
+      "grade": {
+       "description": "지금 측정값의 단계(등급)로 셀 때. '주의인 굴뚝'은 grade=주의(70~80), '주의 이상'은 or_above와 함께.",
+       "enum": [
+        "주의",
+        "경고",
+        "위험",
+        "초과"
+       ],
+       "type": "string"
+      },
       "look": {
        "description": "기준 대비 현황에서 볼 것: now 지금 넘은 곳(가장 최근 정상 값), any 기간 중 한 번이라도 넘은 곳, count 초과 횟수 많은 순, duration 오래 이어진 초과 순, new 새로 넘은 곳(밤사이 등, since와 함께). [비우면 기간이 지금이면 now, 아니면 any]",
        "enum": [
@@ -1100,6 +1114,10 @@
       "name": {
        "description": "사업장 또는 굴뚝 이름(scope가 *_named일 때). 사용자가 말했거나 대화에서 확실한 이름만. 번호는 '1번 굴뚝'처럼 함께 적어도 된다. 같은 번호가 겹치는 굴뚝은 '1-2번'처럼 '-'까지 그대로 적는다. '2번은?', '1-2번 오늘'처럼 번호만 말하면 직전 대상과 같은 사업장의 그 번호다(사업장 이름 + 번호).",
        "type": "string"
+      },
+      "or_above": {
+       "description": "grade 단계 이상 전부(예: '경고 이상' = 경고·위험·초과).",
+       "type": "boolean"
       },
       "period": {
        "description": "기간. latest 지금(최신), today 오늘 현재까지, yesterday 어제(날짜로 바꾸지 말고 yesterday), h24 최근 24시간, h72 최근 3일, week 지난 7일(일주일·4~7일), this_week 이번 주(월요일~지금), last_week 지난주(지난 월~일), month 이번 달, last_month 지난달, date 날짜 지정(date 칸 필요). [비우면 기본값 today]",
