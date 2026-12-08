@@ -36,3 +36,10 @@ uvicorn app.main:app --reload --port 8000
 
 - DB 계정은 기본 `tms_app`(IAM 인증). 서버 역할에 `rds-db:connect`가 필요하다. 권한이 열리기 전 임시 확인은 `DB_USER=tms_admin`(관리자 비밀 방식).
 - DB가 꺼져 있으면 `503 {"detail":{"code":"db_unavailable"}}`, 관측이 아직 없으면 `404 no_data`.
+
+## AI 예측 (A, spec 021)
+
+| 라우트 | 내용 |
+|---|---|
+| `GET /api/forecasts/latest` | 최신 추론 회차의 굴뚝·물질별 예측(판정·진입 확률·임계값·60분 뒤 예상 비율·근거 3·직전 채점). 최신 판정 시각이 같으면 캐시. 판정이 없으면 빈 묶음. 코드 `app/forecasts.py`(A), 계약 [`forecasts-latest.md`](../../specs/a-platform/021-forecast-api/contracts/forecasts-latest.md) |
+
