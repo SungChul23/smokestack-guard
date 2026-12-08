@@ -696,6 +696,12 @@ def run_tool(tool: str, args: dict[str, Any], ctx: Ctx) -> ToolResult:
     if h is None:
         raise PlanError(f"모르는 도구입니다: {tool or '-'}")
     flt = args.get("filter") if tool in FILTERABLE else None
+    if flt not in (None, {}):  # 실행부에서도 형식을 본다: 잘못된 거르기를 조용히 무시하지 않고 오류로(12-08 검토. 모델 경로는 앞단 검사가 먼저 막는다)
+        from app.tools.llm_schema import filter_problems
+
+        bad = filter_problems(flt)
+        if bad:
+            return ToolResult(tool, "error", notices=["거르기 조건이 올바르지 않아 조회하지 않았습니다: " + "; ".join(bad[:3])])
     args = {k: v for k, v in args.items() if k != "filter"} if tool in FILTERABLE else args
     unknown = set(args) - h.args
     if unknown:

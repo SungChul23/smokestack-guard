@@ -845,3 +845,22 @@ def test_grades_have_one_level_per_value_and_a_grade_column(pgdb):
     r = _tool(pgdb, "limit_status", {**base, "grade": "경고", "or_above": True})
     assert r.summary["n_matched"] == 1 and r.rows[0]["grade"] == "위험" and any(c["key"] == "grade" for c in r.columns)
     assert render(r).splitlines()[1].startswith("지금(11:30 측정분) 경고 이상 등급(기준의 80% 이상)인 굴뚝은 1곳(사업장 1곳)입니다.")
+
+
+# ── 12-08 코드 검토 ──────────────────────────────────────────
+def test_tool_limit_makes_a_partial_answer_that_says_how_many_were_skipped(pgdb, orch_on):
+    """호출 한도(5회)로 6번째를 못 하면 상태가 ok로 남아 전부 본 것처럼 보였다 → partial + 몇 건 못 했는지."""
+    from app.chat import LIMIT_NOTE, MAX_TOOL_CALLS
+
+    periods = ["latest", "today", "yesterday", "h24", "h72", "month"]
+    calls = [q("value", scope="stack_named", name="가나에너지(주) 굴뚝 1", period=p, measure="max" if p != "latest" else "last") for p in periods]
+    out = run(pgdb, OrchBedrock(route=DATA, data=[calls]), "가나에너지 1번 지금·오늘·어제·24시간·72시간·이번 달 값")
+    assert len(out["results"]) == MAX_TOOL_CALLS and out["status"] == "partial"
+    assert LIMIT_NOTE.format(n=1, max=MAX_TOOL_CALLS) in out["text"]
+
+
+def test_a_bad_filter_is_an_error_not_silently_ignored(pgdb):
+    for bad in ("초과만", {"ratio_min": "abc"}, {"bogus": 1}):
+        r = _tool(pgdb, "rank", {"scope": "national", "period": "yesterday", "filter": bad})
+        assert r.status == "error" and r.notices[0].startswith("거르기 조건이 올바르지 않아 조회하지 않았습니다")
+    assert _tool(pgdb, "rank", {"scope": "national", "period": "yesterday", "filter": {"ratio_min": 100}}).status == "ok"

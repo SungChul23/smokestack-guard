@@ -2,13 +2,16 @@
 
 흐름의 모든 단계를 trace.steps에 적어 돌려준다(화면의 '통과한 단계'에 그대로 보인다: 입력 · 가드 · 모델 · 검사 · 도구 · 출력).
 정책(평가로 정함, specs/d-analytics/321-agent-card-tool-loop/spec.md '측정')
-- 모델은 도구와 칸만 고른다. 숫자와 표는 도구 결과를 코드(render.py)가 문장으로 만든다. 모델 글은 도구 없이 거절·안내할 때만 쓴다.
+- 일반 데이터 조회(측정값·순위·초과·판정 등): 모델은 도구와 칸만 고른다. 계산·표·답 문장은 코드(도구·render.py)가 만든다.
+  모델이 도구 없이 쓴 글은 사용자에게 보이지 않고 코드의 고정 문장(CANNOT_TEXT)으로 바뀐다.
+- 법령(RAG, search_law·법령 카드): 지식 기반(또는 미리 찾아 둔 원문 조각)에서 찾은 근거만으로 모델이 요약한다(docs_search).
+  요약은 숫자·인용을 코드가 근거와 대조하고, 출력 가드레일(근거 확인)을 거친다. 실패하면 요약을 버리고 근거 조각만 보인다.
   답 모양(2026-12-05): 결과마다 제목+한 문장, 기준 시각은 끝에 한 번. 맨 위 연결 요약(compose)·끝의 '질문에 없던 값' 줄은 쓰지 않는다.
 - 모델이 물질을 정하지 않았으면 NOx로 답하고 꼬리 질문으로 '같은 조건으로 SOx 보기'를 준다(_sox_next, 12-05 결정).
 - 코드 검사(guards.check_calls)에 걸린 호출은 다시 시키지 않는다. 전부 걸리면 사과, 일부면 그 호출만 빼고 짧게 사과한다(12-06).
-- 도구 호출은 5회에서 자른다. 같은 호출을 되풀이하지 않는다.
+- 도구 호출은 5회에서 자른다(넘은 호출은 실행하지 않고 상태 partial + 몇 건 못 했는지 안내). 같은 호출을 되풀이하지 않는다.
 - 되물을 일은 폼으로 한다(request_form → 화면이 카드 폼을 채워서 연다). 이름이 모호하면 후보 선택(needs_input).
-- 법령 검색(search_law)은 요청(검색어·물질)만 기록한다. 실제 검색은 RAG 연결 뒤.
+- 지식 기반에 연결되지 않은 환경(로컬)에서는 법령 검색을 요청만 기록하고 '연결 전'으로 답한다.
 """
 
 from __future__ import annotations
@@ -61,6 +64,7 @@ APOLOGY = "죄송합니다. 이 질문은 처리하지 못했습니다."  # 단�
 # 모델(Bedrock) 호출이 실패하거나 시간 상한을 넘었을 때. 카드는 모델 없이 동작하므로 카드를 안내한다.
 MODEL_DOWN = "죄송합니다. 지금 AI 응답이 원활하지 않습니다. 잠시 뒤 다시 물어보시거나 카드를 이용해 주십시오."
 PARTIAL_NOTE = "죄송합니다. 여기까지만 확인했습니다."
+LIMIT_NOTE = "한 번에 조회는 {max}건까지라 나머지 {n}건은 확인하지 못했습니다. 남은 것은 나눠서 물어 주십시오."
 # 따로인 부분 중 일부만 실패(12-06): 된 부분은 답하고 안 된 부분만 짧게
 PART_FAIL = "죄송합니다. 일부 질문은 처리하지 못했습니다."
 PART_DOWN = "죄송합니다. 일부 질문은 AI 응답이 원활하지 않아 답하지 못했습니다."
@@ -552,6 +556,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     no_poll: set[int] = set()  # 모델이 물질을 정하지 않은 결과(꼬리 질문으로 SOx를 준다)
     part_notes: list[str] = []  # 따로인 부분의 실패(된 부분은 답하고 이 줄을 붙인다)
     chain_failed = False  # 연계(이어 보기)가 끊겼다
+    limit_skipped = 0  # 도구 호출 한도(MAX_TOOL_CALLS)로 실행하지 못한 호출 수
     model_calls = tool_calls = 0
     model_text = ""
     apology = False
@@ -671,7 +676,9 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
                 tool_msgs.append({"toolResult": {"toolUseId": c["id"], "content": [{"text": "같은 호출을 이미 했습니다."}], "status": "error"}})
                 continue
             if tool_calls >= MAX_TOOL_CALLS:
-                tr.add("code", "도구 호출 한도", f"{MAX_TOOL_CALLS}회에서 멈춤")
+                left = len([x for x in calls[calls.index(c):] if json.dumps([x["tool"], x["args"]], sort_keys=True, ensure_ascii=False) not in done])
+                limit_skipped += left  # 한도로 못 한 호출(12-08 검토: 앞 5개만 답하고 상태가 ok라 전부 본 것처럼 보였다)
+                tr.add("code", "도구 호출 한도", f"{MAX_TOOL_CALLS}회에서 멈춤 · 실행하지 못한 호출 {left}개")
                 stop = True
                 break
             tool_calls += 1
@@ -756,6 +763,9 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     elif model_down:
         out["status"] = "partial"  # 부분 답변 + 사과(정책 1123)
         texts = [*texts, PARTIAL_NOTE]
+    elif limit_skipped and done:  # 호출 한도로 일부만 실행: 부분 답변임을 상태와 문장으로 밝힌다(12-08 검토)
+        out["status"] = "partial"
+        part_notes.append(LIMIT_NOTE.format(n=limit_skipped, max=MAX_TOOL_CALLS))
     elif apology:
         out["status"] = "apology"
         texts = texts or [APOLOGY]

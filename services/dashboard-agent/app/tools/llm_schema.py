@@ -243,6 +243,21 @@ def effective_args(tool: str, args: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def filter_problems(v: Any) -> list[str]:
+    """목록 거르기(filter) 칸의 문제(모델 호출 검사와 실행부가 같은 규칙을 쓴다, 12-08 검토)."""
+    if not isinstance(v, dict):
+        return ["filter는 객체여야 함"]
+    inner = ARG_SPECS["filter"]["properties"]
+    out = [f"filter.{x}는 없는 칸(허용: {', '.join(inner)})" for x in v if x not in inner]
+    for x, xv in v.items():
+        q = inner.get(x) or {}
+        if "enum" in q and xv not in q["enum"]:
+            out.append(f"filter.{x}={xv!r}은 허용 값이 아님(허용: {', '.join(map(str, q['enum']))})")
+        elif q.get("type") == "number" and (isinstance(xv, bool) or not isinstance(xv, (int, float))):
+            out.append(f"filter.{x}={xv!r}은 숫자가 아님")
+    return out
+
+
 def _then_problems(v: Any) -> list[str]:
     """이어 보기(then) 칸의 문제."""
     if not isinstance(v, dict):
