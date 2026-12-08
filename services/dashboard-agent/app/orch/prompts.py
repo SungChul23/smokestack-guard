@@ -24,6 +24,7 @@ DATA_TOOLS = {
     "value": "굴뚝 하나 숫자(measure)",
     "trend": "굴뚝 하나 추이",
     "margin": "기준까지 여유",
+    "why_now": "굴뚝 하나가 지금 왜 초과·근접·정상인지 측정값 근거(가장 최근 값·기준·넘은 시작·그 앞 빈 구간). AI 판정 단계의 이유는 decision_status view=cause",
     "first_seen": "자료가 언제부터 있나(처음 들어온 때)",
     "hour_pattern": "시각(0~23시)별 평균('주로 몇 시에')",
     "surge": "급등·갑자기 오른 굴뚝(최근 hours시간, 기본 3·최대 24)",

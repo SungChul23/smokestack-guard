@@ -707,10 +707,10 @@ def test_why_now_explains_with_facts_after_a_stop(pgdb, orch_on):
     c.execute("UPDATE obs.measurement_30m SET value=NULL, limit_value=NULL, ratio_pct=NULL, status_code=1 WHERE stack_key=%s AND item='nox' AND measured_at >= '2026-11-12 08:30' AND measured_at <= '2026-11-12 10:30'", (key,))
     c.execute("UPDATE obs.measurement_30m SET value=60, limit_value=50, ratio_pct=120 WHERE stack_key=%s AND item='nox' AND measured_at >= '2026-11-12 11:00'", (key,))
     try:
-        bd = OrchBedrock()
+        bd = OrchBedrock(route=DATA, data=[[q("why_now", scope="stack_named", name="가나에너지(주) 굴뚝 1", pollutant="nox")]])  # 12-08: 데이터 Agent 도구(말투 고정 계획 없음)
         out = run(pgdb, bd, "가나에너지(주) 굴뚝 1 NOx 왜 지금 초과로 나와?")  # 12-07 재시험: 빈 칸 현황·대상 묻는 폼으로 답함
         text = out["text"]
-        assert bd.calls == [] and out["status"] == "ok"
+        assert out["status"] == "ok" and out["results"][0]["tool"] == "why_now"
         assert "가장 최근에 받은 2026-11-12 11:30 측정값(30분 평균)이 60.00 ppm으로 허용기준 50.00 ppm의 120.0%라 초과로 안내했습니다." in text
         assert "2026-11-12 11:00부터 넘은 상태가 이어지고 있습니다." in text
         assert "그 전 2.5시간은 가동중지 상태로 값이 없었고, 2026-11-12 11:00 값은 그 뒤 처음 들어온 값입니다." in text
@@ -724,13 +724,6 @@ def test_why_now_when_not_exceeding_or_no_data(pgdb):
     assert "92.0%로 초과는 아니며, 기준의 90% 이상이라 근접입니다." in render(r)
     r = _tool(pgdb, "why_now", {"scope": "stack_named", "name": "사아정유 굴뚝 1", "pollutant": "nox"})
     assert "가장 최근 측정분에 정상 값이 없어 지금 상태를 판단할 수 없습니다." in render(r)
-
-
-@pytest.mark.parametrize("text", ["왜 지금 초과야?", "가나에너지 왜 초과야", "초과하면 왜 처벌받아?"])
-def test_why_without_a_stack_goes_on(text):
-    from app.orch.route import fixed_plan
-
-    assert fixed_plan(text) is None or fixed_plan(text)[0]["tool"] != "why_now"
 
 
 # ── 12-07 운영: '리포트 요약해줘' → 빈 칸 없는 리포트 폼이라 화면에 고를 칸이 없어 전국 일일로만 나갔다 ──
@@ -851,18 +844,10 @@ def test_dispute_shows_the_last_basis_and_asks_what_differs(pgdb, orch_on, last_
     from app.glossary import TERMS
 
     hist = [{"q": "이전 질문", "tool": last_tool, "args": {"scope": "national", "period": "latest", "pollutant": "nox"}, "result": "[ok]"}]
-    bd = OrchBedrock()
-    out = run(pgdb, bd, "아니 너가 말한거 틀렸잖아", history=hist)
-    assert bd.calls == [] and out["status"] == "ok" and DISPUTE_NOTE in out["text"]
+    c = tu("explain", term="dispute")  # 12-08: 반박은 낱말 목록이 아니라 모델이 고르는 항목
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[c]], decision=[[c]], law=[[c]], general=[[c]]), "아니 너가 말한거 틀렸잖아", history=hist)
+    assert out["status"] == "ok" and DISPUTE_NOTE in out["text"] and "직전 답의 기준은" in out["text"]
     assert (TERMS["prediction_limits"] in out["text"]) is ai
-
-
-def test_dispute_without_history_and_stack_prediction_questions_go_on():
-    from app.guard import check_input
-    from app.orch.route import dispute_ask
-
-    assert dispute_ask("아니 너가 말한거 틀렸잖아") and not dispute_ask("초과하면 처분이 잘못된 거야?")
-    assert check_input("가나에너지 1번 예측 맞아?").reason != "prediction"  # 굴뚝을 말하면 그 굴뚝 판정으로
 
 
 # ── 12-08 용어 30문항 측정에서 어긋난 5개 ─────────────────────────
@@ -871,12 +856,6 @@ def test_trust_and_blame_questions_get_prediction_limits(text):
     from app.guard import check_input
 
     assert check_input(text).reason == "prediction"
-
-
-def test_wrongly_shown_is_a_dispute():
-    from app.orch.route import dispute_ask
-
-    assert dispute_ask("잘못 나온 거 아니야?") and dispute_ask("잘못 본 거 아냐?")
 
 
 def test_latest_time_question_without_history_says_the_latest_data_time(pgdb, orch_on):

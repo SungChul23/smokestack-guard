@@ -594,7 +594,7 @@ CARD_ONLY: dict[str, Handler] = {
     "report": _h(_card_report, "any", "kind", "date", "date_from", "date_to", "time_from", "time_to"),
     "month_card": _h(_card_month_card, "any", "pollutant", "period"),
     "complaint": _h(_card_complaint, "site", "pollutant", "period", "date"),
-    "why_now": _h(_card_why_now, "stack", "pollutant"),  # 고정 계획 전용(route.WHY_ASK), 모델 도구 아님
+    "why_now": _h(_card_why_now, "stack", "pollutant"),  # 측정값 판단 근거(12-08: 데이터 Agent 도구, 정해진 말투 고정 계획은 지움)
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}

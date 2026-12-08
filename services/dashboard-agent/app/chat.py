@@ -595,11 +595,6 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             calls = [{"tool": "explain", "args": {"term": "now_lag"}, "id": "basis_now"}]
         if basis_called:
             out["basis"] = basis_text(inp.history) or "직전 답이 없어 기준을 말씀드릴 수 없습니다."
-            if orch is not None and orch.dispute:  # 직전 답에 대한 반박(12-08): 맞다·틀리다고 단정하지 않고 기준을 보이고 어디가 다른지 묻는다
-                from app.glossary import TERMS
-
-                ai = _last_tool(inp) in ("forecast", "decision_status")
-                out["basis"] = " ".join([out["basis"], *([TERMS["prediction_limits"]] if ai else []), DISPUTE_NOTE])
         calls = [c for c in calls if c["tool"] not in ("cannot", "last_basis")]
         if any(c["tool"] == "again" for c in calls):  # 이어지는 질문: 직전 호출 + 바뀐 칸(12-05)
             calls = [_again(c, _turns(inp), db) if c["tool"] == "again" else c for c in calls]
@@ -960,6 +955,10 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
 
         term = str(args.get("term") or "")
         tr.add("code", "용어 설명", f"{term} → 정해 둔 문장(모델 글 아님)")
+        if term == "dispute":  # 직전 답이 틀렸다는 말(12-08: 낱말 목록 대신 모델이 고른다). 단정하지 않고 기준을 보이고 어디가 다른지 묻는다
+            ai = _last_tool(inp) in ("forecast", "decision_status")
+            parts = [basis_text(inp.history) or "직전 답이 없어 무엇이 다른지 확인할 수 없습니다.", *([TERMS["prediction_limits"]] if ai else []), DISPUTE_NOTE]
+            return ToolResult("explain", "ok", summary={"text": " ".join(parts), "term": term})
         if term == "status_codes":
             res = run_tool("status_help", {}, ctx)
             res._plan = {"tool": "status_help", "args": {}}

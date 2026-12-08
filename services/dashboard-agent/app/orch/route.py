@@ -48,15 +48,6 @@ _CALC_ASK = re.compile(r"(?:몇\s*(?:개|건|칸)\s*으?로|어떻게)\s*(?:계�
 _LAW_NOUN = re.compile(r"허용|배출\s*기준|법|규정|과태료|위반|의무|시행|처분")
 
 
-# 직전 답에 대한 반박('틀렸잖아·아닌데·잘못 나왔어', 12-08 결정): 모델 없이 직전 답의 기준을 다시 보이고 어디가 다른지 묻는다
-_DISPUTE = re.compile(r"틀렸|틀린\s*(?:거|것|듯|데|게)|틀리잖|아닌데|아니잖|잘못\s*(?:됐|된|나왔|나온|나오|말|알려|본|봤)|이상한데|말이\s*안\s*(?:돼|되)|사실이\s*아니")
-
-
-def dispute_ask(question: str) -> bool:
-    q = question.strip()
-    return len(q) <= 40 and bool(_DISPUTE.search(q)) and not _LAW_NOUN.search(q)
-
-
 def basis_ask(question: str) -> bool:
     q = question.strip()
     if len(q) > 40 or _LAW_NOUN.search(q):
@@ -87,16 +78,7 @@ REPORT_VAGUE = re.compile(r"^\s*(?:운영\s*)?(?:요약\s*)?(?:리포트|보고�
 _REPORT_KIND = {"어제": "daily", "오늘": "today", "이번주": "weekly", "주간": "weekly", "지난7일": "weekly", "이번달": "monthly", "월간": "monthly", "지난달": "last_month"}
 
 
-# '○○ 굴뚝 N … 왜 (지금) 초과·높게·경고…'(12-07 결정): 판단 근거를 모델 없이(queries_why). 굴뚝 번호가 있어야 한다
-WHY_ASK = re.compile(r"^(?P<name>.+?)\s*(?P<poll>nox|sox|질소\s*산화물|황\s*산화물)?\s*(?:는|은|이|가)?\s*왜\s*(?:지금\s*)?(?:초과|높|넘|근접)", re.I)
-_HAS_STACK = re.compile(r"굴뚝\s*\d|\d{1,3}(?:-\d{1,2})?\s*번")
-
-
 def fixed_plan(question: str) -> list[dict] | None:
-    m = WHY_ASK.search(question.strip())
-    if m and _HAS_STACK.search(m.group("name")):
-        poll = (m.group("poll") or "").lower().replace(" ", "")
-        return [{"tool": "why_now", "args": {"scope": "stack_named", "name": m.group("name").strip(), "pollutant": "sox" if poll in ("sox", "황산화물") else "nox"}}]
     if WHOLE.search(question) or TROUBLE.search(question):
         return [dict(c, args=dict(c["args"])) for c in WHOLE_PLAN]
     m = REPORT_ASK.search(question)
