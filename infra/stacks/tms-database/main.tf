@@ -44,8 +44,10 @@ resource "aws_db_instance" "main" {
   iam_database_authentication_enabled = true
 
   allocated_storage = 20
-  storage_type      = "gp3"
-  storage_encrypted = true
+  # 저장 공간 자동 확장(부족할 때만 늘고 그 전엔 비용 없음). 추론·현황판 뒤 하루 약 0.5GB씩 줄어 2026-12-08 추가
+  max_allocated_storage = 50
+  storage_type          = "gp3"
+  storage_encrypted     = true
 
   db_subnet_group_name   = aws_db_subnet_group.main.name
   vpc_security_group_ids = [data.aws_security_group.this["db"].id]
