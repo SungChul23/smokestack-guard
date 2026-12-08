@@ -116,3 +116,29 @@ def facts_text(res: ToolResult | dict, max_rows: int = MAX_ROWS, max_chars: int 
         lines.append("되물음: " + str(f["되물음"].get("message") or ""))
     text = "\n".join(lines)
     return text if len(text) <= max_chars else text[: max_chars - 20] + "\n…(길어서 자름)"
+
+
+BRIEF_ROWS = 3
+
+
+def brief(res: ToolResult | dict, table_no: int | None) -> str:
+    """답 쓰기 모델이 받는 요약판(12-08 확정): 기준·핵심 값·위 3행·표 안내. 전체 표는 화면(ToolTable)이 그리고 모델은 표를 받지 않는다.
+    '반드시 전할 것'은 넣지 않는다 — 시스템이 답 끝에 그대로 붙인다(모델이 바꿔 말하지 않게)."""
+    f = facts(res, max_rows=BRIEF_ROWS)
+    lines = [f"[{f['도구']}] {f['제목']} (상태 {f['상태']})".strip()]
+    for k in ("기준", "핵심 값"):
+        if k in f:
+            lines.append(f"{k}: " + ", ".join(f"{a}={b}" for a, b in f[k].items()))
+    if "정해진 글" in f:
+        lines.append("정해진 글: " + f["정해진 글"])
+    rows = f.get("행", [])
+    if rows:
+        heads = list(dict.fromkeys(k for row in rows for k in row))
+        lines.append(f"위 {len(rows)}행:")
+        lines += ["| " + " | ".join(heads) + " |", "|" + "---|" * len(heads)]
+        lines += ["| " + " | ".join(_cell(row.get(h, "")) for h in heads) + " |" for row in rows]
+    if table_no is not None:
+        n = f.get("행 수", len(rows))
+        cols = [_label(c) for c in ((res.to_dict() if isinstance(res, ToolResult) else res).get("columns") or [])]
+        lines.append(f"표 {table_no}: 화면에 전체 {n}행이 표로 나간다(칸: {', '.join(cols)}).")
+    return "\n".join(lines)

@@ -13,7 +13,7 @@ def test_background_numbers_come_from_code_constants():
 
 
 def test_writing_rules_hold_the_decisions():
-    assert "[사실]에 있는 것만" in WRITING and "'반드시 전할 것'" in WRITING
+    assert "[사실]에 있는 것만" in WRITING and "시스템이 답 끝에 그대로 붙인다" in WRITING  # 안내·기준 시각은 코드가 붙인다
     assert "표는 그리지 않는다" in WRITING and "표(|)" in WRITING  # 12-08: 표는 도구가, 화면이 그린다
     assert "서두" in WRITING  # 12-05: 서두 요약 금지
     assert SYSTEM.startswith(BACKGROUND) and len(SYSTEM) < 3000  # 캐시되는 앞부분, 짧게

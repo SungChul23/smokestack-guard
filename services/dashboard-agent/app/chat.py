@@ -426,7 +426,7 @@ def _emit_ask_log(inp: AskInput, out: dict[str, Any] | None, led: _Ledger, ms: i
     # 실제 답 상태는 answer_status 칸에 따로 둔다(partial은 일부라도 답했으므로 오류로 세지 않는다)
     status = "error" if (error or answer_status == "unavailable") else answer_status
     error = error or out.get("model_down")  # 모델 호출 실패·시간 상한 이유
-    answer_by = "rag" if law else ("code" if results else ("model" if status in ("refused",) else "fixed"))
+    answer_by = out.get("answer_by") or ("rag" if law else ("code" if results else ("model" if status in ("refused",) else "fixed")))  # model: 답 쓰기(12-08)
     emit(
         "agent_ask",
         request_id=request_id, sub=inp.sub, user=inp.username, status=status, answer_status=answer_status, error=error,
@@ -785,6 +785,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         sox = id(first) in no_poll and not _POLL_SAID.search(g.text)  # 사용자가 물질을 말했으면(모델이 칸을 비웠어도) SOx를 권하지 않는다
         out["next"] = (_sox_next(first) if sox else None) or _next_card(first, db)
     final = "\n\n".join(t for t in texts if t)
+    final = _write_answer(final, g.text, done, part_notes, out, led, tr, bedrock, model_id)  # 12-08 B-2: 켜져 있으면 모델이 쓴 답 글(실패면 코드 문장 그대로)
     if not done and (leaks_prompt(final, SYSTEM) or (orch is not None and any(leaks_prompt(final, r) for r in _orch_rules()))):
         tr.add("code", "출력 검사", "시스템 프롬프트를 옮긴 글을 막았습니다")
         final, out["status"] = LEAK_REPLY, "blocked"
@@ -821,6 +822,32 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
 
 
 _FOOT = re.compile(r"\n(\d{4}-\d{2}-\d{2} \d{2}:\d{2} (?:측정분|판정) 기준[^\n]*)$")
+
+
+def _write_answer(code_text: str, question: str, done: dict, part_notes: list[str], out: dict, led: _Ledger, tr: Trace, bedrock: Any, model_id: str) -> str:
+    """답 쓰기(I, app/answer_writer.py). 쓰면: 모델 글 + 결과의 안내 문구·부분 안내(코드가 그대로) + 기준 시각 줄. 못 쓰면 코드 문장 그대로."""
+    from app import answer_writer
+
+    results = list(done.values())
+    if not (results and answer_writer.enabled() and out["status"] in ("ok", "partial") and not out.get("form") and not out.get("pick") and answer_writer.wants(results)):
+        return code_text
+    try:
+        w = answer_writer.write(bedrock, answer_writer.model_for(model_id), question, results)
+    except Exception as e:  # noqa: BLE001 모델 실패: 코드 문장으로(다시 부르지 않는다)
+        tr.add("bedrock", "답 쓰기", f"실패({type(e).__name__}) → 코드 문장")
+        return code_text
+    led.calls.append({"n": len(led.calls) + 1, "purpose": "answer_write", "tools": [], "text": _cut(mask_pii(w["raw"]), 300), **({"problem": w["problem"]} if w["problem"] else {})})
+    led.tokens_in += w["tokens_in"]
+    led.tokens_cache += w["tokens_cache"]
+    led.tokens_out += w["tokens_out"]
+    tr.add("bedrock", "답 쓰기", f"{w['model'].rsplit('.', 1)[-1]} · 입력 {w['tokens_in']}토큰(캐시 {w['tokens_cache']}) · 출력 {w['tokens_out']}토큰 · {w['ms']}ms"
+           + (f" · 검사 실패({w['problem']}) → 코드 문장" if w["problem"] else " · 검사 통과"))
+    if not w["text"]:
+        return code_text
+    notes = list(dict.fromkeys([n for r in results for n in r.notices] + part_notes))
+    foot = _FOOT.search("\n" + code_text)
+    out["answer_by"] = "model"
+    return "\n\n".join([w["text"], *notes, *([foot.group(1)] if foot else [])])
 
 
 def _no_repeated_title(texts: list[str]) -> list[str]:
