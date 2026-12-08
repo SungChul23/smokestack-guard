@@ -105,7 +105,7 @@ description: "Task list for 021 AI 예측 화면 실데이터 연결"
 - [X] T025 [P] `services/dashboard-api/README.md`에 `GET /api/forecasts/latest` 한 줄(담당 A, 계약 링크) 추가. `AGENTS.md`의 `dashboard-{api,agent}` 줄에 "`app/forecasts.py`는 A(021)" 덧붙임
 - [X] T026 [P] 로컬 크기 추정: 가짜 4,000행으로 `build_forecasts` 결과 JSON을 gzip해 크기를 재서 research.md R2 아래에 기록(SC-004 300KB 목표 대비)
 - [X] T027 (사람) 운영 DB에서 quickstart §2 `EXPLAIN (ANALYZE)` 3개 실행 → 모두 인덱스 스캔·수십 ms인지 확인, 결과 요약을 quickstart에 기록
-- [ ] T028 (사람) PR 머지 → API 배포(기존 CI) → quickstart §3: 응답 크기·첫/두 번째 요청 ms 기록(SC-003·004), 굴뚝 3곳 대조(SC-001)
+- [ ] T028 (사람) PR 머지 → API 배포(기존 CI) → quickstart §3: 응답 크기·첫/두 번째 요청 ms 기록(SC-003·004), 굴뚝 3곳 대조(SC-001) — 12-08 크기·시간 기록 끝(174KB, 0.22초), 대조 SQL 남음. 이때 지연 기준 오류를 찾아 `generated_at` 70분으로 바꿈
 - [ ] T029 (사람) T019 프롬프트를 AI Studio에 넣기 → 변경 목록에 `.github/`·`.gitattributes`·`package.json` 없음 확인 → push·CI → v3 첫 운영 배포(수동 Run workflow) → 운영 화면에 샘플 이름·숫자 없음(SC-002), 굴뚝 3곳 화면 값 대조
 - [ ] T030 (사람) D에게 공유: `ml_labels.py` 두 항목 정정(`headroom_pct` "90% 위험선까지 %p", `ratio_slope_3h` "%p/30분") — spec "정할 것"
 

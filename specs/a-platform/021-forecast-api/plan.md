@@ -133,7 +133,7 @@ OUTCOME만 조인이 있지만 시각 한 점 안에서 PK끼리 붙는 1:1 조�
 
 ### 화면 (v3, 별도 저장소)
 
-quickstart §4의 AI Studio 프롬프트로 한다. 요점: 운영이면 `${API_BASE}/api/forecasts/latest`를 토큰과 함께 부르고, 실패·빈 결과 → "AI 예측 준비 중"(샘플 금지), `as_of`가 90분 넘으면 "AI 예측 지연", 미니 차트 6칸은 `/api/day`의 같은 화면 키에서 잘라 넣음, SOx도 예상 비율 표시 + "참고값" 설명.
+quickstart §4의 AI Studio 프롬프트로 한다. 요점: 운영이면 `${API_BASE}/api/forecasts/latest`를 토큰과 함께 부르고, 실패·빈 결과 → "AI 예측 준비 중"(샘플 금지), `generated_at`이 70분 넘으면(없으면 `as_of` 150분) "AI 예측 지연", 미니 차트 6칸은 `/api/day`의 같은 화면 키에서 잘라 넣음, SOx도 예상 비율 표시 + "참고값" 설명.
 
 ## Complexity Tracking
 
