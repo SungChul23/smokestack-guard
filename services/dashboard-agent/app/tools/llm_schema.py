@@ -277,6 +277,10 @@ def _then_problems(v: Any) -> list[str]:
 def tool_schema(tool: str) -> dict[str, Any] | None:
     """도구의 입력 스키마. 모델 도구(build_tools)에 없으면 카드 전용 도구에서 만든다(오케스트레이션 Agent가 부른다, 2026-12-05):
     칸 이름과 아는 칸의 허용 값만 담는다."""
+    if tool == "explain":  # 용어 설명(12-08, app/glossary.py): 모든 Agent가 부른다
+        from app.glossary import TERMS
+
+        return {"type": "object", "properties": {"term": {"type": "string", "enum": list(TERMS)}}, "required": ["term"], "additionalProperties": False}
     spec = next((t["toolSpec"] for t in build_tools() if t["toolSpec"]["name"] == tool), None)
     if spec is not None:
         return spec["inputSchema"]["json"]

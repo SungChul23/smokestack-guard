@@ -869,7 +869,7 @@ def _one_footer(texts: list[str]) -> list[str]:
 
 # 물질을 말하지 않았을 때 SOx 꼬리 질문을 주지 않는 도구(판정·예측은 물질 없이 모두를 보고, 리포트는 원래 둘 다)
 _POLL_SAID = re.compile(r"nox|sox|질소|황산|아황산", re.I)  # 물질 이름(정해진 낱말 목록)
-NO_SOX_NEXT = frozenset({"decision_status", "forecast", "period_report", "month_card", "search_law", "request_form"})
+NO_SOX_NEXT = frozenset({"decision_status", "forecast", "period_report", "month_card", "search_law", "request_form", "explain"})
 
 
 def _sox_next(res: ToolResult) -> dict | None:
@@ -959,6 +959,16 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
         return None
     if tool == "search_law":
         return _search_law(args, tr, docs, guardrail, question)
+    if tool == "explain":  # 용어 뜻(12-08): 정해 둔 문장(app/glossary.py). 상태 코드는 DB 상태 코드 표
+        from app.glossary import TERMS
+
+        term = str(args.get("term") or "")
+        tr.add("code", "용어 설명", f"{term} → 정해 둔 문장(모델 글 아님)")
+        if term == "status_codes":
+            res = run_tool("status_help", {}, ctx)
+            res._plan = {"tool": "status_help", "args": {}}
+            return res
+        return ToolResult("explain", "ok", summary={"text": TERMS.get(term) or CANNOT_TEXT["unclear"], "term": term})
     if tool not in TOOLS:  # 카드 전용 도구도 Agent가 부른다(2026-12-05)
         tr.add("code", "도구 실행", f"모르는 도구 {tool}")
         return ToolResult(tool, "error", notices=["지원하지 않는 도구입니다."])

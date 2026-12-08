@@ -151,7 +151,7 @@ def test_data_question_goes_to_data_agent_with_one_small_tool(pgdb, orch_on):
     bd = OrchBedrock(data=[[q("limit_status", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "어제 NOx 초과한 곳")
     who, kw = bd.calls[0]
-    assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["q", "again", "request_form", "cannot", "last_basis", "pass"]
+    assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["q", "again", "request_form", "cannot", "last_basis", "explain", "pass"]
     assert out["status"] == "ok" and "하루에 기준을 넘은 굴뚝은 1곳(사업장 1곳)입니다" in out["text"]
     assert out["plan"]["card"] == "limit_status" and out["orch"] == {"domains": ["data"], "by": "code", "passed": False, "steps": 1}
     assert [c.get("stage") for c in out["_ledger"]["calls"] if c.get("purpose") == "tool_choice"] == ["data"]

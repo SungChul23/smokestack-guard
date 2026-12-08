@@ -393,6 +393,8 @@ def render_details(r: ToolResult) -> list[str]:
 
 def render(r: ToolResult) -> str:
     s = r.summary
+    if r.tool == "explain" and s.get("text"):  # 용어 뜻(12-08): 정해 둔 문장 그대로(app/glossary.py)
+        return str(s["text"])
     if r.tool == "search_law" and s.get("text"):  # 법령 검색: 요약과 출처 줄은 docs_search.compose_text가 만든다
         return str(s["text"])
     if r.status == "needs_input":

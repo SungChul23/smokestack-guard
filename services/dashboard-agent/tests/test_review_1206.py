@@ -875,3 +875,33 @@ def test_favorite_words_cover_managed_and_interested(text, fav):
     from app.chat import FAV_WORDS
 
     assert bool(FAV_WORDS.search(text)) is fav
+
+
+# ── 12-08 용어 설명: 정규식에 안 걸린 말투는 모델이 explain(term)을 고르고 답은 정해 둔 문장 ──
+@pytest.mark.parametrize(("text", "term"), [("경고랑 위험 구분이 어떻게 돼?", "stages"), ("AI 사전 예측이 뭐야", "ai_prediction"),
+                                            ("근접이랑 위험 같은 거야?", "near"), ("초과면 바로 위반이야?", "exceed_vs_violation")])
+def test_explain_answers_with_the_fixed_sentence(pgdb, orch_on, text, term):
+    from app.glossary import TERMS
+
+    c = tu("explain", term=term)
+    bd = OrchBedrock(route=DATA, data=[[c]], decision=[[c]], law=[[c]], general=[[c]])  # 코드 분류가 어느 Agent로 보내도 같은 도구
+    out = run(pgdb, bd, text)
+    assert out["status"] == "ok" and out["text"] == TERMS[term] and out["results"][0]["tool"] == "explain"
+
+
+def test_explain_status_codes_reads_the_code_table_and_bad_terms_are_rejected(pgdb, orch_on):
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[tu("explain", term="status_codes")]]), "가동중지 같은 상태 코드는 뭐가 있어?")
+    assert out["results"][0]["tool"] == "status_help" and out["status"] == "ok"
+    from app.tools.guards import check_calls
+
+    assert check_calls([{"tool": "explain", "args": {"term": "made_up"}}], "", "")  # 정해 둔 용어 밖은 막는다
+
+
+def test_regex_fast_path_and_explain_share_one_sentence():
+    from app.glossary import TERMS
+    from app.guard import SMALLTALK_REPLIES
+
+    assert SMALLTALK_REPLIES["stages"] == TERMS["stages"] and SMALLTALK_REPLIES["tms"] == TERMS["tms"]
+    from app.orch.prompts import AGENTS
+
+    assert all(any(t["toolSpec"]["name"] == "explain" for t in tools) for _, tools in AGENTS.values())

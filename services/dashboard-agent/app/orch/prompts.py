@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from app import law_docs
+from app.glossary import TERM_HINTS
 from app.tools.catalog import load as _load_catalog
 from app.tools.catalog import waiting_titles
 from app.tools.core import PERIOD_IDS, WEEK_PERIODS
@@ -92,6 +93,8 @@ BASIS = _tool("last_basis", "직전 답이 어떤 기준(물질·기간·자료 
 CANNOT = _tool("cannot", "도구로 답할 수 없을 때(답 문장은 시스템이 쓴다)", {"why": _st(WHY), "card": _st(d="가장 가까운 request_form card")}, ["why"])
 LAW = _tool("search_law", "법령 문서 검색", {"query": _st(), "pollutant": _st(POLLUTANTS, "기준·농도를 물을 때만"),
                                           "docs": {"type": "array", "items": {"type": "string"}, "description": "[문서 목록]의 id 1~3개"}}, ["query"])
+EXPLAIN = _tool("explain", "이 서비스 용어·기준의 뜻만 물을 때(자료 조회 아님). 답 문장은 시스템이 정해 둔 것을 쓴다",
+                {"term": _st(list(TERM_HINTS), "; ".join(f"{k}={v}" for k, v in TERM_HINTS.items()))}, ["term"])  # 12-08, app/glossary.py
 ROUTE = _tool("route", "분야", {"d": {"type": "array", "items": _st(["data", "decision", "law", "other", "out"])}}, ["d"])
 
 
@@ -105,6 +108,7 @@ R_COMMON = """도구만 고른다. 글은 쓰지 않는다(사용자에게 보�
 - 대상: 질문 속 이름·범위 > [직전 대상] > 없으면 request_form.
 - '2위·세 번째'는 [보여 준 대상] 순번, '처음 본'은 [본 대상 순서] 순번의 이름을 name에.
 - 날짜는 [날짜표]에서 고른다. '지금'은 period=latest.
+- 단계·등급·AI 사전 예측·판단 보류·근접·기준 대비 %·'지금'·초과와 위반의 차이 같은 말의 뜻만 물으면(자료 조회 아님) explain(term).
 - 질문 중 내 분야 부분만 도구로 한다(나머지는 다른 Agent). 내 분야가 하나도 없으면 pass."""
 R_DATA = """- 범위 말 없는 목록은 전국. 막연하면 stack_summary. 기간 말 있으면 value+mean.
 - 묻는 것이 둘이면 함께 부른다.
@@ -116,9 +120,9 @@ R_DATA = """- 범위 말 없는 목록은 전국. 막연하면 stack_summary. �
 - 몇 개·현황은 signal로 센다(전국이면 group_by=sido, 지역이면 sigungu, '사업장별'이면 site). '모든 ○○'처럼 이름이 여러 곳이면 scope=sites_named.
 - 직전 답을 조건만 바꿔 다시 보는 말('그중 80% 넘는 것만'·'경기도만'·'SOx로'·'어제로'·'중앙값은?')은 again{set: 바뀐 칸}(거르기는 filter).
 - 농도 합계만 cannot(sum). 초과 횟수 합계는 limit_status(look=count). 내일·다음 주처럼 먼 앞날의 값·예측은 cannot(unsupported)(AI 판정은 60분 안만). 'N일~M일'·'오전만·N시부터'처럼 세세한 범위만 date_from·date_to·time_from·time_to, 아니면 period."""
-R_DEC = """- 주의·경고·위험·판단 보류는 AI 단계. 여러 곳 목록('곧 넘을 곳')은 forecast, 굴뚝·사업장 하나는 예측(60분 뒤 비율·진입 확률)도 decision_status.
+R_DEC = """- AI 판정·AI 사전 예측(60분 안 기준 90% 진입 예측)·'곧 넘을'은 이 분야. 여러 곳 목록('곧 넘을 곳')은 forecast, 굴뚝·사업장 하나는 예측(60분 뒤 비율·진입 확률)도 decision_status.
 - '왜'는 view=cause."""
-R_LAW = "질문 중 기준·의무·절차·기한·처분·조치·용어 뜻 부분만(나머지는 다른 Agent) 법령·고시 용어 구로 search_law에. 그런 부분이 있으면 글로 설명하지 말고 꼭 부른다. 말 안 한 조항·수치는 넣지 않는다. 내 분야가 하나도 없으면 pass."
+R_LAW = "질문 중 기준·의무·절차·기한·처분·조치·용어 뜻 부분만(나머지는 다른 Agent) 법령·고시 용어 구로 search_law에. 그런 부분이 있으면 글로 설명하지 말고 꼭 부른다. 말 안 한 조항·수치는 넣지 않는다. 단계·AI 사전 예측·초과와 위반의 차이처럼 이 서비스 말의 뜻은 explain. 내 분야가 하나도 없으면 pass."
 # 법령 Agent만: 지식 기반 문서 목록에서 답할 문서를 고른다(12-06 검색 시험: 사용자 말과 법령 말이 달라 엉뚱한 문서가 오던 것. 문서 제목에 법령 말이 있다)
 _LAW_DOCS = """
 - docs에는 아래 [문서 목록]에서 질문에 답할 문서 id를 1~3개 고른다. 처분·처벌·영업정지를 물으면 의무·명령이 있는 본문(air-act)과 처분 기준(air-rule_appx-36)을 함께, 과태료를 물으면 과태료 기준(air-decree_appx-15)도 고른다.
@@ -138,10 +142,10 @@ def _general_rules() -> str:
 
 
 AGENTS: dict[str, tuple[str, list[dict]]] = {
-    "data": (R_COMMON + "\n" + R_DATA, [_dispatcher(DATA_TOOLS, DATA_ONLY), AGAIN, FORM, CANNOT, BASIS, PASS]),
-    "decision": (R_COMMON + "\n" + R_DEC, [_dispatcher(DECISION_TOOLS, DEC_ONLY), AGAIN, FORM, CANNOT, BASIS, PASS]),
-    "law": (R_LAW + _LAW_DOCS, [LAW, PASS]),
-    "general": (_general_rules() + _LAW_DOCS, [_dispatcher({**DATA_TOOLS, **DECISION_TOOLS}, {**DATA_ONLY, "view": _st(["status", "cause"])}), AGAIN, LAW, FORM, CANNOT, BASIS]),
+    "data": (R_COMMON + "\n" + R_DATA, [_dispatcher(DATA_TOOLS, DATA_ONLY), AGAIN, FORM, CANNOT, BASIS, EXPLAIN, PASS]),
+    "decision": (R_COMMON + "\n" + R_DEC, [_dispatcher(DECISION_TOOLS, DEC_ONLY), AGAIN, FORM, CANNOT, BASIS, EXPLAIN, PASS]),
+    "law": (R_LAW + _LAW_DOCS, [LAW, EXPLAIN, PASS]),
+    "general": (_general_rules() + _LAW_DOCS, [_dispatcher({**DATA_TOOLS, **DECISION_TOOLS}, {**DATA_ONLY, "view": _st(["status", "cause"])}), AGAIN, LAW, FORM, CANNOT, BASIS, EXPLAIN]),
 }
 TOOL_DOMAIN = {**{k: "data" for k in DATA_TOOLS}, **{k: "decision" for k in (*DECISION_TOOLS, *JUDGE_ALIASES)}, "search_law": "law",
                **{k: "data" for k in ("status_help", "month_card", "region_compare", "complaint")}}
