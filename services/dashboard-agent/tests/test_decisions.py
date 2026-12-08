@@ -75,8 +75,8 @@ def test_stack_status_separates_measured_and_model(pgdb):
     assert nox["stage"] == "경고" and nox["rule"] == "지금 비율이 기준의 80% 이상" and nox["ratio_pct"] == 83.1 and nox["prob_pct"] == 64
     assert "pred_pct" not in nox and all(c["key"] != "pred_pct" for c in r.columns)  # 예측 비율이 전부 비면 칸을 숨긴다
     text = render(r)
-    assert "지금 비율 83%(실측) · 60분 안 진입 확률 64%(모델 추정)" in text
-    assert "규칙 v1 · 모델 N5.1-C" in text and "판정이 아닙니다" in text and r.meta.as_of == T
+    assert "판정 때 비율 83%(실측) · 60분 안 진입 점수 64%(모델 참고) · 최신 실측 11:30 40%" in text  # 12-08 E 01: 판정 뒤 실측이 있으면 '지금'이라 하지 않는다
+    assert "규칙 v1 · 모델 N5.1-C" in text and "판정도 아닙니다" in text and r.meta.as_of == T
 
 
 def test_site_lists_its_stacks_with_hold_reason_and_no_zero_fill(pgdb):
@@ -85,7 +85,7 @@ def test_site_lists_its_stacks_with_hold_reason_and_no_zero_fill(pgdb):
     hold = next(x for x in r.rows if x["stage"] == "판단 보류")
     assert hold["rule"].startswith("측정 상태 이상") and hold["ratio_pct"] is None and hold["prob_pct"] is None
     assert r.rows[-1]["stage"] == "판단 보류"  # 판단 보류는 맨 뒤
-    assert "진입 확률 없음(모델 추정)" in render(r)
+    assert "진입 점수 예측 없음(" in render(r)
 
 
 def test_cause_shows_top3_as_candidates_and_keeps_unknown_feature_names(pgdb):
@@ -130,7 +130,7 @@ def test_forecast_orders_by_stage_then_probability_and_counts(pgdb):
     r = call(pgdb, "forecast", {"scope": "national", "pollutant": "nox"})
     assert [x["stage"] for x in r.rows] == ["초과", "경고", "주의", "정상"]  # 판단 보류는 뺀다, 정상은 확률이 있을 때만
     assert r.rows[0]["prob_pct"] is None and r.rows[3]["prob_pct"] == 55
-    assert r.summary == {"n": 5, "n_alert": 3, "n_prob": 3, "n_ai_warn": 0, "threshold_pct": 50, "top_n": 10}
+    assert {k: v for k, v in r.summary.items() if k != "n_already_risk"} == {"n": 5, "n_alert": 3, "n_prob": 3, "n_ai_warn": 0, "threshold_pct": 50, "top_n": 10}
     assert "주의 이상 3곳(실측), 60분 안 진입 확률 50% 이상 3곳(모델 추정, 참고)" in render(r)
 
 
@@ -282,8 +282,8 @@ def test_two_kinds_of_warning_are_told_apart_with_the_current_percent(pgdb):
     by = {x["stack"]: x for x in r.rows}
     assert by["가나에너지(주) 굴뚝 1"]["stage_label"] == "AI 사전 예측" and by["가나에너지(주) 굴뚝 2"]["stage_label"] == "경고(실측 80% 이상)"
     text = render(r)
-    assert "가나에너지(주) 굴뚝 1 · NOx: AI 사전 예측 — 지금 62%(실측)이지만 모델이 60분 안 기준 90% 진입을 예측했습니다(진입 확률 71%, 모델 추정)" in text
-    assert "가나에너지(주) 굴뚝 2 · NOx: 경고(실측 80% 이상) — 지금 비율이 기준의 80% 이상. 지금 비율 84%(실측)" in text
+    assert "가나에너지(주) 굴뚝 1 · NOx: AI 사전 예측 — 판정 때 62%(실측)이지만 모델이 60분 안 기준 90% 진입을 예측했습니다(진입 점수 71%, 모델 참고) · 최신 실측 11:30" in text
+    assert "가나에너지(주) 굴뚝 2 · NOx: 경고(실측 80% 이상) — 지금 비율이 기준의 80% 이상. 판정 때 비율 84%(실측)" in text
 
 
 def test_forecast_counts_ai_warnings_and_hold_reason_is_v2(pgdb):
@@ -295,3 +295,38 @@ def test_forecast_counts_ai_warnings_and_hold_reason_is_v2(pgdb):
     assert {x["stage_label"] for x in r.rows} == {"AI 사전 예측", "경고(실측 80% 이상)"}
     hold = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S2:1"})
     assert hold.rows[0]["rule"] == "측정 상태 이상 또는 값 없음(점검·교정·미수신 등)"
+
+
+
+# ── 12-08 E 요청(보완 요청서) 01·03·06: 판정 결과에 그 굴뚝·물질의 최신 실측과 코드가 정한 표시를 칸으로 ──────────
+def test_decision_rows_carry_the_latest_measurement_and_say_previous_prediction(pgdb):
+    """판정 11:00, 최신 실측 11:30 → 한 칸 차이여도 '이전 예측'(E 01). 실측 시각·상태·비율은 굴뚝·물질마다 따로."""
+    _seed(pgdb)
+    r = call(pgdb, "decision_status", {"scope": "stack_named", "name": "가나에너지(주) 1번"})
+    nox = next(x for x in r.rows if x["item"] == "NOx")
+    assert nox["decided_at"] == T and nox["target_at"] == T + timedelta(minutes=60)
+    assert nox["obs_at"] == AS_OF and nox["freshness"] == "이전 예측(판정 뒤 실측 1칸이 더 있음)"
+    assert nox["score"] == "64%" and r.summary["n_previous"] >= 1
+    labels = [c["label"] for c in r.columns]
+    assert "판정 시점" in labels and "최신 실측 기준 대비" in labels and any("확률로 단정 못 함" in x for x in labels)
+
+
+def test_score_text_says_below_one_percent_and_no_prediction_with_a_reason():
+    from app.tools.queries_ml import score_text
+
+    assert score_text("정상", 0.0017) == "1% 미만" and score_text("정상", 0.0) == "0%" and score_text("정상", 0.64) == "64%"
+    assert score_text("판단 보류", None) == "예측 없음(판단 보류: 측정 상태 이상)" and score_text("정상", None).startswith("예측 없음(")
+
+
+def test_ai_facts_do_not_use_an_old_normal_value_as_now_and_skip_entry_for_current_risk():
+    from app.tools.queries_ml import ai_facts
+
+    at = datetime(2026, 12, 8, 13, 0)
+    down = {"measured_at": at + timedelta(minutes=30), "ratio_pct": None, "status_code": 4, "display_ko": "점검", "ok_at": at, "ok_ratio": 88.0}
+    f = ai_facts({"measured_at": at, "stage": "경고", "entry_prob_60m": 0.7}, down, at + timedelta(minutes=40))
+    assert f["obs_state"] == "점검" and f["obs_ratio_pct"] is None and f["last_ok_ratio_pct"] == 88.0  # 직전 정상값은 지난 값으로만
+    risk = {"measured_at": at, "ratio_pct": 95.0, "status_code": 0, "display_ko": "정상"}
+    g = ai_facts({"measured_at": at, "stage": "위험", "entry_prob_60m": 0.9}, risk, at)
+    assert g["obs_grade"] == "위험" and g["entry_target"].startswith("해당 없음") and g["freshness"].startswith("최신 판정")
+    late = ai_facts({"measured_at": at, "stage": "정상", "entry_prob_60m": 0.1}, risk, at + timedelta(hours=3))
+    assert late["lag"] == "실측이 3시간 늦음"

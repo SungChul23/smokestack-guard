@@ -273,11 +273,16 @@ def _decision_lines(r: ToolResult) -> list[str]:
         return out
     for x in r.rows[:8]:
         pred = f" · 60분 뒤 예측 {_pct(x['pred_pct'])}(모델)" if "pred_pct" in x else ""
+        # 12-08 E 요청 01: 판정보다 새 실측이 있으면 판정 때 비율을 '지금'이라 하지 않고 최신 실측을 함께 말한다
+        newer = str(x.get("freshness", "")).startswith("이전 예측") and x.get("obs_at")
+        now_obs = (f" · 최신 실측 {x['obs_at']:%H:%M} " + (_pct(x["obs_ratio_pct"]) if x.get("obs_ratio_pct") is not None else str(x.get("obs_state")))) if newer else ""
+        when = "판정 때" if newer else "지금"
+        score = x.get("score") or f"{_pct(x['prob_pct'])}"
         if x.get("rule_id") == "model_entry":  # 판정 규칙 v2(12-07): 모델이 단계를 정한 경고는 실측 경고와 나눠 말하고 지금 %를 앞에 둔다
-            out.append(f"{x['stack']} · {x['item']}: AI 사전 예측 — 지금 {_pct(x['ratio_pct'])}(실측)이지만 모델이 60분 안 기준 90% 진입을 예측했습니다"
-                       f"(진입 확률 {_pct(x['prob_pct'])}, 모델 추정){pred}")
+            out.append(f"{x['stack']} · {x['item']}: AI 사전 예측 — {when} {_pct(x['ratio_pct'])}(실측)이지만 모델이 60분 안 기준 90% 진입을 예측했습니다"
+                       f"(진입 점수 {score}, 모델 참고){pred}{now_obs}")
             continue
-        out.append(f"{x['stack']} · {x['item']}: {x.get('stage_label') or x['stage']} — {x['rule']}. 지금 비율 {_pct(x['ratio_pct'])}(실측) · 60분 안 진입 확률 {_pct(x['prob_pct'])}(모델 추정){pred}")
+        out.append(f"{x['stack']} · {x['item']}: {x.get('stage_label') or x['stage']} — {x['rule']}. {when} 비율 {_pct(x['ratio_pct'])}(실측) · 60분 안 진입 점수 {score}(모델 참고){pred}{now_obs}")
     if len(r.rows) > 8:
         out.append(f"(나머지 {len(r.rows) - 8}건은 표에)")
     models = ", ".join(s.get("model_ids") or []) or "없음"

@@ -30,6 +30,8 @@ SUMMARY_LABELS = {
     "n_stacks": "굴뚝 수", "n_sites": "사업장 수", "n_matched": "조건에 맞는 굴뚝 수", "n_listed": "표에 넣은 수", "n_rows": "행 수", "n_ok": "정상 칸 수",
     "n_used": "계산에 쓴 칸 수", "n_excluded": "뺀 칸 수(상태 이상)", "n_missing": "값 없는 칸 수", "n_empty": "값 없는 칸 수", "n_slots": "칸 수",
     "n_valid": "유효 칸 수", "n_events": "횟수", "n_days": "일 수", "n_reporting": "수신 굴뚝 수", "n_same": "같은 값 수", "n_hold": "판단 보류 수",
+    "n": "판정 수", "n_alert": "실측 주의 이상 수", "n_prob": "진입 점수 기준 이상 수(모델 참고)", "n_ai_warn": "AI 사전 예측 수", "n_previous": "이전 예측 수",
+    "n_already_risk": "이미 위험 이상(실측) 수", "rules_version": "판정 규칙 판", "view": "보기", "stale": "판정 늦음",
     "measure": "집계", "metric": "기준", "direction": "정렬", "top_n": "개수", "unit": "단위", "threshold": "기준(%)", "hours": "시간", "grade": "단계",
 }
 
@@ -76,7 +78,7 @@ def facts(res: ToolResult | dict, max_rows: int = MAX_ROWS) -> dict[str, Any]:
     cols = [c for c in (r.get("columns") or []) if c.get("key")]
     rows = r.get("rows") or []
     if cols and rows:
-        out["행"] = [{_label(c): ("값 없음" if row.get(c["key"]) is None else _val(row.get(c["key"]))) for c in cols} for row in rows[:max_rows]]
+        out["행"] = [{_label(c): ("값 없음" if row[c["key"]] is None else _val(row[c["key"]])) for c in cols if c["key"] in row} for row in rows[:max_rows]]  # 없는 칸은 빼고, 있는데 비었으면 '값 없음'
         out["행 수"] = len(rows)
         if len(rows) > max_rows:
             out["잘림"] = f"앞 {max_rows}행만 넣었다(전체 {len(rows)}행)"

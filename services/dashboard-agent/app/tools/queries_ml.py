@@ -9,7 +9,18 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from app.tools.core import GRADES, ITEM_LABEL, ITEMS, Db, Meta, Scope, ToolResult, col
+from app.tools.core import (
+    GRADES,
+    ITEM_LABEL,
+    ITEMS,
+    LAG_NOTICE_HOURS,
+    Db,
+    Meta,
+    Scope,
+    ToolResult,
+    col,
+    grade_of,
+)
 from app.tools.ml_labels import (
     AI_WARN_RULES,
     ALERT_STAGES,
@@ -27,6 +38,66 @@ MAX_TOP = 30
 _STAGE_SQL = "CASE d.stage " + " ".join(f"WHEN '{k}' THEN {v}" for k, v in STAGE_ORDER.items()) + " ELSE -1 END"
 _BASIS = "AI 판정 결과(30분마다 규칙 파일이 단계를 정하고, 모델은 진입 확률만 냅니다)."
 _STD = "단계는 팀 규칙(기준 대비 70·80·90·100%)이며 법적 위반 여부를 판정하지 않습니다."
+
+
+SLOT = timedelta(minutes=30)
+HORIZON = timedelta(minutes=60)  # 판정이 내다보는 끝(분류: 30·60분 뒤 90% 진입, 회귀: 60분 뒤 한 점)
+
+
+def _latest_obs(db: Db, keys: list[tuple[str, str]], now: datetime | None) -> dict[tuple[str, str], dict]:
+    """굴뚝·물질마다 최신 실측 한 칸과(상태가 정상이 아니면) 그 앞의 마지막 정상 칸(E 요청 01: 전체 최대 시각으로 가리지 않는다).
+    obs.measurement_30m의 기본 키(stack_key, item, measured_at)로 찾는다."""
+    if not keys:
+        return {}
+    at = "AND m.measured_at <= %s" if now else ""
+    rows = db.query(
+        f"""SELECT k.sk, k.it, o.measured_at, o.ratio_pct, o.status_code, c.display_ko, ok.measured_at AS ok_at, ok.ratio_pct AS ok_ratio
+            FROM unnest(%s::text[], %s::text[]) AS k(sk, it)
+            JOIN LATERAL (SELECT m.measured_at, m.ratio_pct, m.status_code FROM obs.measurement_30m m
+                          WHERE m.stack_key = k.sk AND m.item = k.it {at} ORDER BY m.measured_at DESC LIMIT 1) o ON TRUE
+            LEFT JOIN ref.status_code c ON c.code = o.status_code
+            LEFT JOIN LATERAL (SELECT m.measured_at, m.ratio_pct FROM obs.measurement_30m m
+                               WHERE m.stack_key = k.sk AND m.item = k.it AND m.status_code = 0 AND m.ratio_pct IS NOT NULL {at}
+                               ORDER BY m.measured_at DESC LIMIT 1) ok ON o.status_code <> 0""",
+        [[k for k, _ in keys], [i for _, i in keys], *([now, now] if now else [])],
+    )
+    return {(r["sk"], r["it"]): r for r in rows}
+
+
+def score_text(stage: str | None, p: float | None) -> str:
+    """진입 점수 글(E 요청 06): 0보다 크고 1% 미만은 '1% 미만', 값 없음은 0이 아니라 '예측 없음'(이유와 함께). 모델 점수이며 확률로 단정하지 않는다."""
+    if p is None:
+        return "예측 없음(판단 보류: 측정 상태 이상)" if stage == "판단 보류" else "예측 없음(이 판정에 모델 점수 없음)"
+    if 0 < p < 0.01:
+        return "1% 미만"
+    return f"{round(p * 100)}%"
+
+
+def ai_facts(r: dict, obs: dict | None, now: datetime | None) -> dict:
+    """판정 한 줄 + 그 굴뚝·물질의 최신 실측 → 사실 칸(E 요청 01·03·06). 문장이 아니라 코드가 정한 값·표시."""
+    at = r["measured_at"]
+    out: dict = {"decided_at": at, "target_at": at + HORIZON, "score": score_text(r.get("stage"), r.get("entry_prob_60m"))}
+    if not obs:
+        out.update(obs_state="실측 없음", freshness="판정만 있음(이 굴뚝·물질의 실측 칸 없음)")
+        return out
+    ok = obs["status_code"] == 0 and obs["ratio_pct"] is not None
+    out.update(obs_at=obs["measured_at"], obs_state="정상 측정" if ok else (obs["display_ko"] or f"상태 {obs['status_code']}"),
+               obs_ratio_pct=obs["ratio_pct"] if ok else None, obs_grade=grade_of(obs["ratio_pct"]) if ok else None)
+    if not ok and obs.get("ok_at"):  # 최신 칸이 점검·미수신이면 직전 정상값을 '지금'으로 쓰지 않는다(지난 값으로만)
+        out.update(last_ok_at=obs["ok_at"], last_ok_ratio_pct=obs["ok_ratio"])
+    newer = int((obs["measured_at"] - at) / SLOT) if obs["measured_at"] > at else 0
+    out["freshness"] = f"이전 예측(판정 뒤 실측 {newer}칸이 더 있음)" if newer else "최신 판정(판정 시각 = 최신 실측)"
+    out["entry_target"] = ("해당 없음(지금 실측이 이미 위험 이상, 위험이 이어질지는 단정하지 않음)" if out.get("obs_grade") in ("위험", "초과")
+                           else "60분 안 위험(90%) 진입 예측 대상")
+    if now and now - obs["measured_at"] > timedelta(hours=LAG_NOTICE_HOURS):
+        out["lag"] = f"실측이 {int((now - obs['measured_at']).total_seconds() // 3600)}시간 늦음"
+    return out
+
+
+AI_COLS = [col("decided_at", "판정 시각"), col("freshness", "판정 시점"), col("obs_at", "최신 실측 시각"), col("obs_state", "최신 실측 상태"),
+           col("obs_ratio_pct", "최신 실측 기준 대비", "%"), col("obs_grade", "최신 실측 단계"), col("last_ok_at", "마지막 정상 측정 시각(지난 값)"),
+           col("last_ok_ratio_pct", "마지막 정상 기준 대비(지난 값)", "%"), col("score", "60분 안 위험 진입 점수(모델 참고, 확률로 단정 못 함)"),
+           col("entry_target", "진입 예측 대상"), col("target_at", "예측이 내다본 끝 시각")]
 
 
 def _items(item: str | None) -> list[str]:
@@ -115,13 +186,15 @@ def decision_status(db: Db, scope: Scope, item: str | None, view: str, obs_as_of
         cols = [col("stack", "굴뚝"), col("item", "물질"), col("stage_label", "단계"), col("rule", "판정 이유(규칙)"), col("n", "순위"), col("basis", "모델이 본 근거 후보")]
         return ToolResult(tool, "ok", title=title, columns=cols, rows=out, summary=summary, meta=meta, notices=[BASIS_NOTE, *notices])
     has_pred = any(r["pred_ratio_60m"] is not None for r in rows)
-    out = [{
+    obs = _latest_obs(db, [(r["stack_key"], r["item"]) for r in rows], now)
+    out = [{**ai_facts(r, obs.get((r["stack_key"], r["item"])), now),
         "stack_key": r["stack_key"], "stack": f"{r['display_name']} 굴뚝 {r['stack_code']}", "item": ITEM_LABEL[r["item"]], "stage": r["stage"], "rule": rule_ko(r["rule"]),
         "stage_label": stage_label(r["stage"], r["rule"]), "rule_id": r["rule"], "ratio_pct": r["ratio_pct"], "prob_pct": None if r["entry_prob_60m"] is None else round(r["entry_prob_60m"] * 100),
         **({"pred_pct": r["pred_ratio_60m"]} if has_pred else {}), "at": r["measured_at"],
     } for r in rows]
-    cols = [col("stack", "굴뚝"), col("item", "물질"), col("stage_label", "단계"), col("rule", "판정 이유(규칙)"), col("ratio_pct", "지금 비율(실측)", "%"),
-            col("prob_pct", "60분 안 진입 확률(모델 추정)", "%"), *([col("pred_pct", "60분 뒤 예측 비율(모델)", "%")] if has_pred else []), col("at", "기준 시각")]
+    cols = [col("stack", "굴뚝"), col("item", "물질"), col("stage_label", "단계"), col("rule", "판정 이유(규칙)"), col("ratio_pct", "판정 때 비율(실측)", "%"),
+            *([col("pred_pct", "60분 뒤 예측 비율(모델)", "%")] if has_pred else []), *AI_COLS]
+    summary["n_previous"] = sum(1 for x in out if str(x.get("freshness", "")).startswith("이전 예측"))
     return ToolResult(tool, "ok", title=title, columns=cols, rows=out, summary=summary, meta=meta, notices=[*notices, PROB_NOTE])
 
 
@@ -170,10 +243,12 @@ def forecast(db: Db, scope: Scope, item: str, top_n: int, obs_as_of: datetime | 
             hold = f" 판단 보류 {cnt['n_hold']}건(측정 상태 이상)은 예측하지 않았습니다." if cnt["n_hold"] else ""
             head = f"{at}에 주의 이상이거나 진입 확률이 있는 굴뚝이 없습니다.{hold}"
         return ToolResult(tool, "empty", title=title, summary={**summary, "n_hold": cnt["n_hold"]}, meta=meta, notices=[head, *notices])
-    out = [{"rank": i, "stack_key": r["stack_key"], "subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack": f"{r['display_name']} 굴뚝 {r['stack_code']}", "region": r["region_sido"], "stage": r["stage"],
+    obs = _latest_obs(db, [(r["stack_key"], item) for r in rows], now)
+    out = [{**ai_facts({**r, "measured_at": t}, obs.get((r["stack_key"], item)), now), "rank": i, "stack_key": r["stack_key"], "subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack": f"{r['display_name']} 굴뚝 {r['stack_code']}", "region": r["region_sido"], "stage": r["stage"],
             "prob_pct": None if r["entry_prob_60m"] is None else round(r["entry_prob_60m"] * 100), "ratio_pct": r["ratio_pct"], "rule": rule_ko(r["rule"]),
             "stage_label": stage_label(r["stage"], r["rule"]), "rule_id": r["rule"]}
            for i, r in enumerate(rows, start=1)]
-    cols = [col("rank", "순위"), col("stack", "굴뚝"), col("region", "지역"), col("stage_label", "단계"), col("prob_pct", "60분 안 진입 확률(모델 추정)", "%"),
-            col("ratio_pct", "지금 비율(실측)", "%"), col("rule", "판정 이유(규칙)")]
+    cols = [col("rank", "순위"), col("stack", "굴뚝"), col("region", "지역"), col("stage_label", "단계"), col("ratio_pct", "판정 때 비율(실측)", "%"),
+            col("rule", "판정 이유(규칙)"), *AI_COLS]
+    summary["n_already_risk"] = sum(1 for x in out if str(x.get("entry_target", "")).startswith("해당 없음"))  # 현재 위험(실측)과 진입 예상을 나눠 센다(E 04)
     return ToolResult(tool, "ok", title=title, columns=cols, rows=out, summary=summary, meta=meta, notices=notices)
