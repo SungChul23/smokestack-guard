@@ -26,9 +26,11 @@ AI_WARN_RULES = frozenset({"model_entry"})  # 단계를 모델 예측이 정한 
 
 
 def stage_label(stage: str | None, rule: str | None) -> str:
-    """단계 + 무엇이 정했나(12-07 v2: '경고'가 두 종류). AI 사전 경고 / 경고(실측 80% 이상). 나머지 단계는 그대로."""
+    """단계 + 무엇이 정했나(12-07 v2). 모델이 올린 단계는 '경고'라는 말 없이 'AI 사전 예측'으로 부른다:
+    판정 표의 stage는 '경고'지만 실측 경고(80% 이상)·에이전트 등급제의 경고(실측 80~90%)와 겹치면 개수가 섞여 읽힌다(12-07 결정).
+    실측 경고는 '경고(실측 80% 이상)'. 나머지 단계는 그대로."""
     if str(rule or "") in AI_WARN_RULES:
-        return f"{stage}(AI 사전 경고)"
+        return "AI 사전 예측"
     if rule == "current_warn":
         return f"{stage}(실측 80% 이상)"
     return str(stage or "-")

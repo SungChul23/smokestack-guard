@@ -265,7 +265,7 @@ def test_v2_rules_have_korean_reasons_and_old_names_stay():
     assert rule_ko("observation_invalid") == "측정 상태 이상 또는 값 없음(점검·교정·미수신 등)"
     assert rule_ko("model_entry") == "AI가 60분 안에 기준 90% 진입을 예측함"
     assert rule_ko("status_not_ok").startswith("측정 상태 이상") and rule_ko("insufficient_history") == "판정에 필요한 이력이 부족함"  # 18:30 전 행
-    assert (stage_label("경고", "model_entry"), stage_label("경고", "current_warn"), stage_label("위험", "current_danger")) == ("경고(AI 사전 경고)", "경고(실측 80% 이상)", "위험")
+    assert (stage_label("경고", "model_entry"), stage_label("경고", "current_warn"), stage_label("위험", "current_danger")) == ("AI 사전 예측", "경고(실측 80% 이상)", "위험")
 
 
 V2_ROWS = [
@@ -280,16 +280,16 @@ def test_two_kinds_of_warning_are_told_apart_with_the_current_percent(pgdb):
     _seed(pgdb, rows=V2_ROWS)
     r = call(pgdb, "decision_status", {"scope": "site_named", "name": "가나에너지"})
     by = {x["stack"]: x for x in r.rows}
-    assert by["가나에너지(주) 굴뚝 1"]["stage_label"] == "경고(AI 사전 경고)" and by["가나에너지(주) 굴뚝 2"]["stage_label"] == "경고(실측 80% 이상)"
+    assert by["가나에너지(주) 굴뚝 1"]["stage_label"] == "AI 사전 예측" and by["가나에너지(주) 굴뚝 2"]["stage_label"] == "경고(실측 80% 이상)"
     text = render(r)
-    assert "가나에너지(주) 굴뚝 1 · NOx: AI 사전 경고 — 지금 62%(실측)이지만 모델이 60분 안 기준 90% 진입을 예측했습니다(진입 확률 71%, 모델 추정)" in text
+    assert "가나에너지(주) 굴뚝 1 · NOx: AI 사전 예측 — 지금 62%(실측)이지만 모델이 60분 안 기준 90% 진입을 예측했습니다(진입 확률 71%, 모델 추정)" in text
     assert "가나에너지(주) 굴뚝 2 · NOx: 경고(실측 80% 이상) — 지금 비율이 기준의 80% 이상. 지금 비율 84%(실측)" in text
 
 
 def test_forecast_counts_ai_warnings_and_hold_reason_is_v2(pgdb):
     _seed(pgdb, rows=V2_ROWS)
     r = call(pgdb, "forecast", {"scope": "national", "pollutant": "nox"})
-    assert r.summary["n_ai_warn"] == 2 and "주의 이상 3곳(그중 AI 사전 경고 2곳)" in render(r)
-    assert {x["stage_label"] for x in r.rows} == {"경고(AI 사전 경고)", "경고(실측 80% 이상)"}
+    assert r.summary["n_ai_warn"] == 2 and "주의 이상 3곳(그중 AI 사전 예측 2곳)" in render(r)
+    assert {x["stage_label"] for x in r.rows} == {"AI 사전 예측", "경고(실측 80% 이상)"}
     hold = call(pgdb, "decision_status", {"scope": "stack_selected", "target": "S2:1"})
     assert hold.rows[0]["rule"] == "측정 상태 이상 또는 값 없음(점검·교정·미수신 등)"
