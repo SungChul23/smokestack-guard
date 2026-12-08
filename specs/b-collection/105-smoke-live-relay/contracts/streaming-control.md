@@ -1,6 +1,6 @@
 # Contract: 시청 신호와 영상 송출 켜기·끄기
 
-spec FR-016, research R7. 작업자(B)와 dashboard-api·시연 페이지(D) 사이의 약속이다.
+spec FR-016, research R7. 작업자·dashboard-api 라우트(B)와 시연 화면(web-v3 CCTV 탭, A) 사이의 약속이다.
 
 ## 흐름
 
@@ -42,7 +42,7 @@ spec FR-016, research R7. 작업자(B)와 dashboard-api·시연 페이지(D) 사
 
 | 조건 | 표시 |
 |---|---|
-| heartbeat가 30초 넘게 없음 | "분석 일시 중지" + 마지막 분석 시각, 영상 자리에 녹화본 재생 안내 |
+| heartbeat가 30초 넘게 없음 | "분석 일시 중지" + 마지막 분석 시각, 지난 경보 로그는 그대로 |
 | heartbeat 있음, `broadcasting` false | "영상 준비 중" (보통 20초 안에 시작) |
 | heartbeat 있음, `broadcasting` true | 영상 재생 |
-| 녹화본 재생 모드 | "녹화본 재생" 표시를 영상 위에 계속 |
+| 녹화본 재생 모드 (후속, US3) | "녹화본 재생" 표시를 영상 위에 계속 |

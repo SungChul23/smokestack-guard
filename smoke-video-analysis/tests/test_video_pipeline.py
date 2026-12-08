@@ -1,5 +1,5 @@
 import pytest
-from src.video_pipeline import analyze, latest_row_index
+from src.video_pipeline import analyze, latest_row_index, analyze_iter
 
 # 모델 대신 쓰는 가짜 검출기: 프레임 값이 1이면 화면의 4%(0.2 x 0.2) 박스 하나, 0이면 없음
 BOX = (0.5, 0.5, 0.2, 0.2)
@@ -79,3 +79,56 @@ def test_latest_row_index():
     got = [latest_row_index(ts, t) for t in [0.0, 0.2, 0.5, 0.99, 1.0, 3.0]]
     assert got == [0, 0, 1, 1, 2, 2]
 
+def kinds(values, **kw):
+    args = dict(dt = 0.5, thr_on = 0.01, n_on = 2, m_off = 2, window = 1)
+    args.update(kw)
+    return list(analyze_iter(frames_of(values), fake_detect, **args))
+
+# 확정 순간에 "confirmed"가 프레임 기록보다 먼저 나오고, 시작 시각은 연속 구간의 첫 프레임
+def test_iter_confirmed_record():
+    recs = kinds([0, 1, 1, 1, 0, 0, 0])
+    conf = [(n, item) for k, n, item in recs if k == "confirmed"]
+    assert len(conf) == 1
+    n, info = conf[0]
+    assert n == 1 and info["t"] == 1.0 and info["start"] == 0.5
+    i = [k for k, _, _ in recs].index("confirmed")
+    assert recs[i + 1][0] == "frame" and recs[i + 1][2]["t"] == 1.0
+
+# 끝나면 "ended"에 이벤트가 담기고, 번호가 확정 떄와 같음
+def test_iter_ended_record():
+    recs = kinds([0, 1, 1, 1, 0, 0, 0])
+    ended = [(n, ev) for k, n, ev in recs if k == "ended"]
+    assert [(n, ev.start, ev.end, ev.ended_by) for n, ev in ended] == [(1, 0.5, 2.0, "off")]
+
+# 이벤트가 두 개면 번호가 1, 2
+def test_iter_event_number():
+    recs = kinds([1, 1, 0, 0, 1, 1, 0, 0])
+    assert [n for k, n, _ in recs if k == "confirmed"] == [1, 2]
+
+# 프레임이 None이면 끊김 :진행 중인 이벤트를 "gap"으로 닫음
+def test_iter_gap_closes_event():
+    frames = [(0.0, 1), (0.5, 1), (1.0, 1), (1.5, None), (9.0, 0)]
+    recs = list(analyze_iter(frames, fake_detect, dt = 0.5, thr_on = 0.01, n_on = 2, m_off = 2))
+    ended = [ev for k, _, ev in recs if k == "ended"]
+    assert [(ev.start, ev.end, ev.ended_by) for ev in ended] == [(0.0, 1.5, "gap")]
+
+# 시각이 max_gap보다 크게 벌어져도 끊김
+def test_iter_time_gap():
+    frames = [(0.0, 1), (0.5, 1), (1.0, 1), (30.0, 1)]
+    recs = list(analyze_iter(frames, fake_detect, dt = 0.5, thr_on = 0.01, n_on = 2, m_off = 2, max_gap = 5))
+    assert [ev.ended_by for k, _, ev in recs if k == "ended"] == ["gap"]
+
+# 끊김 전에 확정 대기 중이던 프레임을 버림
+def test_iter_gap_resets_pending():
+    frames = [(0.0, 1), (0.5, None), (1.0, 1)]
+    recs = list(analyze_iter(frames, fake_detect, dt = 0.5, thr_on = 0.01, n_on = 2, m_off = 2))
+    assert [k for k, _, _ in recs if k == "confirmed"] == []
+
+# detect가 conf를 주변 프레임 기록에 최고 신뢰도가 남음
+def test_iter_conf_max():
+    def det(frame):
+        return {"boxes": [BOX, BOX], "conf": [0.3, 0.8]} if frame == 1 else {"boxes": []}
+    recs = list(analyze_iter(frames_of([1, 0]), det, dt = 0.5, thr_on = 0.01, n_on = 2, m_off = 2))
+    rows = [item for k, _, item in recs if k == "frame"]
+    assert rows[0]["conf_max"] == 0.8 and rows[1]["conf_max"] is None
+    assert rows[0]["area"] == pytest.approx(4.0)

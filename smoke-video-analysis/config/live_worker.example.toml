@@ -1,0 +1,62 @@
+# 실시간 연기 분석 작업자 설정 예시
+# 복사해서 config/live_worker.toml로 쓰고, 실제 파일은 커밋하지 않는다
+# 비밀값(송출 키, AWS 키)은 여기에 쓰지 않는다 — SSM 이름과 AWS 프로필 이름만 적는다
+
+# 작업자 이름 (run_id 앞부분)
+worker = "lab-pc"
+
+[source]
+# 기록에 남는 카메라 이름 (스트림 주소는 기록하지 않음)
+name = "frissewind-kooks1"
+# YouTube 라이브 페이지 주소 (Live stream Tata - Kooksfabriek 1)
+url = "https://www.youtube.com/watch?v=<영상ID>"
+
+[model]
+name = "S07"
+weights = "runs/ijmond_seg_s07_neg300/weights/best.pt"
+task = "seg"
+conf = 0.15
+imgsz = 640
+
+[rules]
+# 분석 주기와 이벤트 확정·종료 규칙 (spec 104 검증값)
+fps = 2
+n_on = 3
+m_off = 4
+thr_on = 0.01
+max_gap = 10
+
+[video]
+# 송출 영상 (원본 720p 30fps)
+width = 1280
+height = 720
+fps = 30
+bitrate_kbps = 2500
+
+[upload]
+enabled = false
+bucket = "smokestack-vision-live-952900391026"
+prefix = "smoke-live/"
+# 작업자 PC의 AWS 프로필 이름 (키는 프로필에만)
+aws_profile = "smoke-worker"
+heartbeat_seconds = 5
+series_seconds = 1
+
+[broadcast]
+enabled = false
+# IVS 수신 서버 주소 (A가 apply 후 알려 줌)
+ingest_endpoint = ""
+# 송출 키가 들어 있는 SSM 파라미터 이름 (값 아님)
+stream_key_param = "/tms/smoke-live/ivs-stream-key"
+
+[control]
+# 시청 시에만 송출 (contracts/streaming-control.md)
+poll_seconds = 10
+viewer_fresh_seconds = 90
+linger_seconds = 180
+max_broadcast_seconds = 14400
+
+[spool]
+# 업로드 실패분 임시 보관 (비우면 %LOCALAPPDATA%\smoke-live\spool)
+dir = ""
+max_age_hours = 24

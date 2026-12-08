@@ -1,11 +1,11 @@
 # Contract: 실시간 연기 분석 기록 (schema_version 1)
 
-작업자(B)가 쓰고 dashboard-api(D)가 읽는 기록의 형식이다. 필드의 뜻은 [data-model.md](../data-model.md), 저장 위치는 [s3-layout.md](s3-layout.md).
+작업자(B)가 쓰고 dashboard-api(B가 라우트 추가)와 시연 화면(web-v3 CCTV 탭, A)이 읽는 기록의 형식이다. 필드의 뜻은 [data-model.md](../data-model.md), 저장 위치는 [s3-layout.md](s3-layout.md).
 
 ## 바꾸는 규칙
 
 - 필드를 **추가**하는 것은 `schema_version`을 그대로 두고 할 수 있다. 읽는 쪽은 모르는 필드를 무시한다.
-- 필드의 뜻·단위를 바꾸거나 지우면 `schema_version`을 올리고 D에게 PR로 알린다(원칙 IV).
+- 필드의 뜻·단위를 바꾸거나 지우면 `schema_version`을 올리고 화면 담당(A)에게 PR로 알린다(원칙 IV).
 - 읽는 쪽은 이 문서에 없는 필드를 화면에 쓰지 않는다.
 
 ## 단위
@@ -105,12 +105,12 @@
 
 ## API가 화면에 주는 형식 (D 제안)
 
-API는 위 파일을 그대로 넘기거나, 아래처럼 묶어 줄 수 있다(D가 정함).
+API는 위 파일 내용을 그대로 넘긴다(B가 구현, 화면 요구가 있으면 A와 정해 필드를 더한다).
 
 | 라우트 (제안) | 내용 |
 |---|---|
-| `GET /api/smoke-live/status` | `status/latest.json` + 서버가 계산한 `paused`(30초 규칙) |
-| `GET /api/smoke-live/events?limit=20` | 최근 이벤트 파일들(최신순) |
-| `GET /api/smoke-live/series?minutes=5` | 최근 5분 시계열 줄 |
+| `GET /api/smoke-live/status` | `status/latest.json` + 서버가 계산한 `paused`(30초 규칙). 파일이 없으면 `{"paused": true}`만 |
+| `GET /api/smoke-live/events?limit=20` | `{"events": [...]}` 최근 이벤트 파일들(가장 최근 `run_id` 우선, 최신순, 1~50). 사진이 있으면 API가 `snapshot_url`(10분 서명 URL)을 더한다 |
+| `GET /api/smoke-live/series?minutes=5` | `{"run_id", "lines": [...]}` 지금 run의 최근 시계열 줄(1~30분). 그래프용이라 기본은 `boxes`·`polys`를 빼고, `shapes=true`면 넣는다(5분이면 좌표가 수 MB) |
 | `POST /api/smoke-live/viewer` | 시청 신호 ([streaming-control.md](streaming-control.md)) |
 | `GET /api/smoke-live/playback-token` | 재생 주소 + 토큰 ([streaming-control.md](streaming-control.md)) |

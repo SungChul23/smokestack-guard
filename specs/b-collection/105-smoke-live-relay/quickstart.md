@@ -5,7 +5,7 @@
 ## 준비
 
 - 작업자 PC: `smoke-video-analysis/.venv`(Python 3.12), S07 가중치(`runs/ijmond_seg_s07_neg300/weights/best.pt`), `streamlink`, ffmpeg(PATH에 있음).
-- AWS(A가 만든 뒤): IVS 채널, 기록 버킷, 작업자 IAM 사용자의 AWS 프로필(`smoke-live-worker`), SSM 송출 키.
+- AWS(A가 `tms-smoke-live` 스택으로 만듦, PR #121): IVS 채널, 기록 버킷, 작업자 IAM 사용자 `tms-smoke-live-worker`의 AWS 프로필(`smoke-worker`, 접근 키는 A가 따로 전달), SSM 송출 키. 확인: `aws sts get-caller-identity --profile smoke-worker`가 `.../user/tms-smoke-live-worker`.
 - 설정: `config/live_worker.example.toml`을 복사해 `config/live_worker.toml`(커밋 안 함)에 작업자 이름, 카메라 주소, 버킷, 프로필 이름을 넣는다. 비밀값은 넣지 않는다.
 
 ## 시나리오 1 — 로컬만 (AWS 없이)

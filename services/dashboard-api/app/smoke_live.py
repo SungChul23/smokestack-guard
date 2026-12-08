@@ -101,7 +101,7 @@ def _list(bucket: str, prefix: str) -> list[dict]:
         kw = {"Bucket": bucket, "Prefix": prefix} | ({"ContinuationToken": token} if token else {})
         page = _s3().list_objects_v2(**kw)
         out += [{"Key": o["Key"], "ETag": o["ETag"]} for o in page.get("Contents", [])]
-        token = page.get("NextContinueationToken")
+        token = page.get("NextContinuationToken")
         if not token:
             break
     _lists[prefix] = (_now() + LIST_TTL_S, out)

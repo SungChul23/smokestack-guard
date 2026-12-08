@@ -24,5 +24,8 @@ __pycache__/
 Thumbs.db
 .vscode/
 
+# 실시간 작업자 설정
+config/live_worker.toml
+
 
 

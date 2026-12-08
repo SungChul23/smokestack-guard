@@ -1,6 +1,6 @@
 # Contract: 실시간 연기 분석 S3 경로
 
-버킷은 A가 정한다. 제안: 새 버킷 `smokestack-vision-live-952900391026`(원본 TMS 버킷 `smokestack-tms-raw-952900391026`과 분리. 원본 버킷에는 수명 주기 규칙을 두지 않는다는 팀 규칙 때문에 사진 30일 삭제를 같은 버킷에 둘 수 없다).
+버킷: `smokestack-vision-live-952900391026`(A가 `tms-smoke-live` 스택으로 만듦, PR #121. 원본 TMS 버킷 `smokestack-tms-raw-952900391026`과 분리. 원본 버킷에는 수명 주기 규칙을 두지 않는다는 팀 규칙 때문에 사진 30일 삭제를 같은 버킷에 둘 수 없다).
 
 ```
 smoke-live/

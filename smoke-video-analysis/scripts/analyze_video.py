@@ -107,59 +107,79 @@ def write_overlay(path, rows, out_path):
     cap.release()
     writer.release()
 
-def main():
-    a = parse_args()
+def fill_defaults(a):
+    '''
+        task에 따라 비어 있는 가중치, conf를 채움
+    '''
     if a.weights is None:
-        a.weights = "runs/ijmond_seg_s01/weights/best.pt" if a.task == "seg" else "runs/ijmond_ft_v2_neg300_640/weights/best.pt"
+        a.weights = "runs/ijmond_seg_s07_neg300/weights/best.pt" if a.task == "seg" else "runs/ijmond_ft_v2_neg300_640/weights/best.pt"
     if a.conf is None:
-        a.conf = 0.25 if a.task == "seg" else 0.15
-    video, weights, out_dir = resolve(a.video), resolve(a.weights), resolve(a.out_dir)
-    if not video.exists():
-        sys.exit(f"[중단] 영상이 없음: {video}")
+        a.conf = 0.15
+    return a
+
+def make_detector(a):
+    '''
+        a.task에 맞는 "프레임 -> 결과" 함수를 만듦
+        결과: {"boxes": 장구화 (cx, cy, w, h), "conf": 박스별 신뢰도, "area"(seg.two-stage만), "polys"}
+    '''
+    weights = resolve(a.weights)
     if not weights.exists():
         sys.exit(f"[중단] 가중치가 없음: {weights}")
-    out_dir.mkdir(parents = True, exist_ok = True)
-
     from ultralytics import YOLO
     model = YOLO(str(weights))
 
+    def predict(frame):
+        return model.predict(frame, imgsz = a.imgsz, conf = a.conf, device = a.device, verbose = False)[0]
+
     def detect(frame):
-        res = model.predict(frame, imgsz = a.imgsz, conf = a.conf, device = a.device, verbose = False)[0]
-        return res.boxes.xywhn.tolist()
+        res = predict(frame)
+        return {"boxes": res.boxes.xywhn.tolist(), "conf": res.boxes.conf.tolist(), "polys": []}
 
     def segment(frame):
         from ultralytics.utils.ops import scale_masks
-        res = model.predict(frame, imgsz = a.imgsz, conf = a.conf, device = a.device, verbose = False)[0]
+        res = predict(frame)
         if res.masks is None:
-            return {"boxes": [], "area": 0.0, "polys": []}
+            return {"boxes": [], "conf": [], "area": 0.0, "polys": []}
         h, w = frame.shape[:2]
-        mh = round(h * 480 / w)                                         # 가로 480으로 줄인 크기에서 넓이 계산 (화면 비율 유지)
-        m = scale_masks(res.masks.data[None], (mh, 480))[0] > 0.5       # 모델 입력 크기 마스크 -> 여백 제거 후 축소
-        area, polys = mask_area_polys(m.any(0).cpu().numpy())           # 여러 덩어리를 합친 연기 넓이
-        return {"boxes": res.boxes.xywhn.tolist(), "area": area, "polys": polys}
+        mh = round(h * 480 / w)
+        m = scale_masks(res.masks.data[None], (mh, 480))[0] > 0.5
+        area, polys = mask_area_polys(m.any(0).cpu().numpy())
+        return {"boxes": res.boxes.xywhn.tolist(), "conf": res.boxes.conf.tolist(), "area": area, "polys": polys}
 
-        predictor = None
-    if a.task == "two-stage":
-        from sam2.build_sam import build_sam2
-        from sam2.sam2_image_predictor import SAM2ImagePredictor
-        predictor = SAM2ImagePredictor(build_sam2(a.sam_config, str(resolve(a.sam_checkpoint)), device = "cuda"))
+    if a.task == "detect":
+        return detect
+    if a.task == "seg":
+        return segment
 
+    from sam2.build_sam import build_sam2
+    from sam2.sam2_image_predictor import SAM2ImagePredictor
+    predictor = SAM2ImagePredictor(build_sam2(a.sam_config, str(resolve(a.sam_checkpoint)), device = "cuda"))
     def two_stage(frame):
         import cv2
         import torch
-        res = model.predict(frame, imgsz = a.imgsz, conf = a.conf, device = a.device, verbose = False)[0]
-        if len(res.boxes) == 0:                                         # D05가 연기를 못 찾으면 SAM 2도 돌리지 않음
-            return {"boxes": [], "area": 0.0, "polys": []}
+        res = predict(frame)
+        if len(res.boxes) == 0:
+            return {"boxes": [], "conf": [], "area": 0.0, "polys": []}
         with torch.inference_mode(), torch.autocast("cuda", dtype = torch.bfloat16):
-            predictor.set_image(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))    # 프레임 인코딩은 한 번만
+            predictor.set_image(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
             ms, _, _ = predictor.predict(box = res.boxes.xyxy.cpu().numpy(), multimask_output = False)
-        ms = ms.reshape(-1, *ms.shape[-2:])                             # 박스 1개면 (1, H, W), 여러 개면 (N, 1, H, W)
-        h, w = frame.shape[:2]
-        union = cv2.resize(ms.any(0).astype(np.uint8), (480, round(h * 480 / w)), interpolation = cv2.INTER_NEAREST)
-        area, polys = mask_area_polys(union)                            # 여러 박스의 마스크를 합친 연기 넓이
-        return {"boxes": res.boxes.xywhn.tolist(), "area": area, "polys": polys}
+            ms = ms.reshape(-1, *ms.shape[-2:])
+            h, w = frame.shape[:2]
+            union = cv2.resize(ms.any(0).astype(np.uint8), (480, round(h * 480 / w)), interpolation = cv2.INTER_NEAREST)
+            area, polys = mask_area_polys(union)
+            return {"boxes": res.boxes.xywhn.tolist(), "conf": res.boxes.conf.tolist(), "area": area, "polys": polys}
 
-    fn = {"detect": detect, "seg": segment, "two-stage": two_stage}[a.task]
+        return two_stage
+    
+def main():
+    a = fill_defaults(parse_args())
+    video, out_dir = resolve(a.video), resolve(a.out_dir)
+    if not video.exists():
+        sys.exit(f"[중단] 영상이 없음: {video}")
+    out_dir.mkdir(parents = True, exist_ok = True)
+
+    fn = make_detector(a)
+
     rows, events = analyze(read_frames(video, a.fps), fn, dt = 1 / a.fps, thr_on = a.thr_on,
                            n_on = a.n_on, m_off = a.m_off, thr_off = a.thr_off, window = a.window)
     stem = f"{video.stem}_{a.task}"
