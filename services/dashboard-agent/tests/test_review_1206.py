@@ -864,3 +864,12 @@ def test_a_bad_filter_is_an_error_not_silently_ignored(pgdb):
         r = _tool(pgdb, "rank", {"scope": "national", "period": "yesterday", "filter": bad})
         assert r.status == "error" and r.notices[0].startswith("거르기 조건이 올바르지 않아 조회하지 않았습니다")
     assert _tool(pgdb, "rank", {"scope": "national", "period": "yesterday", "filter": {"ratio_min": 100}}).status == "ok"
+
+
+@pytest.mark.parametrize(("text", "fav"), [("내가 관리하는 사업장의 최근 측정 현황을 보여줘", True), ("관심 있는 굴뚝들의 현재 상태를 확인해줘", True),
+                                           ("즐겨찾기 굴뚝 상태", True), ("지금 초과 상태인 굴뚝을 보여줘", False), ("관리 기준이 뭐야", False)])
+def test_favorite_words_cover_managed_and_interested(text, fav):
+    """12-08 질의 100선 55·56번: '내가 관리하는'·'관심 있는'도 즐겨찾기를 말한 것으로 본다(말하지 않았으면 전국/즐겨찾기를 묻는다)."""
+    from app.chat import FAV_WORDS
+
+    assert bool(FAV_WORDS.search(text)) is fav
