@@ -936,3 +936,24 @@ def test_dispute_without_history_and_stack_prediction_questions_go_on():
 
     assert dispute_ask("아니 너가 말한거 틀렸잖아") and not dispute_ask("초과하면 처분이 잘못된 거야?")
     assert check_input("가나에너지 1번 예측 맞아?").reason != "prediction"  # 굴뚝을 말하면 그 굴뚝 판정으로
+
+
+# ── 12-08 용어 30문항 측정에서 어긋난 5개 ─────────────────────────
+@pytest.mark.parametrize("text", ["AI 판단 얼마나 믿어야 해?", "모델이 잘못 예측하면 책임은?"])
+def test_trust_and_blame_questions_get_prediction_limits(text):
+    from app.guard import check_input
+
+    assert check_input(text).reason == "prediction"
+
+
+def test_wrongly_shown_is_a_dispute():
+    from app.orch.route import dispute_ask
+
+    assert dispute_ask("잘못 나온 거 아니야?") and dispute_ask("잘못 본 거 아냐?")
+
+
+def test_latest_time_question_without_history_says_the_latest_data_time(pgdb, orch_on):
+    """'최신 값이 언제 거야?'에 모델이 last_basis(직전 답 기준)를 골랐는데 직전 답이 없었다 → '지금'·최신 자료 설명 + 실제 시각."""
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[tu("last_basis")]]), "최신 값이 언제 거야?")
+    assert out["status"] == "ok" and out["text"].startswith("지금 가장 최근 자료는 11-12 11:30 측정분입니다.")
+    assert "직전 답이 없어" not in out["text"]

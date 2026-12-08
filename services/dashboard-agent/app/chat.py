@@ -603,6 +603,11 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             if not calls and not cannot:
                 poll = "sox" if re.search(r"sox|황산화|so2", g.text, re.I) else ("nox" if re.search(r"nox|질소|no2", g.text, re.I) else None)
                 calls = [{"tool": "request_form", "args": {"card": "value", "missing": ["name"], "known": {"pollutant": poll} if poll else {}}, "id": "basis_form"}]
+        if basis_called and not basis_text(inp.history) and not [c for c in calls if c["tool"] not in ("last_basis", "cannot")]:  # 직전 답 없이 기준·시각을 물음('최신 값이 언제 거야?', 12-08): '지금'·최신 자료 설명으로
+            basis_called = False
+            if orch is not None:
+                orch.wants_basis = False
+            calls = [{"tool": "explain", "args": {"term": "now_lag"}, "id": "basis_now"}]
         if basis_called:
             out["basis"] = basis_text(inp.history) or "직전 답이 없어 기준을 말씀드릴 수 없습니다."
             if orch is not None and orch.dispute:  # 직전 답에 대한 반박(12-08): 맞다·틀리다고 단정하지 않고 기준을 보이고 어디가 다른지 묻는다
@@ -974,7 +979,13 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
             res = run_tool("status_help", {}, ctx)
             res._plan = {"tool": "status_help", "args": {}}
             return res
-        return ToolResult("explain", "ok", summary={"text": TERMS.get(term) or CANNOT_TEXT["unclear"], "term": term})
+        text = TERMS.get(term) or CANNOT_TEXT["unclear"]
+        if term == "now_lag":  # '최신 값이 언제 거야?'(12-08 측정): 실제 가장 최근 자료 시각을 앞에
+            from app.tools.core import latest_as_of
+
+            at = latest_as_of(ctx.db, ctx.now)
+            text = (f"지금 가장 최근 자료는 {at:%m-%d %H:%M} 측정분입니다. " if at else "") + text
+        return ToolResult("explain", "ok", summary={"text": text, "term": term})
     if tool not in TOOLS:  # 카드 전용 도구도 Agent가 부른다(2026-12-05)
         tr.add("code", "도구 실행", f"모르는 도구 {tool}")
         return ToolResult(tool, "error", notices=["지원하지 않는 도구입니다."])
