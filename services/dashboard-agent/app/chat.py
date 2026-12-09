@@ -58,7 +58,7 @@ from app.tools.render import render
 MODEL_ID = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
 MAX_TOOL_CALLS = 5
 MAX_MODEL_CALLS = 7
-MAX_HISTORY_TURNS = 10  # 맥락 D(12-05 운영 83턴 비교로 채택): 직전 3턴은 원문·칸·결과, 그 앞 7턴은 한 줄 흐름
+MAX_HISTORY_TURNS = 30  # 12-09: 30턴까지(직전 3턴은 원문·칸·결과, 그 앞은 한 줄 흐름)
 RECENT_FULL_TURNS = 3
 APOLOGY = "죄송합니다. 이 질문은 처리하지 못했습니다."  # 단답(12-06): 실패·예외·형식 오류는 Bedrock을 더 부르지 않고 이 문장으로 끝낸다
 # 모델(Bedrock) 호출이 실패하거나 시간 상한을 넘었을 때. 카드는 모델 없이 동작하므로 카드를 안내한다.

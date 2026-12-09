@@ -15,6 +15,9 @@ from typing import Any
 
 MAX_TURNS = 4  # 모델 호출
 MAX_TOOLS = 6  # 도구 실행
+SHOW_ROWS = 40  # 화면 표와 모델이 보는 행 수(같게 둔다)
+HISTORY = 30  # 모델에게 넘기는 직전 대화 턴
+BODY_MAX = 24000  # 결과 한 건을 넘기는 글자 상한. 넘으면 글자가 아니라 행을 줄인다
 
 SYSTEM = (
     "너는 굴뚝 자동측정(TMS) 운영 도우미다. 도구 결과에 있는 사실로만 한국어로 짧게 답한다. "
@@ -141,7 +144,7 @@ def unsupported(answer: str, facts: str) -> list[str]:
     return bad
 
 
-def labeled_rows(d: dict[str, Any], n: int = 15) -> list[dict[str, Any]]:
+def labeled_rows(d: dict[str, Any], n: int = SHOW_ROWS) -> list[dict[str, Any]]:
     """행을 화면 표의 열 이름(단위 포함)으로. 표에 없는 칸(숨은 id 등)은 뺀다.
     날것의 키(value·ratio_pct)는 뜻이 도구마다 달라(1시간 평균 옆의 '그 안 최대 %') 모델이 다른 값과 짝지었다(12-09 실측)."""
     cols = d.get("columns") or []
@@ -154,19 +157,44 @@ def labeled_rows(d: dict[str, Any], n: int = 15) -> list[dict[str, Any]]:
 
 def _for_model(res: Any, text: str) -> str:
     d = res.to_dict()
-    body = {"status": d["status"], "background": BACKGROUND.get(d.get("tool") or ""), "answer": text, "rows": labeled_rows(d), "n_rows": len(d.get("rows") or [])}
-    return json.dumps(body, ensure_ascii=False, default=str)[:4000]
+    rows, total = labeled_rows(d), int((d.get("summary") or {}).get("n_rows_total") or len(d.get("rows") or []))
+    body = {"status": d["status"], "background": BACKGROUND.get(d.get("tool") or ""), "answer": text, "rows": rows, "n_rows": total}
+    s = json.dumps(body, ensure_ascii=False, default=str)
+    while len(s) > BODY_MAX and rows:  # 글자로 자르면 JSON이 깨진다: 뒤 행부터 뺀다
+        rows = rows[: max(len(rows) * 3 // 4, len(rows) - 1)]
+        body.update(rows=rows, rows_note=f"전체 {total}행 중 앞 {len(rows)}행만 보냄")
+        s = json.dumps(body, ensure_ascii=False, default=str)
+    if total > len(rows) and "rows_note" not in body:
+        body["rows_note"] = f"전체 {total}행 중 앞 {len(rows)}행(화면도 같음)"
+        s = json.dumps(body, ensure_ascii=False, default=str)
+    return s
 
 
-def history_lines(history: list[dict[str, Any]], n: int = 3) -> list[dict[str, Any]]:
-    """직전 대화는 사실만: 사용자가 물은 말과 답 글. 도구 이름·칸은 넘기지 않는다."""
+def _condition(h: dict[str, Any], db: Any) -> str:
+    """그 턴에 무엇을 어떤 조건으로 봤는지 말로(대상·물질·기간). 도구 이름·칸 이름은 넘기지 않는다."""
+    from app.tools.core import ITEM_LABEL
+
+    a = h.get("args") or {}
+    if db is not None and a.get("target"):
+        from app import targets
+
+        a = targets.named_args(db, a)
+    who = a.get("name") or a.get("region") or ("전국" if a.get("scope") == "national" else "")
+    item = ITEM_LABEL.get(str(a.get("pollutant") or ""), "")
+    when = h.get("period_label") or a.get("date") or ""
+    got = " · ".join(str(x) for x in (who, item, when) if x)
+    return f"[본 조건: {got}]\n" if got else ""
+
+
+def history_lines(history: list[dict[str, Any]], n: int = HISTORY, db: Any = None) -> list[dict[str, Any]]:
+    """직전 대화는 사실만: 사용자가 물은 말, 본 조건(대상·물질·기간), 답의 사실. 도구 이름·칸은 넘기지 않는다."""
     from app.guard import mask_pii
 
     msgs: list[dict[str, Any]] = []
     for h in [h for h in history if isinstance(h, dict)][-n:]:
         q, r = mask_pii(str(h.get("q") or ""))[:300], mask_pii(str(h.get("result") or ""))[:600]
         if q and r:
-            msgs += [{"role": "user", "content": [{"text": q}]}, {"role": "assistant", "content": [{"text": r}]}]
+            msgs += [{"role": "user", "content": [{"text": q}]}, {"role": "assistant", "content": [{"text": _condition(h, db) + r}]}]
     return msgs
 
 
@@ -191,7 +219,7 @@ def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: An
 
     ctx = Ctx(db, now, favorites, recent=list(dict.fromkeys(str(t).split(":", 1)[0] for _r, t, _l in targets.refs(db, _turns(inp), inp.prev_target, inp.shown_targets))))
     when = f"지금: {now:%Y-%m-%d %H:%M}({'월화수목금토일'[now.weekday()]})"
-    messages = [*history_lines(inp.history), {"role": "user", "content": [{"text": f"{when}\n{g_text}"}]}]
+    messages = [*history_lines(inp.history, db=db), {"role": "user", "content": [{"text": f"{when}\n{g_text}"}]}]
     if len(messages) > 1 and messages[0]["role"] != "user":
         messages = messages[1:]
     tools = tool_specs()
@@ -244,6 +272,10 @@ def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: An
                 out["pick"] = {"plan": _pick_plan(_to_plan(np_["tool"], np_["args"])), "message": res.needs["message"], "options": res.needs["options"]}
                 stop = True
                 break
+            if len(res.rows or []) > SHOW_ROWS:  # 화면과 모델이 같은 행을 본다
+                res.summary = {**(res.summary or {}), "n_rows_total": len(res.rows)}
+                res.notices.append(f"전체 {len(res.rows)}행 중 앞 {SHOW_ROWS}행만 보입니다.")
+                res.rows = res.rows[:SHOW_ROWS]
             done.append(res)
             out["results"].append(res.to_dict())
             out.setdefault("plans", []).append(getattr(res, "_plan", None))

@@ -126,3 +126,20 @@ def test_earlier_prediction_warns_when_latest_actual_is_70_or_more():
 
 def test_results_carry_background_facts():
     assert loop_agent.BACKGROUND["trend"] and loop_agent.BACKGROUND["decision_status"] != loop_agent.BACKGROUND["value"]
+
+
+def test_history_carries_condition_in_words_up_to_30_turns():
+    h = [{"q": f"질문{i}", "tool": "value", "args": {"scope": "stack_named", "name": "가나에너지 1번", "pollutant": "nox"}, "result": "40%", "period_label": "어제"}
+         for i in range(35)]
+    msgs = loop_agent.history_lines(h)
+    assert len(msgs) == 60 and msgs[1]["content"][0]["text"].startswith("[본 조건: 가나에너지 1번 · NOx · 어제]")
+    assert "value" not in str(msgs) and "stack_named" not in str(msgs)
+
+
+def test_body_cuts_rows_not_characters():
+    class R:
+        def to_dict(self):
+            return {"tool": "rank", "status": "ok", "columns": [{"key": "x", "label": "긴칸"}], "rows": [{"x": "가" * 2000} for _ in range(40)]}
+    import json
+    body = json.loads(loop_agent._for_model(R(), "답"))  # JSON이 깨지지 않는다
+    assert len(body["rows"]) < 40 and "전체 40행 중" in body["rows_note"]

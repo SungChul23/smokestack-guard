@@ -22,7 +22,7 @@ from app.guard import mask_pii
 SHOWN_MAX = 10
 RECENT_MAX = 5
 SEEN_ORDER_MAX = 8
-HISTORY_TURNS = 10  # 맥락 D(12-05): 직전 3턴 원문 + 그 앞 7턴 한 줄 흐름
+HISTORY_TURNS = 30  # 12-09: 30턴까지 불러온다(맥락 D: 직전 3턴 원문 + 그 앞은 한 줄 흐름)
 TITLE_CHARS = 60
 LOCAL_SUBS = {"", "local-dev"}
 _VALUE_KEYS = ("value", "score", "ratio_pct", "pct", "max", "mean", "last", "rate")
