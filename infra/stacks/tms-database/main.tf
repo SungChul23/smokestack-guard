@@ -44,8 +44,9 @@ resource "aws_db_instance" "main" {
   iam_database_authentication_enabled = true
 
   allocated_storage = 20
-  # 저장 공간 자동 확장(부족할 때만 늘고 그 전엔 비용 없음). 추론·현황판 뒤 하루 약 0.5GB씩 줄어 2026-12-08 추가
-  max_allocated_storage = 50
+  # 저장 공간 자동 확장(부족할 때만 늘고 그 전엔 비용 없음). 추론·현황판 뒤 하루 약 0.5GB씩 줄어 2026-12-08 추가.
+  # 023(#132): 관측 7개 물질(+1.3GB)과 ml.* 증가(하루 0.5~0.7GB)를 함께 받도록 상한 50 → 100GB
+  max_allocated_storage = 100
   storage_type          = "gp3"
   storage_encrypted     = true
 
