@@ -75,6 +75,7 @@ k_tms_synthetic_train/ckpt_s3/
 k_tms_synthetic_train/build/
 services/dashboard-load/build/
 services/log-search/build/
+runs/
 
 
 # Spec Kit의 "지금 작업 중인 spec" 표시. 브랜치마다 다른 값이라 커밋하면 머지 때마다 충돌한다 (각자 로컬에만)

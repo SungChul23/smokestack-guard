@@ -1,0 +1,31 @@
+﻿no,file,camera,iou,low_opacity_share,cause,note
+1,kooks_1__2024-10-31T07-22-02Z_frame_415_jpg.rf.56e31485fd827ece39a4ef510f0a7e84_crop_1.png,kooks_1,0.0019,1.0,sam_fail,"덩어리 2개를 박스 하나로 줌, 굴뚝·구조물을 칠함"
+2,kooks_2__2024-07-18T09-12-19Z_frame_3094_jpg.rf.4484cbfb1704d7442bb0c4aea340ab60_crop_2.png,kooks_2,0.0171,0.296,sam_fail,"크롭 끝 작은 조각까지 감싼 큰 박스, 박스를 통째로 칠함"
+3,kooks_2__2024-06-13T12-34-38Z_frame_2509_jpg.rf.b960f6b486e21a6bd09d8caa9bbd3640_crop_2.png,kooks_2,0.0745,1.0,sam_fail,"떨어진 덩어리 2개, 사이 하늘까지 통째로 칠함"
+4,kooks_2__2024-06-14T10-23-50Z_frame_3106_jpg.rf.c5d3669ce047e65e06f266a702d3d519_crop_2.png,kooks_2,0.0884,1.0,sam_fail,"덩어리 2개, 굴뚝을 칠함"
+5,kooks_2__2024-08-19T15-49-04Z_frame_1111_jpg.rf.3f5b5152de77e42ca0568f61c79c162f_crop_1.png,kooks_2,0.1748,1.0,sam_fail,"덩어리 2개, 굴뚝을 칠함"
+6,kooks_2__2024-09-01T07-52-07Z_frame_749_jpg.rf.60440066f953d6d353f394d6d62e3f4d_crop_2.png,kooks_2,0.3082,1.0,sam_fail,"덩어리 2개, 기둥 포함·오른쪽 덩어리 놓침"
+7,kooks_2__2024-09-02T15-15-22Z_frame_2222_jpg.rf.60ee0b07057e0f074cf088a4f30597e7_crop_1.png,kooks_2,0.4611,1.0,ambiguous_edge,"옅은 연기, 크롭 끝"
+8,kooks_2__2024-04-22T17-19-01Z_frame_163_jpg.rf.3d4ee126c1cb97702d51837eed33acae_crop_2.png,kooks_2,0.473,0.7342,sam_fail,덩어리 2개 사이 하늘을 채움
+9,kooks_2__2024-08-28T15-07-52Z_frame_3414_jpg.rf.1930808435a077a3b247d7b8109bb14e_crop_2.png,kooks_2,0.5379,1.0,ambiguous_edge,"옅은 덩어리 여러 개, 기둥 사이를 채움"
+10,kooks_1__2024-03-25T13-19-12Z_frame_1332_jpg.rf.65b4cef0f78c796d0f72c8ec6448ea45_crop_4.png,kooks_1,0.5398,0.0,ambiguous_edge,"정답이 넓게 그림, SAM은 짙은 부분만 + 기둥 일부"
+11,kooks_1__2024-11-01T11-27-25Z_frame_1294_jpg.rf.8578581c82de76b82a2b258dd0a5f3a0_crop_2.png,kooks_1,0.5509,1.0,ambiguous_edge,"옅은 꼬리, 크롭 끝"
+12,kooks_2__2024-03-25T11-16-44Z_frame_599_jpg.rf.4c6a28cf3de17e0fe21caef94f36f678_crop_2.png,kooks_2,0.5729,0.5536,ambiguous_edge,위쪽 옅은 덩어리를 점으로만 잡음
+13,kooks_2__2024-06-13T12-34-38Z_frame_1936_jpg.rf.181faf0ac4b5a206bdd01bb5e0c7893c_crop_1.png,kooks_2,0.585,0.0,ambiguous_edge,
+14,kooks_2__2024-09-05T16-17-01Z_frame_2600_jpg.rf.a49ca3c578ddef4dba1ecc12cc15a676_crop_1.png,kooks_2,0.5882,1.0,ambiguous_edge,SAM이 더 넓게
+15,kooks_2__2024-08-28T06-21-06Z_frame_1316_jpg.rf.1a465d1d861d99e665645a51bced715e_crop_2.png,kooks_2,0.5892,1.0,ambiguous_edge,가는 연기 기둥
+16,kooks_1__2024-10-31T06-51-46Z_frame_2734_jpg.rf.acc27a1d6dd453ea3ffad2ce90c7031e_crop_1.png,kooks_1,0.5911,1.0,ambiguous_edge,"옅은 연기 넓음, 굴뚝 왼쪽 하늘 포함"
+17,kooks_2__2024-11-16T07-32-00Z_frame_2716_jpg.rf.b35920eca871a7516141109b6d15cc8a_crop_1.png,kooks_2,0.5951,0.0039,label_missing,"건물 앞 연기가 넓게 퍼짐, 정답이 띠 모양으로 좁음"
+18,kooks_2__2024-08-21T16-24-44Z_frame_1081_jpg.rf.307e2f9ec3339069c354ccad7cfe5185_crop_1.png,kooks_2,0.5969,0.0,ambiguous_edge,굴뚝 일부 포함
+19,kooks_1__2024-10-31T06-51-46Z_frame_3019_jpg.rf.d05e8700115ceec101934791450e0e1e_crop_1.png,kooks_1,0.6049,1.0,ambiguous_edge,"옅은 연기 넓음, SAM이 박스 모양"
+20,kooks_2__2024-11-18T14-51-08Z_frame_1846_jpg.rf.8ac6de5011badecb0b2a07ce4f010cda_crop_1.png,kooks_2,0.6083,1.0,ambiguous_edge,
+21,hoogovens_6_7__2024-11-12T14-49-27Z_frame_128_jpg.rf.338326f133f3e1c23d293e019f252b85_crop_4.png,hoogovens_6_7,0.6379,0.8631,ambiguous_edge,옅은 영역 위쪽 경계
+22,kooks_2__2024-04-18T15-58-47Z_frame_2271_jpg.rf.ddee6a97bf56f03c32133917f3a10d7f_crop_2.png,kooks_2,0.6386,0.3274,ambiguous_edge,"덩어리 2개, 아래 것 일부만"
+23,kooks_2__2024-09-08T05-57-59Z_frame_3024_jpg.rf.cce703b3a74c9d15cff550711c0a56b2_crop_1.png,kooks_2,0.6576,0.0,ambiguous_edge,
+24,kooks_2__2024-08-30T06-50-10Z_frame_1603_jpg.rf.4603b040ca13a1d9ae5adfdfa9112ce5_crop_2.png,kooks_2,0.659,1.0,ambiguous_edge,기둥 포함
+25,kooks_2__2024-08-18T08-25-18Z_frame_2529_jpg.rf.4a1967da8848a5dda4313c8c3201fe27_crop_1.png,kooks_2,0.6591,1.0,ambiguous_edge,크롭 가장자리 조각
+26,kooks_2__2024-08-30T06-50-10Z_frame_2023_jpg.rf.67a3ee2760d3b278bf35ee37df0c44e5_crop_2.png,kooks_2,0.6908,1.0,ambiguous_edge,"기둥 포함, 옅음"
+27,kooks_1__2024-04-17T18-20-52Z_frame_1942_jpg.rf.c0e2365fd47250e59ac554695e5e0ada_crop_4.png,kooks_1,0.6933,0.0,ambiguous_edge,
+28,kooks_1__2024-10-31T06-51-46Z_frame_2817_jpg.rf.3f217a002c93c2802ab0fc88f4a1e2f9_crop_1.png,kooks_1,0.6937,0.9177,ambiguous_edge,옅은 연기 넓음
+29,kooks_2__2024-04-07T15-58-17Z_frame_3000_jpg.rf.dace461440930f869294561c586cca85_crop_1.png,kooks_2,0.6963,0.0,ambiguous_edge,
+30,kooks_2__2024-08-17T18-35-23Z_frame_1963_jpg.rf.9095d57675b3ccbe9e834d9681c8335c_crop_2.png,kooks_2,0.6999,1.0,ambiguous_edge,

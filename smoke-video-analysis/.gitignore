@@ -1,0 +1,32 @@
+# 데이터셋·학습 결과물은 저장소 밖 또는 여기서 제외
+data/
+datasets/
+runs/
+weights/
+*.pt
+*.onnx
+overlay_out/
+results/pred_*/
+videos/
+# 로컬 실행 결과(오버레이 영상, 예측 JSON 등). 커밋할 요약은 specs/.../104-smoke-video-sam2/results/에 둔다
+results/
+
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.venv-sm/
+.ipynb_checkpoints/
+
+# OS/IDE
+.DS_Store
+Thumbs.db
+.vscode/
+
+# 실시간 작업자 설정
+config/live_worker*.toml
+!config/live_worker.example.toml
+
+
+
