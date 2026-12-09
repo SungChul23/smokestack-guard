@@ -533,6 +533,11 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     if load is not None:
         inp = replace(inp, **load())
     tr.add("code", "대화 불러오기", f"직전 대화 {min(len(inp.history), MAX_HISTORY_TURNS)}턴")
+    from app import loop_agent
+
+    if loop_agent.enabled():  # 반복형 에이전트(12-09, AGENT_LOOP=1): 모델이 결과를 보고 다음 도구를 고르고 답을 쓴다
+        return loop_agent.run(g_text=g.text, inp=inp, out=out, tr=tr, led=led, db=db, bedrock=bedrock, now=now, favorites=favorites,
+                              docs=docs, guardrail=guardrail, model_id=model_id, t0=t0)
 
     # ── 모델이 도구를 고른다 ───────────────────────────────
     tools = build_tools()

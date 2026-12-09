@@ -1,0 +1,238 @@
+"""반복형 에이전트(12-09): 모델이 도구를 부르고, 결과를 보고, 더 부르거나 답을 쓴다.
+
+모델이 보는 것은 SYSTEM과 TOOLS가 전부다. 길이는 tests/test_loop_agent.py가 묶는다.
+틀린 답은 여기 문장을 늘려 고치지 않는다. 도구 이름·칸·돌려주는 결과를 고친다.
+조회는 기존 함수(chat._run_tool)를 그대로 쓴다. 답의 숫자는 도구 결과와 대조하고(answer_writer.check), 어긋나면 코드 문장으로 답한다.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from typing import Any
+
+MAX_TURNS = 4  # 모델 호출
+MAX_TOOLS = 6  # 도구 실행
+
+SYSTEM = (
+    "너는 굴뚝 자동측정(TMS) 운영 도우미다. 도구 결과에 있는 사실로만 한국어로 짧게 답한다. "
+    "필요하면 도구를 여러 번 부르고, 결과를 보고 다음 도구를 고른다. "
+    "도구로 알 수 없는 것은 모른다고 말한다. 무엇을 물었는지 모르겠으면 되묻는다."
+)
+
+_ITEM = {"type": "string", "enum": ["nox", "sox"]}
+_PERIOD = {"type": "string", "enum": ["latest", "today", "yesterday", "h24", "h72", "week", "month", "last_month", "date"]}
+_DATE = {"type": "string", "format": "date"}
+_TARGET = {"type": "string"}
+_REGION = {"type": "string"}
+
+# (이름, 설명, 칸)
+TOOLS: list[tuple[str, str, dict[str, Any]]] = [
+    ("now_values", "사업장·굴뚝의 최신 측정값과 기준 대비 %", {"target": _TARGET, "item": _ITEM}),
+    ("rank", "기준 대비 높은 순 굴뚝", {"region": _REGION, "item": _ITEM, "period": _PERIOD, "date": _DATE, "top_n": {"type": "integer"}}),
+    ("over", "기준을 넘었거나 가까운 굴뚝", {"target": _TARGET, "region": _REGION, "item": _ITEM, "period": _PERIOD, "date": _DATE}),
+    ("trend", "기간 동안의 값 흐름", {"target": _TARGET, "item": _ITEM, "period": _PERIOD, "date": _DATE}),
+    ("gaps", "미수신·빈 칸", {"target": _TARGET, "region": _REGION, "period": _PERIOD, "date": _DATE}),
+    ("ai_decision", "최신 AI 판정과 근거", {"target": _TARGET, "item": _ITEM}),
+    ("forecast", "60분 안에 넘을 것으로 예측된 곳", {"region": _REGION, "item": _ITEM}),
+    ("law", "법령·업무편람 검색", {"question": {"type": "string"}}),
+    ("report", "기간 리포트 만들기", {"target": _TARGET, "region": _REGION, "period": _PERIOD, "date": _DATE}),
+]
+_REQUIRED = {"law": ["question"]}
+
+
+def enabled() -> bool:
+    return os.environ.get("AGENT_LOOP", "0") == "1"
+
+
+def tool_specs() -> list[dict[str, Any]]:
+    return [{"toolSpec": {"name": n, "description": d,
+                          "inputSchema": {"json": {"type": "object", "properties": p, **({"required": _REQUIRED[n]} if n in _REQUIRED else {})}}}}
+            for n, d, p in TOOLS]
+
+
+# ── 모델 칸 → 기존 조회 ────────────────────────────────
+_INNER = {"now_values": "value", "rank": "rank", "over": "limit_status", "trend": "trend", "gaps": "empty_cells",
+          "ai_decision": "decision_status", "forecast": "forecast", "report": "report"}
+_ONE = {"now_values", "trend", "ai_decision"}  # 대상 하나가 있어야 하는 도구(없으면 폼으로 묻는다)
+_REPORT_KIND = {"yesterday": "daily", "today": "today", "week": "weekly", "month": "monthly", "last_month": "last_month"}
+
+
+def _scope(a: dict[str, Any], one: bool) -> dict[str, Any]:
+    from app.tools.plan_call import split_name_code
+
+    target, region = str(a.get("target") or "").strip(), str(a.get("region") or "").strip()
+    if target:
+        return {"scope": "stack_named" if split_name_code(target)[1] else "site_named", "name": target}
+    if one:
+        return {"scope": "stack_named", "name": ""}  # 이름이 없다: _run_tool이 폼으로 묻는다
+    return {"scope": "region", "region": region} if region else {"scope": "national"}
+
+
+def inner_call(name: str, a: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """모델 도구 → (기존 도구 이름, 칸)."""
+    if name == "law":
+        return "search_law", {"query": str(a.get("question") or "")}
+    out: dict[str, Any] = _scope(a, name in _ONE)
+    if a.get("item"):
+        out["pollutant"] = a["item"]
+    period = a.get("period")
+    if name == "report":
+        if period == "date" or (a.get("date") and not period):
+            out.update(kind="date", date=a.get("date"))
+        else:
+            out["kind"] = _REPORT_KIND.get(str(period or "yesterday"), "daily")
+        return "report", out
+    if name == "now_values":
+        out["period"] = "latest"
+    elif period:
+        out["period"] = period
+        if period == "date" and a.get("date"):
+            out["date"] = a["date"]
+    if name == "rank" and a.get("top_n"):
+        out["top_n"] = a["top_n"]
+    return _INNER[name], out
+
+
+def _for_model(res: Any, text: str) -> str:
+    d = res.to_dict()
+    body = {"status": d["status"], "answer": text, "rows": (d.get("rows") or [])[:15], "n_rows": len(d.get("rows") or [])}
+    return json.dumps(body, ensure_ascii=False, default=str)[:4000]
+
+
+def history_lines(history: list[dict[str, Any]], n: int = 3) -> list[dict[str, Any]]:
+    """직전 대화는 사실만: 사용자가 물은 말과 답 글. 도구 이름·칸은 넘기지 않는다."""
+    from app.guard import mask_pii
+
+    msgs: list[dict[str, Any]] = []
+    for h in [h for h in history if isinstance(h, dict)][-n:]:
+        q, r = mask_pii(str(h.get("q") or ""))[:300], mask_pii(str(h.get("result") or ""))[:600]
+        if q and r:
+            msgs += [{"role": "user", "content": [{"text": q}]}, {"role": "assistant", "content": [{"text": r}]}]
+    return msgs
+
+
+def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: Any, bedrock: Any, now: Any, favorites: list[str],
+        docs: Any, guardrail: Any, model_id: str, t0: float) -> dict[str, Any]:
+    from app import answer_writer, targets
+    from app.chat import (
+        CANNOT_TEXT,
+        MODEL_DOWN,
+        _converse,
+        _cut,
+        _pick_plan,
+        _run_tool,
+        _to_plan,
+        _turns,
+        time_budget_s,
+    )
+    from app.guard import mask_pii
+    from app.tools.guards import LEAK_REPLY, leaks_prompt
+    from app.tools.plan_call import Ctx
+    from app.tools.render import render
+
+    ctx = Ctx(db, now, favorites, recent=list(dict.fromkeys(str(t).split(":", 1)[0] for _r, t, _l in targets.refs(db, _turns(inp), inp.prev_target, inp.shown_targets))))
+    when = f"지금: {now:%Y-%m-%d %H:%M}({'월화수목금토일'[now.weekday()]})"
+    messages = [*history_lines(inp.history), {"role": "user", "content": [{"text": f"{when}\n{g_text}"}]}]
+    if len(messages) > 1 and messages[0]["role"] != "user":
+        messages = messages[1:]
+    tools = tool_specs()
+    done: list[Any] = []
+    facts: list[str] = [when, g_text]
+    answer, n_tools, stop = "", 0, False
+    for turn in range(MAX_TURNS):
+        if turn and time.perf_counter() - t0 > time_budget_s():
+            tr.add("code", "시간 상한", "모델을 더 부르지 않음")
+            break
+        last = turn == MAX_TURNS - 1
+        t1 = time.perf_counter()
+        try:
+            resp = _converse(bedrock, model_id, SYSTEM, messages, tools)
+        except Exception as e:  # noqa: BLE001
+            out["model_down"] = type(e).__name__
+            tr.add("bedrock", f"모델 {turn + 1}", f"실패({type(e).__name__})")
+            break
+        u = resp.get("usage", {})
+        led.tokens_in += int(u.get("inputTokens", 0))
+        led.tokens_cache += int(u.get("cacheReadInputTokens", 0))
+        led.tokens_out += int(u.get("outputTokens", 0))
+        parts = resp["output"]["message"]["content"]
+        text = " ".join(p["text"] for p in parts if "text" in p).strip()
+        uses = [p["toolUse"] for p in parts if "toolUse" in p]
+        shown = "; ".join(f"{x['name']}({json.dumps(x.get('input') or {}, ensure_ascii=False)})" for x in uses) or "답 글"
+        led.calls.append({"n": turn + 1, "purpose": "loop", "tools": [{"tool": x["name"], "args": x.get("input") or {}} for x in uses], "text": _cut(mask_pii(text), 300)})
+        tr.add("bedrock", f"모델 {turn + 1}", f"{shown} · {int((time.perf_counter() - t1) * 1000)}ms · 입력 {u.get('inputTokens', '?')}(캐시 {u.get('cacheReadInputTokens', 0)})")
+        if not uses:
+            answer = text
+            break
+        messages.append({"role": "assistant", "content": parts})
+        results = []
+        for x in uses:
+            a = x.get("input") or {}
+            if x["name"] not in _INNER and x["name"] != "law":
+                results.append({"toolResult": {"toolUseId": x["toolUseId"], "content": [{"text": "없는 도구"}], "status": "error"}})
+                continue
+            if n_tools >= MAX_TOOLS:
+                results.append({"toolResult": {"toolUseId": x["toolUseId"], "content": [{"text": "도구 한도"}], "status": "error"}})
+                continue
+            n_tools += 1
+            tool, args = inner_call(x["name"], a)
+            res = _run_tool(tool, args, inp, ctx, tr, out, docs=docs, guardrail=guardrail, question=g_text)
+            if res is None:  # 폼으로 묻는다
+                stop = True
+                break
+            if res.status == "needs_input" and res.needs:  # 이름 후보를 고르게 한다
+                np_ = getattr(res, "_plan", None) or {"tool": tool, "args": args}
+                out["pick"] = {"plan": _pick_plan(_to_plan(np_["tool"], np_["args"])), "message": res.needs["message"], "options": res.needs["options"]}
+                stop = True
+                break
+            done.append(res)
+            out["results"].append(res.to_dict())
+            out.setdefault("plans", []).append(getattr(res, "_plan", None))
+            if out["plan"] is None:
+                out["plan"] = _to_plan(tool, args)
+            said = render(res)
+            body = _for_model(res, said)
+            facts.append(body)
+            results.append({"toolResult": {"toolUseId": x["toolUseId"], "content": [{"text": body}]}})
+        if stop:
+            break
+        messages.append({"role": "user", "content": results})
+        if last:
+            tr.add("code", "반복 한도", f"모델 {MAX_TURNS}회")
+
+    code_text = "\n\n".join(dict.fromkeys(render(r) for r in done))
+    out["result"] = out["results"][0] if out["results"] else None
+    if out.get("form"):
+        out["status"] = "form"
+        return {**out, "text": out["form"]["message"]}
+    if out.get("pick"):
+        out["status"] = "needs_input"
+        return {**out, "text": out["pick"]["message"]}
+    if not answer:
+        if done:
+            out["status"] = "partial" if out.get("model_down") else "ok"
+            return {**out, "text": code_text}
+        out["status"] = "unavailable" if out.get("model_down") else "apology"
+        return {**out, "text": MODEL_DOWN if out.get("model_down") else CANNOT_TEXT["unclear"]}
+    problem = answer_writer.check(answer, "\n".join(facts)) if done else None
+    if problem:
+        tr.add("code", "답 검사", f"{problem} → 코드 문장으로")
+        answer = code_text
+    else:
+        tr.add("code", "답 검사", "통과" if done else "도구 없이 쓴 글")
+    if leaks_prompt(answer, SYSTEM):
+        tr.add("code", "출력 검사", "시스템 프롬프트를 옮긴 글을 막음")
+        return {**out, "status": "blocked", "text": LEAK_REPLY}
+    if not done and guardrail is not None:
+        try:
+            r3 = guardrail.check("OUTPUT", answer)
+            answer = r3.text_out
+            tr.add("guardrail", "가드레일 출력", "차단" if r3.blocked else "통과")
+        except Exception as e:  # noqa: BLE001
+            tr.add("guardrail", "가드레일 출력", f"호출 실패({type(e).__name__})")
+    out["status"] = "ok"
+    out["answer_by"] = "model"
+    out["text"] = answer
+    return out
