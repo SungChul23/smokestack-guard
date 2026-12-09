@@ -98,6 +98,18 @@
 - [ ] T022 🧑 B에게 `channel_arn`·`ingest_url`·`bucket` 전달, 설정은 환경 변수 `SMOKE_LIVE_*` 5개로 감·`events/` 포함 확인 요청(contracts/smoke-live-infra-interface.md 링크). 이슈 #118에 설정 경로 변경 코멘트(초안 먼저)
 - [ ] T023 🧑 B의 API 배포 뒤 quickstart §6~§7: 환경 변수·기존 화면 동작(SC-004), 예산 서비스 이름 확인
 
+## Phase 9: 카메라 3대 (2026-12-09, #136, spec 105 T059)
+
+- [X] T024 `variables.tf`: `cameras`(id·name 목록, 순서 = 화면 순서, id 영문 소문자·숫자 검사, `kooks1` 필수), `ivs_budget_usd` 기본 150
+- [X] T025 `channel.tf`: 채널 `for_each = local.cameras`, `kooks1`은 이름 `tms-smoke-live` 유지 + `moved { from = aws_ivs_channel.live, to = …["kooks1"] }`
+- [X] T026 `bucket.tf`: `local.cameras`·카메라별 권한 경로 locals, 수명 주기 카메라마다 2개(`dynamic "rule"`)
+- [X] T027 `worker.tf`·`live_users.tf`·`api_access.tf`: 쓰기·시청 신호·송출 키 권한을 카메라 자리 `*`로(`smoke-live/*/status/*` 등), 팀원 그룹 IVS 보기를 세 채널로. 처음엔 카메라마다 나열했으나 작업자 인라인 정책 2,048바이트 한도를 넘어 바꿈(12-09)
+- [X] T028 `config.tf`: `smoke-live-channel-arn`·`smoke-live-playback-url` → `smoke-live-cameras`(카메라 순서대로 직접 이은 JSON), `outputs.tf`: `channels`·`stream_key_params` 지도
+- [X] T029 `fmt -recursive`·`validate`, spec·interface·quickstart §9·README 반영
+- [X] T030 🧑 quickstart §9 ①: plan(기존 채널 변경 없음 확인) → apply — 12-09 1차 apply에서 작업자 인라인 정책 2,048바이트 초과로 그 정책만 실패 → 카메라 자리 `*`로 바꿔 2차 apply 완료. 채널 3개·`smoke-live-cameras`(순서 kooks1·kooks2·hoogovens67)·예산 $150 확인
+- [ ] T031 🧑 quickstart §9 ②: 송출 키 3개 SSM, PR #130 머지 뒤 옛 자리 삭제
+- [ ] T032 🧑 quickstart §9 ③④: API 확인, B에게 송출 주소(세 카메라 같음)·송출 키 SSM 이름 3개 전달
+
 ---
 
 ## Dependencies & Execution Order

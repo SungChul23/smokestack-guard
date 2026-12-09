@@ -74,7 +74,7 @@ infra/
 │   ├── tms-log-search/   # 서비스 로그 수집·분석: OpenSearch 도메인 + 라우터 Lambda + Firehose 3개 + 구독 필터 + 실패분 버킷 (014)
 │   ├── tms-ops-dashboard/ # 팀 운영 현황판(Quick Sight): VPC 연결 + 읽기 전용 DB 비밀(값은 사람) + RDS·Athena 데이터 소스 + 데이터셋·SPICE 갱신 + 요약 수집 Lambda(매일) + 현황판 버킷·Glue tms_ops (020)
 │   ├── tms-rag/          # RAG 근거 문서: 문서 버킷 + Bedrock 지식 기반·데이터 소스(벡터는 tms-logs의 rag-docs) + 서비스 역할 + 에이전트 서버 Retrieve 권한 + 팀원 로컬 검색 그룹 (016)
-│   └── tms-smoke-live/   # 연기 라이브 시연(B 105): IVS 비공개 채널·재생 공개 키 + 기록 버킷 + 작업자 IAM 사용자 + 서버 역할 추가 정책 + API 설정값(/tms/app/config/smoke-live-*) + IVS 예산 (022)
+│   └── tms-smoke-live/   # 연기 라이브 시연(B 105): 카메라마다 IVS 비공개 채널(3대)·재생 공개 키 하나 + 기록 버킷 + 작업자 IAM 사용자 + 서버 역할 추가 정책 + API 설정값(/tms/app/config/smoke-live-*) + IVS 예산 (022)
 └── modules/
     ├── raw-archive/          # 원본 보존 버킷
     └── scheduled-collector/  # 주기 실행 함수 (Lambda + 역할 + 스케줄 + 로그 + 알람), 수집기·누락률 리포트가 함께 사용
@@ -144,7 +144,7 @@ smokestack-tms-raw-952900391026/
 - **로그 버킷 `smokestack-tms-logs-952900391026`은 원본 버킷과 따로다.** Firehose 전달 실패분만 두고 28일 뒤 지운다(버려도 되는 운영 데이터라 수명 주기 규칙을 둔다). 서비스 로그 원본은 CloudWatch Logs, 검색용 사본은 OpenSearch `tms-logs`(14일·활동 28일) (`specs/a-platform/014-log-opensearch/`)
 - **현황판 버킷 `smokestack-tms-ops-952900391026`은 원본과 따로다.** 요약 수집 Lambda만 `ops/<테이블>/dt=YYYY-MM-DD/part.jsonl`에 쓰고 Quick·Athena(`tms_ops`)가 읽는다. 원본 버킷은 그 Lambda가 읽기만 한다. Athena 결과 `athena-results/`는 7일 뒤 삭제 (`specs/a-platform/020-team-ops-dashboard/`)
 - **추론 결과 버킷 `smokestack-tms-inference-952900391026`은 원본·학습 버킷과 따로다.** `gold/features/`(판정 대상, 원본에서 다시 계산 가능해 90일 뒤 삭제), `gold/predictions/`(모델 응답)·`gold/decisions/`(최종 판정, 정본이라 지우지 않음), `state/`, `code/<버전>/`(E의 추론 코드, 덮어쓰지 않음). 최종 판정은 모델이 아니라 판정 단계가 규칙 파일로 한다. RDS `ml`은 복사본 (`specs/a-platform/019-inference-pipeline/`)
-- **연기 라이브 기록 버킷 `smokestack-vision-live-952900391026`은 원본 버킷과 따로다.** `smoke-live/` 아래 B의 계약 경로(`status/`·`runs/`·`events/`·`snapshots/`는 작업자 사용자만 쓰고, `control/viewers/`는 사이트 API만 쓴다). 사진 30일·시청 신호 1일 뒤 지우는 수명 주기를 둔다(시연용 데이터). 영상은 IVS 비공개 채널로만 나가고 저장하지 않는다 (`specs/a-platform/022-smoke-live-infra/`)
+- **연기 라이브 기록 버킷 `smokestack-vision-live-952900391026`은 원본 버킷과 따로다.** `smoke-live/<camera>/` 아래 B의 계약 경로(`status/`·`runs/`·`events/`·`snapshots/`는 작업자 사용자만 쓰고, `control/viewers/`는 사이트 API만 쓴다). 카메라 목록은 스택 변수 `cameras` 하나. 카메라마다 사진 30일·시청 신호 1일 뒤 지우는 수명 주기를 둔다(시연용 데이터). 영상은 IVS 비공개 채널로만 나가고 저장하지 않는다 (`specs/a-platform/022-smoke-live-infra/`)
 - **RDS(PostgreSQL)는 서비스용 복사본이다.** 정본은 S3 Silver다. 대시보드 관측(`obs`)·기준 정보(`ref`)는 `tms-dashboard-load`가 원본에서 C의 Silver 규칙으로 채우고, 언제든 `backfill`로 다시 만들 수 있다. 측정값이 없는 칸은 0이 아니라 null + 상태 번호로 둔다. (`specs/a-platform/012-dashboard-rds-load/`)
 
 ## Terraform 규칙
