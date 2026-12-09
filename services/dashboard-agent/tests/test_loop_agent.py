@@ -97,3 +97,9 @@ def test_history_is_facts_not_tool_names():
 def test_loop_off_by_default(monkeypatch):
     monkeypatch.delenv("AGENT_LOOP", raising=False)
     assert not loop_agent.enabled()
+
+
+def test_numbers_compared_by_value():
+    facts = '{"max": 46.0, "ratio": 120.0, "at": "2026-11-05 11:30", "limit": 50.0}'
+    assert loop_agent.unsupported("46.00 ppm, 120%, 11.05, 11:30, 50, 2026-11-05", facts) == []
+    assert loop_agent.unsupported("987개, 46.5", facts) == ["987", "46.5"]

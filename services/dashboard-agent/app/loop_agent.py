@@ -2,13 +2,14 @@
 
 모델이 보는 것은 SYSTEM과 TOOLS가 전부다. 길이는 tests/test_loop_agent.py가 묶는다.
 틀린 답은 여기 문장을 늘려 고치지 않는다. 도구 이름·칸·돌려주는 결과를 고친다.
-조회는 기존 함수(chat._run_tool)를 그대로 쓴다. 답의 숫자는 도구 결과와 대조하고(answer_writer.check), 어긋나면 코드 문장으로 답한다.
+조회는 기존 함수(chat._run_tool)를 그대로 쓴다. 답의 숫자는 도구 결과와 값으로 대조하고(unsupported), 어긋나면 코드 문장으로 답한다.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from typing import Any
 
@@ -95,6 +96,42 @@ def inner_call(name: str, a: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return _INNER[name], out
 
 
+_NUM = re.compile(r"\d+(?:[.,:\-]\d+)*")
+
+
+def _parts(tok: str) -> set[float]:
+    return {float(x) for x in re.split(r"[.:\-]", tok.replace(",", "")) if x}
+
+
+def _date_like(tok: str) -> bool:
+    """날짜·시각 모양(11-05, 11:30, 11.05): 조각이 모두 두 자리 이하이거나 연도."""
+    ps = re.split(r"[.:\-]", tok)
+    return len(ps) > 1 and all(len(x) <= 2 or (i == 0 and len(x) == 4) for i, x in enumerate(ps)) and ("." not in tok or len(ps) == 2 and int(ps[0]) <= 12 and len(ps[1]) == 2)
+
+
+def unsupported(answer: str, facts: str) -> list[str]:
+    """답에 있는데 도구 결과에 없는 숫자. 값으로 비교한다(120 = 120.0). 날짜·시각(11.05, 11:30)은 조각마다 결과에 있으면 된다."""
+    vals: set[float] = set()
+    for t in _NUM.findall(facts):
+        c = t.replace(",", "")
+        vals |= _parts(c)
+        try:
+            vals.add(round(float(c), 2))
+        except ValueError:
+            pass
+    bad = []
+    for t in _NUM.findall(answer):
+        c = t.replace(",", "")
+        try:
+            if round(float(c), 2) in vals:
+                continue
+        except ValueError:
+            pass
+        if not _date_like(c) or not _parts(c) <= vals:
+            bad.append(t)
+    return bad
+
+
 def _for_model(res: Any, text: str) -> str:
     d = res.to_dict()
     body = {"status": d["status"], "answer": text, "rows": (d.get("rows") or [])[:15], "n_rows": len(d.get("rows") or [])}
@@ -115,7 +152,7 @@ def history_lines(history: list[dict[str, Any]], n: int = 3) -> list[dict[str, A
 
 def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: Any, bedrock: Any, now: Any, favorites: list[str],
         docs: Any, guardrail: Any, model_id: str, t0: float) -> dict[str, Any]:
-    from app import answer_writer, targets
+    from app import targets
     from app.chat import (
         CANNOT_TEXT,
         MODEL_DOWN,
@@ -216,7 +253,8 @@ def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: An
             return {**out, "text": code_text}
         out["status"] = "unavailable" if out.get("model_down") else "apology"
         return {**out, "text": MODEL_DOWN if out.get("model_down") else CANNOT_TEXT["unclear"]}
-    problem = answer_writer.check(answer, "\n".join(facts)) if done else None
+    bad = unsupported(answer, "\n".join(facts)) if done else []
+    problem = f"결과에 없는 숫자 {', '.join(bad[:5])}" if bad else None
     if problem:
         tr.add("code", "답 검사", f"{problem} → 코드 문장으로")
         answer = code_text
