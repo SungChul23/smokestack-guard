@@ -16,6 +16,7 @@ import secrets
 from datetime import UTC
 from typing import Any
 
+from app.facts import facts_text
 from app.guard import mask_pii
 
 SHOWN_MAX = 10
@@ -87,6 +88,9 @@ def _num(row: dict) -> float | None:
     return None
 
 
+FACT_RESULTS, FACT_ROWS, FACT_CHARS = 3, 5, 1200  # 턴마다 사실 묶음: 결과 3개·행 5개·결과당 1,200자(맥락에는 턴당 1,500자까지 들어간다)
+
+
 def summarize_answer(out: dict, route: str = "ask", chosen: dict | None = None) -> dict:
     """답 근거(계약 2절). out: chat.ask 또는 카드 실행의 결과 모양."""
     results = out.get("results") or ([out["result"]] if out.get("result") else [])
@@ -123,6 +127,8 @@ def summarize_answer(out: dict, route: str = "ask", chosen: dict | None = None) 
         "next": {"card": (nxt.get("plan") or {}).get("card"), "title": nxt.get("title")} if isinstance(nxt, dict) else None,
         "used_selection": out.get("used_selection"),
         "orch": out.get("orch"),  # 오케스트레이션(spec 326): 분야·분류 방식·넘기기
+        # 사실 묶음(12-08 G): 답한 값·시각·코드가 정한 표시. 다음 턴 모델이 '아까 그 값'·'몇 시 기준'·'왜 틀렸어'를 실제 숫자로 본다(문장은 남기지 않는다)
+        "facts": [mask_pii(facts_text(r, max_rows=FACT_ROWS, max_chars=FACT_CHARS)) for r in results[:FACT_RESULTS]] or None,
     }
 
 
@@ -142,7 +148,8 @@ def _shown(res: dict | None, n: int = SHOWN_MAX) -> list[dict]:
 
 
 def _result_text(ev: dict) -> str:
-    """답 근거 → 직전 대화의 '결과' 글(모델이 본다). 폼·후보 턴도 무엇을 물었는지 한 줄로(빈 줄을 만들지 않는다)."""
+    """답 근거 → 직전 대화의 '결과' 글(모델이 본다). 폼·후보 턴도 무엇을 물었는지 한 줄로(빈 줄을 만들지 않는다).
+    12-08 G: 사실 묶음이 있으면 그것(값·시각·표시). 없는 예전 기록은 제목·보여 준 대상으로."""
     if ev.get("form"):
         f = ev["form"]
         known = ", ".join(f"{k}={v}" for k, v in (f.get("known") or {}).items())
@@ -150,6 +157,12 @@ def _result_text(ev: dict) -> str:
     pick = ev.get("pick") or {}
     if pick.get("options") and not pick.get("chosen"):
         return "(두 후보 중 고르게 함: " + " / ".join(str(o.get("label")) for o in pick["options"]) + ")"
+    if ev.get("facts"):
+        lines = [f"사용자가 고른 대상: {pick['chosen'].get('label')}"] if pick.get("chosen") else []
+        lines += ev["facts"]
+        if ev.get("shown"):  # '2번째 거'·'마지막 거'를 정식 이름으로 가리키는 줄(대상 번호표와 같은 이름)은 그대로 남긴다
+            lines.append("보여 준 대상: " + " / ".join(f"{s['rank']}. {s['label']}" for s in ev["shown"] if s.get("label")))
+        return "\n".join(lines).replace("\n", "\n    ")  # 직전 대화 줄 안에서 들여 써 턴 경계가 보이게
     if ev.get("parts"):  # 여러 결과: 결과마다 한 줄씩
         lines = []
         for i, p in enumerate(ev["parts"], 1):
@@ -495,6 +508,13 @@ RECENT_LIST_MAX = 20
 LOAD_MESSAGES_MAX = 40  # 화면 탭 보관소와 같은 상한
 
 
+def _kst(t: Any) -> str:
+    """대화 목록·말풍선 시각을 한국 시각(+09:00)으로 적는다(같은 순간, 표시만, 12-07). DB는 UTC 세션이라 +00:00으로 나갔다."""
+    from zoneinfo import ZoneInfo
+
+    return t.astimezone(ZoneInfo("Asia/Seoul")).isoformat(timespec="seconds")
+
+
 def list_conversations(conn: Any, sub: str, limit: int = RECENT_LIST_MAX) -> list[dict] | None:
     """본인 대화 목록(최근 사용 순). 제목은 첫 질문(가림). 턴이 없는 대화는 뺀다. DB 실패면 None."""
     try:
@@ -504,8 +524,8 @@ def list_conversations(conn: Any, sub: str, limit: int = RECENT_LIST_MAX) -> lis
     except Exception:  # noqa: BLE001
         _rollback(conn)
         return None
-    return [{"conversation_id": r["conversation_id"], "title": r["title"] or "(제목 없음)", "started_at": r["started_at"].isoformat(timespec="seconds"),
-             "last_at": r["last_at"].isoformat(timespec="seconds"), "turns": int(r["next_seq"]) // 2} for r in rows]
+    return [{"conversation_id": r["conversation_id"], "title": r["title"] or "(제목 없음)", "started_at": _kst(r["started_at"]),
+             "last_at": _kst(r["last_at"]), "turns": int(r["next_seq"]) // 2} for r in rows]
 
 
 def load_messages(conn: Any, conversation_id: str, sub: str, limit: int = LOAD_MESSAGES_MAX) -> list[dict] | None:
@@ -524,7 +544,7 @@ def load_messages(conn: Any, conversation_id: str, sub: str, limit: int = LOAD_M
         return None
     out = []
     for r in reversed(rows):
-        m = {"seq": r["seq"], "who": "user" if r["role"] == "user" else "agent", "text": r["body_masked"], "status": r["status"], "at": r["created_at"].isoformat(timespec="seconds")}
+        m = {"seq": r["seq"], "who": "user" if r["role"] == "user" else "agent", "text": r["body_masked"], "status": r["status"], "at": _kst(r["created_at"])}
         if r["role"] == "assistant":
             ev = r["evidence"] or {}
             m["replays"] = replay_list(ev)

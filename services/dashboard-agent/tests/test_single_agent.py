@@ -29,8 +29,9 @@ def test_the_one_agent_sees_the_law_document_list_and_every_tool(pgdb, single):
     rules, tools = AGENTS["general"]
     names = [t["toolSpec"]["name"] for t in tools]
     assert "[문서 목록]" in rules and "search_law" in names and "pass" not in names
-    enum = tools[0]["toolSpec"]["inputSchema"]["json"]["properties"]["tool"]["enum"]
-    assert {"empty_cells", "limit_status", "decision_status", "forecast", "rank"} <= set(enum) and not {"month_card", "complaint", "region_compare", "status_help"} & set(enum)
+    assert {"data", "why", "info"} <= set(names)  # 12-09: 측정 자료는 data 하나, 판정만 q
+    enum = next(t for t in tools if t["toolSpec"]["name"] == "q")["toolSpec"]["inputSchema"]["json"]["properties"]["tool"]["enum"]
+    assert set(enum) == {"decision_status", "forecast"}
 
 
 def test_video_words_still_go_to_the_fixed_sentence_and_the_whole_status_plan_stays(pgdb, single):

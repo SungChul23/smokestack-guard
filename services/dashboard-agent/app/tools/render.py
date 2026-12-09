@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 from datetime import datetime
 
-from app.tools.core import LATEST_HOURS, ToolResult
+from app.tools.core import ToolResult
 
 _WORD = {"mean": "평균", "max": "최댓값", "min": "최솟값", "median": "중앙값", "stddev": "표준편차"}
 
@@ -19,6 +19,11 @@ def _t(v: datetime | None) -> str:
     return "-" if v is None else v.strftime("%Y-%m-%d %H:%M")
 
 
+def _sites(s: dict) -> str:
+    """굴뚝 수 뒤에 붙는 사업장 수(12-07: 화면 카드는 사업장 단위로 세어 숫자가 달라 보였다)."""
+    return f"(사업장 {s['n_sites']}곳)" if s.get("n_sites") else ""
+
+
 def _rank_head(r: ToolResult) -> str:
     """순위 결과 한 줄(2026-12-04, 표만 나오면 딱딱하다는 의견): '1위는 ○○ 굴뚝 3, 최댓값 45.20 ppm(허용기준의 96.0%)입니다.'"""
     top = r.rows[0]
@@ -27,7 +32,8 @@ def _rank_head(r: ToolResult) -> str:
     s = r.summary
     word = {"max": "최댓값", "mean": "평균", "min": "최솟값", "last": "지금 값"}.get(s.get("measure"), "값")
     if s.get("unit") == "%":
-        return f"1위는 {top['subject']}{_ro(top['subject'])} 기준 대비 {word} {_n(top['score'], 1)}%입니다."
+        ppm = f"({_n(top['ppm'])} ppm)" if top.get("ppm") is not None else ""
+        return f"1위는 {top['subject']}{_ro(top['subject'])} 기준 대비 {word} {_n(top['score'], 1)}%{ppm}입니다."
     pct = f"(허용기준의 {_n(100 * top['score'] / top['limit_value'], 1)}%)" if top.get("limit_value") else ""
     return f"1위는 {top['subject']}{_ro(top['subject'])} {word} {_n(top['score'])} ppm{pct}입니다."
 
@@ -123,22 +129,37 @@ def _dur(minutes: int | None) -> str:
 _NAMES = {"nox": "NOx", "sox": "SOx"}
 
 
-def _peak_line(name: str, p: dict, single: bool) -> str:
+def other_items_line(other: dict) -> str:
+    from app.tools.report import (
+        other_items_line as line,  # 리포트 모듈이 render를 쓰지 않아도 순환을 피한다
+    )
+
+    return line(other)
+
+
+def _report_items(r: ToolResult) -> tuple[dict[str, str], dict[str, str]]:
+    """리포트에 표시한 물질의 (이름, 단위)(12-09: 7종 중 고른 2종). 예전 결과(칸 없음)는 NOx·SOx·ppm."""
+    its = r.summary.get("items") or [{"id": k, "label": v, "unit": "ppm"} for k, v in _NAMES.items()]
+    return {x["id"]: x["label"] for x in its}, {x["id"]: x.get("unit") or "ppm" for x in its}
+
+
+def _peak_line(name: str, p: dict, single: bool, unit: str = "ppm") -> str:
     if p["value"] is None:
         return f"{name}는 정상 값이 없어 최고값을 계산하지 못했습니다."
     where = "" if single else f" {p['subject']}에서"
     same = f" 같은 값이 {p['n_same']}칸이라 가장 이른 시각을 적었습니다." if (p.get("n_same") or 1) > 1 else ""
-    return f"{name} 최고값은 {_n(p['value'])} ppm이고{where} {_t(p['at'])}에 나왔습니다.{same}"
+    return f"{name} 최고값은 {_n(p['value'])} {unit}이고{where} {_t(p['at'])}에 나왔습니다.{same}"
 
 
-def _change_line(ch: dict) -> str:
+def _change_line(ch: dict, names: dict[str, str] = _NAMES, units: dict[str, str] | None = None) -> str:
     parts = []
-    for i, name in _NAMES.items():
+    for i, name in names.items():
         c = ch["items"][i]
+        u = (units or {}).get(i, "ppm")
         if c["n_ok_prev"] == 0:
             parts.append(f"{name}는 비교할 자료가 없습니다")
         else:
-            parts.append(f"{name} 수신률 {_fr(c.get('rate_prev_raw', c['rate_prev']))}%→{_fr(c.get('rate_now_raw', c['rate_now']))}%, 최고값 {_n(c['max_prev'])}→{_n(c['max_now'])} ppm, 초과 칸 {c['exceed_prev']}→{c['exceed_now']}")
+            parts.append(f"{name} 수신률 {_fr(c.get('rate_prev_raw', c['rate_prev']))}%→{_fr(c.get('rate_now_raw', c['rate_now']))}%, 최고값 {_n(c['max_prev'])}→{_n(c['max_now'])} {u}, 초과 칸 {c['exceed_prev']}→{c['exceed_now']}")
     return f"직전 기간({ch['prior_label']})과 비교하면 " + "; ".join(parts) + "."
 
 
@@ -155,27 +176,29 @@ def _report_lines(r: ToolResult) -> list[str]:
     굴뚝 하나(single)일 때는 '몇 곳'·'가장 많은 곳' 같은 여러 굴뚝용 말을 쓰지 않는다."""
     sec = r.summary["sections"]
     ov, rc, pk, ex, gp, ch = sec["overview"], sec["reception"], sec["peaks"], sec["exceed"], sec["gaps_top"], sec["change"]
+    names, units = _report_items(r)
+    other = other_items_line(sec.get("other_items") or {})
     prog = " (진행 중)" if ov["in_progress"] else ""
     head = f"대상 {ov['target']} · 기간 {r.meta.period_label}{prog} · 자료 기준 {_t(r.meta.as_of)}."
     if ov.get("single"):
         exp = ov["expected_slots"]
-        rate = ", ".join(f"{n} {_fr(rc.get('rate_raw', rc['rate'])[i])}%({ov['used_slots'][i]}/{exp}칸)" for i, n in _NAMES.items())
+        rate = ", ".join(f"{n} {_fr(rc.get('rate_raw', rc['rate'])[i])}%({ov['used_slots'][i]}/{exp}칸)" for i, n in names.items())
         row = r.rows[0] if r.rows else {}
         out = [head, f"정상 수신률은 {rate}입니다."]
-        out += [_peak_line(n, pk[i], True) for i, n in _NAMES.items()]
-        out.append(_some_or_none("허용기준 100% 이상인 30분 칸은", [f"{n} {ex[i]['slots']}칸({_n(ex[i]['hours'], 1)}시간)" for i, n in _NAMES.items() if ex[i]["slots"]],
-                                 [n for i, n in _NAMES.items() if not ex[i]["slots"]]))
-        out.append(_some_or_none("값이 비어 있던 시간은", [f"{n} {_dur(row.get(f'{i}_gap_min'))}" for i, n in _NAMES.items() if row.get(f"{i}_gap_min")],
-                                 [n for i, n in _NAMES.items() if not row.get(f"{i}_gap_min")]))
-        out.append(_change_line(ch))
-        return out
+        out += [_peak_line(n, pk[i], True, units[i]) for i, n in names.items()]
+        out.append(_some_or_none("허용기준 100% 이상인 30분 칸은", [f"{n} {ex[i]['slots']}칸({_n(ex[i]['hours'], 1)}시간)" for i, n in names.items() if ex[i]["slots"]],
+                                 [n for i, n in names.items() if not ex[i]["slots"]]))
+        out.append(_some_or_none("값이 비어 있던 시간은", [f"{n} {_dur(row.get(f'{i}_gap_min'))}" for i, n in names.items() if row.get(f"{i}_gap_min")],
+                                 [n for i, n in names.items() if not row.get(f"{i}_gap_min")]))
+        out.append(_change_line(ch, names, units))
+        return [*out, other] if other else out
     shown = f" 중 {ov['n_listed']}곳을 표에 보여 드립니다" if ov["n_listed"] < ov["n_stacks"] else ""
-    used = ", ".join(f"{n} {ov['used_slots'][i]}칸" for i, n in _NAMES.items())
+    used = ", ".join(f"{n} {ov['used_slots'][i]}칸" for i, n in names.items())
     out = [f"{head} 굴뚝 {ov['n_stacks']}곳{shown}입니다. 집계에 쓴 정상 수신 칸은 {used}입니다."]
-    rate = ", ".join(f"{n} {_fr(rc.get('rate_raw', rc['rate'])[i])}%" for i, n in _NAMES.items())
+    rate = ", ".join(f"{n} {_fr(rc.get('rate_raw', rc['rate'])[i])}%" for i, n in names.items())
     out.append(f"정상 수신률은 {rate}이고, 정상 값이 한 번도 없던 굴뚝은 {rc['n_no_valid']}곳입니다.")
-    out += [_peak_line(n, pk[i], False) for i, n in _NAMES.items()]
-    for i, n in _NAMES.items():
+    out += [_peak_line(n, pk[i], False, units[i]) for i, n in names.items()]
+    for i, n in names.items():
         e = ex[i]
         if not e["slots"]:
             out.append(f"허용기준 100% 이상인 {n} 30분 칸은 없습니다.")
@@ -184,8 +207,8 @@ def _report_lines(r: ToolResult) -> list[str]:
         out.append(f"허용기준 100% 이상인 {n} 30분 칸은 {e['slots']}칸({_n(e['hours'], 1)}시간), 해당 굴뚝 {e['stacks']}곳입니다.{top}")
     if gp:
         out.append(f"값이 비어 있는 시간이 가장 긴 굴뚝은 {gp[0]['subject']}{_ro(gp[0]['subject'])} {_dur(gp[0]['minutes'])}입니다.")
-    out.append(_change_line(ch))
-    return out
+    out.append(_change_line(ch, names, units))
+    return [*out, other] if other else out
 
 
 def _names(items: list[str], total: int, limit: int = 3) -> str:
@@ -206,28 +229,30 @@ def _report_short(r: ToolResult) -> list[str]:
     sec = r.summary["sections"]
     ov, rc, pk, ex, gp, ch = sec["overview"], sec["reception"], sec["peaks"], sec["exceed"], sec["gaps_top"], sec["change"]
     when = f"{r.meta.period_label}{' (진행 중)' if ov['in_progress'] else ''}"
+    names, units = _report_items(r)
+    other = other_items_line(sec.get("other_items") or {})
 
     def peak(i: str, with_subject: bool) -> str:
         p = pk[i]
         if p["value"] is None:
-            return f"{_NAMES[i]} 값 없음"
+            return f"{names[i]} 값 없음"
         where = f"{p['subject']}, " if with_subject else ""
         same = f", 같은 값 {p['n_same']}칸" if (p.get("n_same") or 1) > 1 else ""
-        return f"{_NAMES[i]} {_n(p['value'])} ppm({where}{_t(p['at'])}{same})"
+        return f"{names[i]} {_n(p['value'])} {units[i]}({where}{_t(p['at'])}{same})"
 
     def prev_rate() -> str:
-        if all(ch["items"][i]["n_ok_prev"] == 0 for i in _NAMES):
+        if all(ch["items"][i]["n_ok_prev"] == 0 for i in names):
             return f"직전 기간({ch['prior_label']}) 자료 없음"
-        return f"직전 기간({ch['prior_label']}) " + " / ".join(f"{_fr(ch['items'][i].get('rate_prev_raw', ch['items'][i]['rate_prev']))}%" if ch["items"][i]["n_ok_prev"] else "자료 없음" for i in _NAMES)
+        return f"직전 기간({ch['prior_label']}) " + " / ".join(f"{_fr(ch['items'][i].get('rate_prev_raw', ch['items'][i]['rate_prev']))}%" if ch["items"][i]["n_ok_prev"] else "자료 없음" for i in names)
 
     if ov.get("single"):
-        exc = [f"{_NAMES[i]} {ex[i]['slots']}칸({_n(ex[i]['hours'], 1)}시간)" for i in _NAMES if ex[i]["slots"]]
+        exc = [f"{names[i]} {ex[i]['slots']}칸({_n(ex[i]['hours'], 1)}시간)" for i in names if ex[i]["slots"]]
         row = r.rows[0] if r.rows else {}
-        gaps = [f"{_NAMES[i]} {_dur(row.get(f'{i}_gap_min'))}" for i in _NAMES if row.get(f"{i}_gap_min")]
-        head = f"{when} {ov['target']}: " + (f"기준 초과 {', '.join(exc)}" if exc else "기준 초과 없음") + f", 최고 {peak('nox', False)}."
+        gaps = [f"{names[i]} {_dur(row.get(f'{i}_gap_min'))}" for i in names if row.get(f"{i}_gap_min")]
+        head = f"{when} {ov['target']}: " + (f"기준 초과 {', '.join(exc)}" if exc else "기준 초과 없음") + f", 최고 {peak(next(iter(names)), False)}."
         checks = [
-            "· 수신률 " + " / ".join(f"{_NAMES[i]} {_fr(rc.get('rate_raw', rc['rate'])[i])}%({ov['used_slots'][i]}/{ov['expected_slots']}칸)" for i in _NAMES) + f" · {prev_rate()}",
-            "· 최고값 " + " / ".join(peak(i, False) for i in _NAMES),
+            "· 수신률 " + " / ".join(f"{names[i]} {_fr(rc.get('rate_raw', rc['rate'])[i])}%({ov['used_slots'][i]}/{ov['expected_slots']}칸)" for i in names) + f" · {prev_rate()}",
+            "· 최고값 " + " / ".join(peak(i, False) for i in names),
             "· 값이 빈 시간 " + (", ".join(gaps) if gaps else "없음"),
         ]
         n_rows = 1
@@ -238,15 +263,17 @@ def _report_short(r: ToolResult) -> list[str]:
         none_part = f", 정상 값이 없던 곳 {rc['n_no_valid']}곳({_names(rc['no_valid'], rc['n_no_valid'])})" if rc["n_no_valid"] else ""
         head = f"{when} {ov['target']} 굴뚝 {ov['n_stacks']}곳: {exc_part}{none_part}."
         checks = [
-            "· 수신률 " + " / ".join(f"{_NAMES[i]} {_fr(rc.get('rate_raw', rc['rate'])[i])}%" for i in _NAMES) + f" · {prev_rate()}",
-            "· 최고값 " + " / ".join(peak(i, True) for i in _NAMES),
+            "· 수신률 " + " / ".join(f"{names[i]} {_fr(rc.get('rate_raw', rc['rate'])[i])}%" for i in names) + f" · {prev_rate()}",
+            "· 최고값 " + " / ".join(peak(i, True) for i in names),
             "· 값이 가장 오래 빈 곳 " + (f"{gp[0]['subject']} {_dur(gp[0]['minutes'])}" if gp else "없음"),
         ]
         n_rows = int(r.summary.get("n_rows_full") or len(r.rows))
-    cut = f"(표에는 초과가 많은 순 {len(r.rows)}곳)" if len(r.rows) < n_rows else ""
-    receive = (f"받을 내용: CSV 굴뚝 {n_rows}곳 × {len(r.columns)}열{cut} · PDF {_pdf_pages(n_rows)} · "
+    grouped = int((r.rows[-1].get("no_data") or 0) if r.rows else 0)  # 12-09: 값 없는 굴뚝은 표에서 한 줄
+    cut = (f"(표에는 초과·기준 대비 최고 순 {len(r.rows)}줄)" if r.summary.get("limited")
+           else f"(표에는 값 없는 굴뚝 {grouped}곳을 한 줄로)" if grouped > 1 else "")
+    receive = (f"받을 내용: CSV 굴뚝 {n_rows}곳 × {len(r.summary.get('csv_columns') or r.columns)}열{cut} · PDF {_pdf_pages(n_rows)} · "
                "기준 허용기준 100% · 자료 약 70분 지연 · 참고용(법적 효력 없음) — 자세한 섹션은 '자세히 보기'")
-    return [head, *checks, receive]
+    return [head, *checks, *([other] if other else []), receive]
 
 
 def _pct(v: float | None) -> str:
@@ -260,14 +287,26 @@ def _decision_lines(r: ToolResult) -> list[str]:
         groups: dict[tuple, list[dict]] = {}
         for x in r.rows:
             groups.setdefault((x["stack"], x["item"], x["stage"], x["rule"]), []).append(x)
-        for (stack, item, stage, rule), xs in list(groups.items())[:6]:
-            out.append(f"{stack} · {item} 판정 {stage}: {rule}(규칙).")
-            got = [x for x in xs if x["n"] is not None]
-            out.append("모델이 본 근거 후보: " + " ".join(f"{'①②③'[i]} {x['basis']}" for i, x in enumerate(got[:3])) if got else "(모델 설명 없음, 규칙 판정 이유만)")
+        for (stack, item, _stage, rule), xs in list(groups.items())[:6]:
+            out.append(f"{stack} · {item} 판정 {xs[0].get('stage_label') or _stage}: {rule}(규칙).")
+            got = [x for x in xs if x["n"] is not None and x.get("kind", "진입 점수 근거") == "진입 점수 근거"]  # 12-08 E 05: 분류 근거와 회귀 근거를 섞지 않는다
+            reg = [x for x in xs if x["n"] is not None and x.get("kind") == "60분 뒤 예측 비율 근거"]
+            out.append("진입 점수 근거 후보: " + " ".join(f"{'①②③'[i]} {x['basis']}" for i, x in enumerate(got[:3])) if got else "(모델 설명 없음, 규칙 판정 이유만)")
+            if reg:
+                out.append("60분 뒤 예측 비율 근거 후보: " + " ".join(f"{'①②③'[i]} {x['basis']}" for i, x in enumerate(reg[:3])))
         return out
     for x in r.rows[:8]:
         pred = f" · 60분 뒤 예측 {_pct(x['pred_pct'])}(모델)" if "pred_pct" in x else ""
-        out.append(f"{x['stack']} · {x['item']}: {x['stage']} — {x['rule']}. 지금 비율 {_pct(x['ratio_pct'])}(실측) · 60분 안 진입 확률 {_pct(x['prob_pct'])}(모델 추정){pred}")
+        # 12-08 E 요청 01: 판정보다 새 실측이 있으면 판정 때 비율을 '지금'이라 하지 않고 최신 실측을 함께 말한다
+        newer = str(x.get("freshness", "")).startswith("이전 예측") and x.get("obs_at")
+        now_obs = (f" · 최신 실측 {x['obs_at']:%H:%M} " + (_pct(x["obs_ratio_pct"]) if x.get("obs_ratio_pct") is not None else str(x.get("obs_state")))) if newer else ""
+        when = "판정 때" if newer else "지금"
+        score = x.get("score") or f"{_pct(x['prob_pct'])}"
+        if x.get("rule_id") == "model_entry":  # 판정 규칙 v2(12-07): 모델이 단계를 정한 경고는 실측 경고와 나눠 말하고 지금 %를 앞에 둔다
+            out.append(f"{x['stack']} · {x['item']}: AI 사전 예측 — {when} {_pct(x['ratio_pct'])}(실측)이지만 모델이 60분 안 기준 90% 진입을 예측했습니다"
+                       f"(진입 점수 {score}, 모델 참고){pred}{now_obs}")
+            continue
+        out.append(f"{x['stack']} · {x['item']}: {x.get('stage_label') or x['stage']} — {x['rule']}. {when} 비율 {_pct(x['ratio_pct'])}(실측) · 60분 안 진입 점수 {score}(모델 참고){pred}{now_obs}")
     if len(r.rows) > 8:
         out.append(f"(나머지 {len(r.rows) - 8}건은 표에)")
     models = ", ".join(s.get("model_ids") or []) or "없음"
@@ -334,7 +373,10 @@ def _limit_lines(r: ToolResult) -> list[str]:
     if r.status != "ok":
         return []
     c = s["counts"]
-    word = "기준을 넘은" if s["condition"] == "exceed" else f"기준의 {int(s['threshold'])}% 이상 100% 미만인"
+    if s.get("grade"):  # 등급(12-07): '주의 등급(기준의 70~80%)인', '주의 이상 등급(기준의 70% 이상)인'
+        word = f"{s['grade']}{' 이상' if s.get('or_above') else ''} 등급(기준의 {s['grade_range']})인"
+    else:
+        word = "기준을 넘은" if s["condition"] == "exceed" else (f"기준의 {int(s['threshold'])}% 이상인(초과 포함)" if s.get("at_least") else f"기준의 {int(s['threshold'])}% 이상 100% 미만인")
     if s.get("one_stack"):
         if not r.rows:
             return []
@@ -348,16 +390,17 @@ def _limit_lines(r: ToolResult) -> list[str]:
     basis = "가장 최근 정상 값" if s["basis"] == "latest" else "기간 중 최대"
     rep = f"(굴뚝 {s['n_stacks']}곳: 초과 {c['초과']} · 근접 {c['근접']} · 정상 {c['정상']} · 자료 없음 {c['자료 없음']}, {basis} 기준)"
     look = s["focus"]
+    at = f"({r.meta.start:%H:%M} 측정분)" if r.meta.start else ""
     if not r.rows:
-        none = {"now": f"지금 {word} 굴뚝은 없습니다.", "any": f"{when}에 {word} 굴뚝은 없습니다.", "count": f"{when}에 기준을 넘은 적이 있는 굴뚝은 없습니다.",
+        none = {"now": f"지금{at} {word} 굴뚝은 없습니다.", "any": f"{when}에 {word} 굴뚝은 없습니다.", "count": f"{when}에 기준을 넘은 적이 있는 굴뚝은 없습니다.",
                 "duration": f"{when}에 기준을 넘은 적이 있는 굴뚝은 없습니다.", "new": f"{when}에 새로 기준을 넘은 굴뚝은 없습니다."}[look]
         return [f"{none} {rep}"]
     x = s.get("top") or r.rows[0]  # 사업장별로 묶은 표면 맨 앞 굴뚝은 summary.top(12-07)
     if look == "now":
         since = f", {_t(x['exceeding_since'])}부터 넘은 상태가 이어집니다" if x.get("exceeding_since") else ""
-        head = f"지금 {word} 굴뚝은 {s['n_matched']}곳입니다. 가장 높은 곳은 {x['subject']} {_n(x['latest_ratio_pct'], 1)}%({_t(x['latest_at'])}){since}."
+        head = f"지금{at} {word} 굴뚝은 {s['n_matched']}곳{_sites(s)}입니다. 가장 높은 곳은 {x['subject']} {_n(x['latest_ratio_pct'], 1)}%({_t(x['latest_at'])}){since}."
     elif look == "any":
-        head = f"{when}에 {word} 굴뚝은 {s['n_matched']}곳입니다. 가장 높았던 곳은 {x['subject']} {_n(x['max_ratio_pct'], 1)}%({_t(x['max_at'])})입니다."
+        head = f"{when}에 {word} 굴뚝은 {s['n_matched']}곳{_sites(s)}입니다. 가장 높았던 곳은 {x['subject']} {_n(x['max_ratio_pct'], 1)}%({_t(x['max_at'])})입니다."
     elif look == "count":
         head = f"{when}에 기준을 넘은 굴뚝은 {s['n_matched']}곳, 초과는 모두 {s['total_events']}번입니다. 가장 많은 곳은 {x['subject']} {x['n_events']}번(넘은 칸 {x['n_exceed_slots']})입니다."
     elif look == "duration":
@@ -377,8 +420,43 @@ def render_details(r: ToolResult) -> list[str]:
     return _report_lines(r) + [n for n in r.notices]
 
 
+def _compose_lines(r: ToolResult) -> list[str]:
+    """조립 조회 문장 한 줄: 무엇이 가장 높은지(또는 단계 목록·묶음 수). 값이 없으면 notices가 이유를 말한다."""
+    s, rows = r.summary, r.rows
+    if r.status != "ok" or not rows:
+        return [n for n in r.notices]
+    vcol = next((c for c in r.columns if c["key"] == "v"), None)
+    heads = [c["label"] for c in r.columns if c["key"][:1] == "g" and c["key"][1:].isdigit()]  # 묶기 칸 g0·g1…(단계 칸 grade와 구분)
+    cmp_ = s.get("compare")
+    if cmp_ and cmp_.get("n_matched_a") is not None:  # 목록끼리 두 시점 비교(12-09): 개수 차이
+        d = int(cmp_["n_matched_a"]) - int(cmp_["n_matched_b"] or 0)
+        return [f"{cmp_['label_b']}에는 {cmp_['n_matched_b']}곳, 이번에는 {cmp_['n_matched_a']}곳입니다({'+' if d > 0 else ''}{d}곳).", *r.notices]
+    if cmp_ and rows and rows[0].get("dv") is not None and vcol is not None:  # 묶음별 두 시점: 첫 줄의 이번·비교·차이
+        x, u = rows[0], (vcol.get("unit") or "")
+        where = " · ".join(str(x[f"g{i}"]) for i in range(len(heads)))
+        return [f"{where}: 이번 {_n(x['v'], 1)}{u}, {cmp_['label_b']} {_n(x['v_b'], 1)}{u}(차이 {'+' if x['dv'] > 0 else ''}{_n(x['dv'], 1)}{u}). 묶음 {len(rows)}개는 표에 있습니다.", *r.notices]
+    if "n_matched" in s:  # 단계 목록
+        x = rows[0]
+        return [f"모두 {s['n_matched']}곳입니다. 가장 높은 곳은 {x['who']}({x['item']} {_n(x['v'], 1)}%, {x['grade']})입니다.", *r.notices]
+    if vcol is None:  # 단계별 굴뚝 수
+        return [f"{'·'.join(heads)} {len(rows)}개 묶음의 단계별 굴뚝 수입니다(굴뚝 {s.get('n_stacks')}곳).", *r.notices]
+    if s.get("agg") == "series":
+        return [f"{'·'.join(heads[1:]) or '대상'}의 {vcol['label']} 추이입니다(시각 {len({x['g0'] for x in rows})}개).", *r.notices]
+    x = rows[0]
+    unit = vcol.get("unit") or ""
+    val = _t(x["v"]) if isinstance(x["v"], datetime) else f"{_n(x['v'], 1)}{unit if unit in ('%', '%p') else (' ' + unit if unit else '')}"
+    where = " · ".join(str(x[f"g{i}"]) for i in range(len(heads)))
+    who = f", {x['who']}" if x.get("who") and x["who"] != where else ""
+    many = f" ({len(rows)}개 묶음, 굴뚝 {s.get('n_stacks')}곳)" if len(rows) > 1 else ""
+    top = "가장 낮은" if s.get("sort") == "low" else "가장 높은"
+    lead = f"{top} 곳은 {where}({vcol['label']} {val}{who})입니다." if where else f"{vcol['label']}: {val}{who}."
+    return [lead + many, *r.notices]
+
+
 def render(r: ToolResult) -> str:
     s = r.summary
+    if r.tool == "explain" and s.get("text"):  # 용어 뜻(12-08): 정해 둔 문장 그대로(app/glossary.py)
+        return str(s["text"])
     if r.tool == "search_law" and s.get("text"):  # 법령 검색: 요약과 출처 줄은 docs_search.compose_text가 만든다
         return str(s["text"])
     if r.status == "needs_input":
@@ -386,7 +464,23 @@ def render(r: ToolResult) -> str:
     if r.status in ("error", "unsupported"):
         return " ".join(r.notices) or "처리하지 못했습니다."
     lines: list[str] = [r.title] if r.title else []
-    if r.tool in ("stack_value",):
+    if r.tool == "data":  # 조립 조회(12-09, compose.py): 칸이 정한 값 칸(v)을 그대로 읽는다
+        lines += _compose_lines(r)
+    elif r.tool == "decision_history" and r.status == "ok":  # 판정 흐름(12-09)
+        x, when = r.rows[0], r.meta.period_label or "기간"
+        changed = f" 마지막으로 바뀐 것은 {_t(x['changed_at'])} 판정({x['changed']}, {x['changed_rule']})입니다." if x.get("changed_at") else f" {when} 동안 단계가 바뀌지 않았습니다."
+        many = f" (굴뚝·물질 {s['n']}개는 표에)" if s["n"] > 1 else ""
+        lines.append(f"{x['subject']} {x['item']}는 지금 {x['stage']}이고 {_t(x['since'])} 판정부터 약 {_n(x['hours'], 1)}시간 이어졌습니다. "
+                     f"{when}에 주의 이상이 {x['n_alert_starts']}번, AI 사전 예측이 {x['n_ai_starts']}번 시작됐습니다.{changed}{many}")
+        lines += [n for n in r.notices if n not in lines]
+    elif r.tool == "decision_check" and r.status == "ok":  # 예측 대 그 뒤 실측(12-09)
+        parts = [f"{k} {s['n_' + k]}" for k in ("맞춤", "놓침", "헛예측", "맞음(진입 없음)", "결과 대기", "대상 아님", "판단 불가") if s.get("n_" + k)]
+        lines.append(f"{r.meta.period_label or '기간'}의 판정 {s['n']}건: " + " · ".join(parts) + ".")
+        x = r.rows[0]
+        if x["verdict"] in ("놓침", "헛예측", "맞춤"):
+            lines.append(f"예: {x['subject']} {x['item']} {_t(x['at'])} 판정은 '{x['said']}'였고, 그 뒤 60분 실측 최고는 {_n(x['max_after'], 1)}%({x['grade_after']})라 {x['verdict']}입니다.")
+        lines += [n for n in r.notices if n not in lines]
+    elif r.tool in ("stack_value",):
         lines += _value_lines(r)
     elif r.tool == "margin":
         if r.status == "ok" and "margin_pct" in s:
@@ -397,15 +491,15 @@ def render(r: ToolResult) -> str:
             lines += _value_lines(r)
     elif r.tool == "list_by_condition":
         what = "허용기준을 넘은" if s["condition"] == "exceed" else f"기준의 {int(s['threshold'])}% 이상 100% 미만인"
-        basis = f", 굴뚝마다 최근 {LATEST_HOURS}시간 안 가장 최근 정상 값" if s.get("basis") == "latest" else ""
+        basis = ", 가장 최근 측정분(30분 한 칸) 기준" if s.get("basis") == "latest" else ""
         if r.status == "empty":
             lines.append("이 범위·기간에는 정상 숫자 관측이 있는 굴뚝이 없습니다.")
         elif s["n_listed"] == 0:
             lines.append(f"{what} 굴뚝은 없습니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중{basis})")
         elif s["limited"]:
-            lines.append(f"{what} 굴뚝은 {s.get('n_matched', s['n_listed'])}곳입니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중{basis}, 표는 비율 높은 {s['n_listed']}곳)")
+            lines.append(f"{what} 굴뚝은 {s.get('n_matched', s['n_listed'])}곳{_sites(s)}입니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중{basis}, 표는 비율 높은 {s['n_listed']}곳)")
         else:
-            lines.append(f"{what} 굴뚝은 {s['n_listed']}곳입니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중{basis})")
+            lines.append(f"{what} 굴뚝은 {s['n_listed']}곳{_sites(s)}입니다. (정상 값이 있던 굴뚝 {s['n_reporting']}곳 중{basis})")
     elif r.tool in ("rank_stacks", "site_stacks"):
         if r.rows:
             cap = ", 최대 40곳까지" if len(r.rows) >= 40 else ""
@@ -425,7 +519,10 @@ def render(r: ToolResult) -> str:
         if r.status == "ok":
             lines.append(f"굴뚝 {s['n_stacks']}곳의 정상 수신률은 {_n(s['rate_all_pct'], 1)}%입니다. (표 {s['n_listed']}곳)")
     elif r.tool == "trend":
-        if r.rows:
+        if r.rows and s.get("top_stack"):  # 사업장 굴뚝별 추이(12-08 C-1)
+            more = f", 표에는 {s['n_listed']}개" if s.get("n_listed") != s.get("n_stacks") else ""
+            lines.append(f"굴뚝 {s['n_stacks']}개{more} 중 기간에 가장 높았던 곳은 {s['top_stack']}(기준 대비 최고 {_n(s['max_ratio_pct'], 1)}%)입니다. (시각 {s['n_points']}개)")
+        elif r.rows:
             head = _trend_head(r) or "정상 값이 있는 점이 없습니다."
             lines.append(f"{head} (점 {s['n_points']}개)")
     elif r.tool == "last_ok":
@@ -450,10 +547,29 @@ def render(r: ToolResult) -> str:
         if r.status == "ok":
             ok = f", 처음 정상 값은 {_t(s['first_ok'])}" if s.get("first_ok") else ", 정상 값은 아직 없습니다"
             lines.append(f"이 굴뚝 자료는 {_t(s['first_row'])}부터 있습니다{ok}. (모두 {s['n_rows']}칸)")
+    elif r.tool == "screen":  # 화면과 같은 묶음(12-08 C-2)
+        at = _t(r.meta.as_of) if r.meta.as_of else "최신"
+        if "n_matched" in s:  # 상승 추세 알림
+            if r.status == "ok":
+                x = r.rows[0]
+                lines.append(f"최근 {s['hours']}시간 상승 추세 알림은 {s['n_matched']}곳입니다. 가장 앞은 {x['subject']}로 {_n(x['prev_pct'], 1)}% → {_n(x['ratio_pct'], 1)}%(+{_n(x['delta_pp'], 1)}%p, 지금 {x['grade']})입니다.")
+            else:
+                lines.append(f"최근 {s['hours']}시간 안에 {_n(s['min_delta_pp'], 0)}%p 이상 오른 곳(초과 제외)은 없습니다.")
+        elif r.status == "ok":
+            by = ", ".join(f"{g} {s['n_' + g]}곳" for g in ("초과", "위험", "경고", "주의") if s.get("n_" + g))
+            x = r.rows[0]
+            head = f"{at} 기준 주의 이상 사업장은 {s['n_alert_sites']}곳({by})입니다."
+            if "n_ai_sites" in s:
+                head += f" 이와 따로 AI 사전 예측이 있는 사업장은 {s['n_ai_sites']}곳입니다."
+            lines.append(head + f" 가장 앞은 {x['subject']}({x['grade']}, {_n(x['ratio_pct'], 1)}%)입니다.")
+        else:
+            ai = f" AI 사전 예측이 있는 사업장은 {s['n_ai_sites']}곳입니다." if s.get("n_ai_sites") else ""
+            lines.append(f"{at} 기준 주의 이상(기준의 70% 이상) 사업장은 없습니다.{ai}")
+        lines += [n for n in r.notices if n not in lines]  # 기준(화면과 같음)·배지 단위·잘림 안내는 늘 함께
     elif r.tool == "why_now":  # '왜 지금 초과로 나와?'(12-07 결정 틀): 판단 근거만, 원인은 추정하지 않는다
         if r.status != "ok":
             last = f" 마지막 정상 값은 {_t(s['last_ok'])}입니다." if s.get("last_ok") else ""
-            lines.append(f"최근 {s['hours']}시간 동안 정상 측정값이 없어 지금 상태를 판단할 수 없습니다.{last}")
+            lines.append(f"가장 최근 측정분에 정상 값이 없어 지금 상태를 판단할 수 없습니다.{last}")
         else:
             head = f"가장 최근에 받은 {_t(s['at'])} 측정값(30분 평균)이 {_n(s['value'])} ppm으로 허용기준 {_n(s['limit_value'])} ppm의 {_n(s['ratio_pct'], 1)}%"
             if s["state"] == "초과":
@@ -475,7 +591,7 @@ def render(r: ToolResult) -> str:
         if r.status == "ok":
             x = r.rows[0]
             lines.append(f"{when}에 급등한 굴뚝은 {s['n_matched']}곳입니다. 가장 크게 오른 곳은 {x['subject']}로 {_t(x['at'])}에 {x['gap']} 전 {_n(x['before_pct'], 1)}% → "
-                         f"{_n(x['after_pct'], 1)}%({_n(x['times'], 1)}배)입니다. {tail}")
+                         f"{_n(x['after_pct'], 1)}%(" + (f"{_n(x['times'], 1)}배" if not isinstance(x["times"], str) else "0에서 오름, 배수 계산 불가") + f", +{_n(x.get('delta_pp'), 1)}%p)입니다. {tail}")
         elif s.get("n_stacks") is not None:
             lines.append(f"{when}에 급등한 굴뚝은 없습니다. {tail}")
         lines += [n for n in r.notices if n.startswith("급등:") and n not in lines]
@@ -573,7 +689,8 @@ def render(r: ToolResult) -> str:
     elif r.tool == "forecast":
         if r.status == "ok":
             lines.append(
-                f"{r.meta.item} 주의 이상 {s['n_alert']}곳, 60분 안 진입 확률 {s['threshold_pct']}% 이상 {s['n_prob']}곳(모델 추정, 참고)입니다. "
+                f"{r.meta.item} 주의 이상 {s['n_alert']}곳(실측)" + (f", AI 사전 예측 {s['n_ai_warn']}곳(모델이 60분 안 기준 90% 진입 예측)" if s.get("n_ai_warn") else "")
+                + f", 60분 안 진입 확률 {s['threshold_pct']}% 이상 {s['n_prob']}곳(모델 추정, 참고)입니다. "
                 f"(표 {len(r.rows)}곳, 단계·확률 높은 순)"
             )
     elif r.tool == "find":

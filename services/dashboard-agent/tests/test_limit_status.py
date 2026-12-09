@@ -99,12 +99,12 @@ def test_sentences_follow_what_was_asked(pgdb):
     from app.tools.render import render
 
     any_ = render(_tool(pgdb, {"scope": "national", "period": "date", "date": "2026-11-11"}))
-    assert "2026-11-11(수) 하루에 기준을 넘은 굴뚝은 1곳입니다" in any_ and "가나에너지(주) 굴뚝 1 120.0%(2026-11-11 12:30)" in any_
+    assert "2026-11-11(수) 하루에 기준을 넘은 굴뚝은 1곳(사업장 1곳)입니다" in any_ and "가나에너지(주) 굴뚝 1 120.0%(2026-11-11 12:30)" in any_
     assert "(굴뚝 5곳: 초과 1 · 근접 1 · 정상 1 · 자료 없음 2, 기간 중 최대 기준)" in any_
     cnt = render(_tool(pgdb, {"scope": "national", "period": "h72", "look": "count"}))
     assert "초과는 모두 2번입니다" in cnt and "가나에너지(주) 굴뚝 1 1번(넘은 칸 2)" in cnt
     near = render(_tool(pgdb, {"scope": "national", "period": "latest", "condition": "near", "threshold": 90}))
-    assert "지금 기준의 90% 이상 100% 미만인 굴뚝은 1곳입니다" in near
+    assert "지금(11:30 측정분) 기준의 90% 이상 100% 미만인 굴뚝은 1곳(사업장 1곳)입니다" in near
     one = render(_tool(pgdb, {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "period": "h72"}))
     assert "기간 최대 120.0%(2026-11-11 12:30), 초과 1번(넘은 칸 2 · 가장 긴 초과 1시간)" in one
 

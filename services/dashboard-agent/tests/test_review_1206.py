@@ -77,10 +77,8 @@ def test_card_plans_still_go_through_the_catalog(pgdb):
 def test_trend_site_candidate_click_too(pgdb, orch_on):
     c = q("trend", scope="site_named", name="가나")
     out = run(pgdb, OrchBedrock(route=DATA, data=[[c], [c]]), "가나 굴뚝 추이")
-    res, plan = _click(pgdb, out["pick"]["plan"], "S1")
-    assert res.status == "needs_input"
-    res, _ = _click(pgdb, plan, "S1:2")
-    assert res.status == "ok"
+    res, _plan = _click(pgdb, out["pick"]["plan"], "S1")
+    assert res.status == "ok" and "굴뚝별" in res.title  # 12-08 C-1: 사업장을 고르면 굴뚝을 또 묻지 않고 굴뚝별 추이
 
 
 def test_one_stack_forecast_becomes_decision_status(pgdb, orch_on):
@@ -300,7 +298,8 @@ def _series(*vals):
     ((50, 75), [1]),
     ((30, 80), [1]),  # 앞 값이 낮아도 오른 뒤가 70%를 넘으면 급등
     ((40, 70), []),  # 70%는 '이하'라 빠진다
-    ((0, 90), []),  # 앞 칸 0은 배수를 셀 수 없다
+    ((0, 90), [1]),  # 12-08 E 02: 앞 칸 0에서 70% 넘게 오르면 급등(배수는 계산 불가)
+    ((0, 60), []),  # 0에서 올라도 70% 이하면 아니다
     ((100, 130, 160), [2]),  # 30분씩은 1.3·1.23배, 1시간 전(100)의 1.6배
     ((100, None, 150), [2]),  # 30분 전이 비어도 1시간 전으로
     ((100, 149), []),
@@ -332,17 +331,12 @@ def test_surge_tool_finds_the_jump_and_counts_stacks_it_could_not_compute(pgdb):
         assert r.rows[0]["before_pct"] == 92.0 and r.rows[0]["after_pct"] == 138.0 and r.rows[0]["gap"] == "30분"
         assert r.summary["n_uncomputed"] == 1  # 사아정유: 값이 없다
         text = render(r)
-        assert "급등한 굴뚝은 1곳" in text and "92.0% → 138.0%(1.5배)" in text and "계산할 수 없던 곳 1곳" in text
+        assert "급등한 굴뚝은 1곳" in text and "92.0% → 138.0%(1.5배, +46.0%p)" in text and "계산할 수 없던 곳 1곳" in text
         assert _tool(pgdb, "surge", {"scope": "national", "pollutant": "nox", "hours": 48}).meta.period_label.startswith("최근 24시간")
     finally:
         pgdb.conn.execute("UPDATE obs.measurement_30m SET value=46, ratio_pct=92 WHERE stack_key=%s AND item='nox' AND measured_at='2026-11-12 11:00'", (key,))
 
 
-def test_surge_question_goes_to_data_without_the_route_model():
-    from app.orch.route import code_route
-
-    assert code_route("최근 3시간 이내에 Nox 수치가 급등한 굴뚝들을 찾아줘", None) == (["data"], "code")
-    assert code_route("갑자기 오른 곳 있어?", None) == (["data"], "code")
 
 
 # ── 굴뚝 N개 이상 사업장(12-07 결정) ─────────────────────────
@@ -373,37 +367,15 @@ def test_record_keeps_the_period_the_answer_used(pgdb):
 
     r = _tool(pgdb, "signal", {"scope": "region", "region": "경기", "group_by": "site"})  # 칸에 기간이 없다(도구 기본값: 최근 값)
     ev = summarize_answer({"result": r.to_dict(), "plan": {"card": "signal", "args": {"scope": "region", "region": "경기", "group_by": "site"}}})
-    assert ev["result"]["period"] == "최근 3시간 안의 가장 최근 값" and ev["result"]["as_of"] == "2026-11-12T11:30"
+    assert ev["result"]["period"] == "가장 최근 측정분(30분 한 칸)" and ev["result"]["as_of"] == "2026-11-12T11:30"
 
 
-def test_basis_question_answers_from_the_record_without_the_model(pgdb, orch_on):
-    hist = [{"q": "천안 사업장 나열해줘", "tool": "signal", "args": {"scope": "region", "region": "천안", "group_by": "site"}, "result": "-",
-             "period_label": "최근 24시간 안의 가장 최근 값", "as_of": "2026-11-12T11:30"}]
-    for text in ("몇시간 기준이야?", "너가 준 그래프 몇시간 기준이야?"):
-        bd = OrchBedrock()
-        out = run(pgdb, bd, text, history=hist)
-        assert bd.calls == [] and out["status"] == "ok", out["text"]  # 12-07 운영: 첫 번째는 '이해하지 못했습니다', 두 번째는 '물질 NOx'만
-        assert "기간 최근 24시간 안의 가장 최근 값" in out["text"] and "자료 기준 시각 2026-11-12 11:30" in out["text"]
 
 
-def test_basis_words_with_data_words_stay_data_questions():
-    from app.orch.route import basis_ask
-
-    assert not basis_ask("몇 시간 동안 초과했어?") and not basis_ask("배출허용기준이 뭐야") and not basis_ask("어제 기준 순위")
 
 
-@pytest.mark.parametrize("text", ["이건 뭔 기준이야", "무슨 기준이야?", "이거 어떤 기준으로 본 거야", "기준이 뭐야", "언제 자료야", "이거 최신이야?", "몇 시 데이터야", "평균은 몇 개로 낸 거야"])
-def test_more_ways_to_ask_the_basis(text):
-    from app.orch.route import basis_ask
-
-    assert basis_ask(text)  # 12-07: 전에는 '몇 시간·언제 + 기준' 꼴만
 
 
-@pytest.mark.parametrize("text", ["배출허용기준이 뭐야", "초과 기준이 뭐야", "과태료 기준이 뭐야", "몇 시 값이 제일 높아?", "어떤 굴뚝이 기준 넘었어", "기준이 몇 ppm이야"])
-def test_law_and_data_questions_are_not_basis_questions(text):
-    from app.orch.route import basis_ask
-
-    assert not basis_ask(text)
 
 
 def test_basis_after_a_law_answer_goes_to_the_agents(pgdb, orch_on):
@@ -452,16 +424,32 @@ def test_free_times_snap_to_30_minute_slots(frm, to, want):
     assert (_hhmm(frm, end=False).seconds // 60, int(_hhmm(to, end=True).total_seconds() // 60)) == want  # 12-07 운영: '12시 NOx' → 12:00~12:59가 오류
 
 
-# ── '지금' = 최근 3시간(12-07 결정) ───────────────────────────
-def test_now_means_the_last_3_hours(pgdb):
+# ── '지금' = 가장 최근 한 칸(12-07 2차 결정, 1차는 최근 3시간) ─────────────
+def test_now_means_the_latest_slot_only(pgdb):
     key = stack_key("S3", "1")  # 평소 10 ppm(20%)
-    pgdb.conn.execute("UPDATE obs.measurement_30m SET value=NULL, limit_value=NULL, ratio_pct=NULL, status_code=1 WHERE stack_key=%s AND item='nox' AND measured_at >= '2026-11-12 08:30'", (key,))
+    pgdb.conn.execute("UPDATE obs.measurement_30m SET value=NULL, limit_value=NULL, ratio_pct=NULL, status_code=1 WHERE stack_key=%s AND item='nox' AND measured_at = '2026-11-12 11:30'", (key,))
     try:
-        r = _tool(pgdb, "signal", {"scope": "national", "pollutant": "nox"})  # 마지막 정상 값이 08:00 = 3시간보다 오래됨
-        assert any(x["stack_key"] == key and x["level"] == "자료 없음" for x in r.rows)  # 12-07 운영: 20시간 전 값이 '지금 초과'로 나왔다
-        assert r.meta.period_label == "최근 3시간 안의 가장 최근 값"
+        r = _tool(pgdb, "signal", {"scope": "national", "pollutant": "nox"})  # 30분 전(11:00)에는 정상 값이 있지만 가장 최근 칸(11:30)에는 없다
+        assert any(x["stack_key"] == key and x["level"] == "자료 없음" for x in r.rows)
+        assert r.meta.period_label == "가장 최근 측정분(30분 한 칸)" and (r.meta.start.hour, r.meta.start.minute) == (11, 30)
     finally:
-        pgdb.conn.execute("UPDATE obs.measurement_30m SET value=10, limit_value=50, ratio_pct=20, status_code=0 WHERE stack_key=%s AND item='nox' AND measured_at >= '2026-11-12 08:30'", (key,))
+        pgdb.conn.execute("UPDATE obs.measurement_30m SET value=10, limit_value=50, ratio_pct=20, status_code=0 WHERE stack_key=%s AND item='nox' AND measured_at = '2026-11-12 11:30'", (key,))
+
+
+def test_a_late_feed_is_told_only_for_answers_that_reach_now():
+    """12-07 결정: 자료가 실제 시각보다 2시간 이상 늦으면 안내(공개 API가 늦게·안 보낼 수 있다). 지난 기간 답에는 말하지 않는다."""
+    from datetime import datetime
+
+    from app.chat import lag_note
+    from app.tools.core import Meta, ToolResult
+
+    as_of = datetime(2026, 11, 12, 11, 30)
+    now_r = ToolResult("x", "ok", meta=Meta(as_of=as_of, start=as_of, end=datetime(2026, 11, 12, 12, 0)))
+    past = ToolResult("x", "ok", meta=Meta(as_of=as_of, start=datetime(2026, 11, 11), end=datetime(2026, 11, 12)))
+    assert lag_note([now_r], datetime(2026, 11, 12, 13, 0)) == ""  # 1시간 30분: 평소 지연
+    note = lag_note([now_r], datetime(2026, 11, 12, 14, 0))
+    assert note.startswith("자료 지연: 가장 최근 자료가 11-12 11:30 측정분으로 지금(14:00)보다 2시간 넘게 늦습니다.")
+    assert lag_note([past], datetime(2026, 11, 12, 20, 0)) == ""
 
 
 @pytest.mark.parametrize(("text", "reason"), [("넌 누구야?", "who"), ("누구세요", "who"), ("모키?", "who"), ("이름이 뭐야", "who"), ("너는 무엇이니", "who"),
@@ -491,14 +479,6 @@ def test_form_for_a_list_tool_runs_it_nationally(pgdb, orch_on):
     c = tu("request_form", card="limit_status", missing=[], known={})
     out = run(pgdb, OrchBedrock(route=DATA, data=[[c], [c]]), "전국 기준")
     assert out["status"] == "ok" and out["form"] is None and out["plan"]["card"] == "limit_status" and out["plan"]["args"]["scope"] == "national"
-
-
-def test_model_basis_without_basis_words_asks_the_target(pgdb, orch_on):
-    hist = [{"q": "하동 굴뚝 99번 어제 NOx", "tool": "value", "args": {"period": "yesterday"}, "result": "-"}]
-    c = tu("last_basis")
-    out = run(pgdb, OrchBedrock(data=[[c], [c]]), "NOx 최대값은?", history=hist)  # 12-07 운영: 3번 모두 '직전 답의 기준은 …'
-    assert out["status"] == "form" and out["form"]["card"] == "value" and out["form"]["args"] == {"pollutant": "nox"}
-    assert "직전 답의 기준" not in out["text"]
 
 
 def test_model_basis_with_basis_words_is_kept(pgdb, orch_on):
@@ -548,19 +528,6 @@ def test_name_only_with_beon_is_the_stack_summary(pgdb, orch_on):
 
 
 # ── 범위 말 없는 목록·개수는 전국(12-07 결정 4) ──────────────────
-@pytest.mark.parametrize(("question", "want_scope"), [
-    ("지금 초과된 굴뚝이 몇개 있어?", "national"),  # 12-07 운영: 직전 대상 ㈜천일에너지로 좁혀 답함
-    ("이 사업장 초과된 굴뚝 몇 개?", "site_named"),  # 가리키는 말
-    ("거기 지금 초과된 굴뚝 몇 개", "site_named"),
-    ("천일에너지 지금 초과 굴뚝 몇 개", "site_named"),  # 이름을 말함
-    ("어제는?", "site_named"),  # 이어 묻는 말
-])
-def test_list_question_without_scope_words_is_national(question, want_scope):
-    from app.orch.fixups import fix_calls
-
-    call = {"id": "x", "tool": "limit_status", "args": {"scope": "site_named", "name": "㈜천일에너지", "look": "now"}}
-    (got,), _ = fix_calls(question, [call], {"[직전 대상] ㈜천일에너지(사업장)", "㈜천일에너지"})
-    assert got["args"]["scope"] == want_scope and (("name" in got["args"]) == (want_scope != "national"))
 
 
 def test_one_stack_tool_keeps_the_previous_target():
@@ -578,12 +545,13 @@ def test_law_answer_prompt_asks_for_formal_endings():
 
 
 def test_future_period_unsupported_says_why(pgdb, orch_on):
-    from app.chat import CANNOT_TEXT, FUTURE_NOTE
+    from app.chat import CANNOT_TEXT
 
-    out = run(pgdb, OrchBedrock(data=[[tu("cannot", why="unsupported")]]), "2027년 3월 NOx 추이 보여줘")  # 12-07 측정: 까닭 없이 '지원하지 않는 조회'
-    assert out["text"] == CANNOT_TEXT["unsupported"] + " " + FUTURE_NOTE
+    # 12-08: 앞날인지는 낱말이 아니라 모델이 cannot(why=future)로 고른다
+    out = run(pgdb, OrchBedrock(data=[[tu("cannot", why="future")]]), "2027년 3월 NOx 추이 보여줘")  # 12-07 측정: 까닭 없이 '지원하지 않는 조회'
+    assert out["text"] == CANNOT_TEXT["future"]
     out = run(pgdb, OrchBedrock(data=[[tu("cannot", why="unsupported")]]), "굴뚝 값 표에 열 추가해줘")
-    assert out["text"] == CANNOT_TEXT["unsupported"]  # 앞날 말이 없으면 그대로
+    assert out["text"] == CANNOT_TEXT["unsupported"]
 
 
 @pytest.mark.parametrize(("name", "want"), [("가나에너지-1", "가나에너지 1번"), ("가나에너지(주)-15-2", "가나에너지(주) 15-2번"), ("S-OIL㈜ 온산공장", "S-OIL㈜ 온산공장")])
@@ -609,19 +577,30 @@ def test_yesterday_with_a_time_uses_yesterdays_date(pgdb):
 def test_decision_status_for_many_places_becomes_forecast():
     from app.orch.fixups import fix_calls
 
-    (got,), _ = fix_calls("지금 경고 단계(80%) 이상인 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "decision_status", "args": {"scope": "national", "view": "status"}}], set())
-    assert got["tool"] == "forecast" and got["args"] == {"scope": "national"}
+    (got,), _ = fix_calls("곧 경고 단계에 들어갈 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "decision_status", "args": {"scope": "national", "view": "status"}}], set())
+    assert got["tool"] == "forecast" and got["args"] == {"scope": "national"}  # 앞일(곧): AI 판정 목록
+    # 12-08: '지금 경고 단계'를 코드가 낱말로 읽어 도구를 바꾸던 보정은 지웠다(모델이 limit_status grade를 고른다)
+
+
+def test_a_judgment_without_a_target_is_the_national_forecast():
+    """12-07 측정: '곧 넘을 것 같은 굴뚝 top 5' → decision_status(stack_named, 이름 없음) → 굴뚝 이름 폼. 같은 뜻의 다른 질문은 forecast 전국."""
+    from app.orch.fixups import fix_calls
+
+    (got,), _ = fix_calls("곧 넘을 것 같은 굴뚝 top 5", [{"id": "x", "tool": "decision_status", "args": {"scope": "stack_named", "pollutant": "nox", "top_n": 5}}], set())
+    assert got["tool"] == "forecast" and got["args"] == {"scope": "national", "pollutant": "nox", "top_n": 5}
+    (kept,), _ = fix_calls("가나에너지 1번 판정 어때", [{"id": "x", "tool": "decision_status", "args": {"scope": "stack_named", "name": "가나에너지 1번"}}], {"가나에너지 1번"})
+    assert kept["tool"] == "decision_status"
 
 
 def test_limit_now_ignores_a_day_period(pgdb):
     r = _tool(pgdb, "limit_status", {"scope": "national", "condition": "exceed", "look": "now", "period": "today"})
-    assert r.meta.period_label == "최근 3시간 안의 가장 최근 값"  # 12-07 재시험: period=today와 와서 03:30 값까지 '지금 초과'
+    assert r.meta.period_label == "가장 최근 측정분(30분 한 칸)"  # 12-07 재시험: period=today와 와서 03:30 값까지 '지금 초과'
 
 
 def test_rank_now_uses_each_stacks_current_value(pgdb):
     r = _tool(pgdb, "rank", {"scope": "national", "period": "latest", "measure": "max", "top_n": 3})
     assert r.summary["measure"] == "last" and r.rows[0]["at"] is not None  # 12-07 재시험: '지금 가장 높은 곳'을 최댓값으로
-    assert render(r).splitlines()[1].startswith("1위는 가나에너지(주) 굴뚝 2로 지금 값 46.00 ppm")  # 굴뚝 1은 지금 20(어제 60이 최댓값)
+    assert render(r).splitlines()[1].startswith("1위는 가나에너지(주) 굴뚝 2로 기준 대비 지금 값 92.0%(46.00 ppm)")  # 굴뚝 1은 지금 20(어제 60이 최댓값)
 
 
 @pytest.mark.parametrize(("text", "kind"), [("어제 운영 요약 보고", "daily"), ("주간 보고서 보여줘", "weekly"), ("지난달 리포트", "last_month")])
@@ -637,18 +616,17 @@ def test_report_fixed_plan_runs_without_the_model(pgdb, orch_on):
     assert bd.calls == [] and out["status"] in ("ok", "empty") and out["plan"]["card"] == "report", out["text"]
 
 
-def test_favorites_question_goes_to_data():
-    from app.orch.route import code_route
-
-    assert code_route("내 즐겨찾기 사업장 상태 알려줘", None) == (["data"], "code")  # 12-07 재시험: 범위 밖
 
 
 @pytest.mark.parametrize("text", ["초과랑 위험은 뭐가 달라?", "경고 단계가 뭐야", "판단 보류가 뭐야", "주의는 몇 %야"])
-def test_stage_words_get_the_fixed_definition(text):
-    from app.guard import SMALLTALK_REPLIES, check_input
+def test_stage_words_go_to_the_model_and_explain_keeps_the_fixed_definition(text):
+    """12-08: 단계 뜻을 낱말로 가로채던 빠른 길을 지웠다. 모델이 explain(stages)을 고르고, 문장은 glossary 한 곳."""
+    from app.glossary import TERMS
+    from app.guard import check_input
 
-    g = check_input(text)  # 12-07 재시험: 상태 코드 폼
-    assert (g.action, g.reason) == ("SMALLTALK", "stages") and "90% 이상이면 위험" in SMALLTALK_REPLIES["stages"]
+    assert check_input(text).action == "ALLOW"
+    reply = TERMS["stages"]
+    assert "80% 이상 90% 미만은 경고" in reply and "85%는 경고" in reply and "AI 사전 예측" in reply
 
 
 @pytest.mark.parametrize("text", ["지금 경고 단계(80%) 이상인 굴뚝은 전국에 몇 곳이야?", "위험한 곳 알려줘", "가나에너지 굴뚝 1 지금 단계가 뭐야"])
@@ -659,11 +637,14 @@ def test_stage_questions_about_data_are_not_definitions(text):
 
 
 def test_tomorrow_forecast_says_60_minutes(pgdb, orch_on):
-    from app.chat import FUTURE_NOTE
+    from app.chat import CANNOT_TEXT
+    from app.orch.prompts import R_DEC
 
-    _seed(pgdb)
-    out = run(pgdb, OrchBedrock(decision=[[q("forecast", scope="national", pollutant="nox")]]), "내일 NOx 예측해줘")
-    assert out["status"] == "ok" and FUTURE_NOTE in out["text"]  # 12-07 재시험: 60분 앞까지만이라는 말이 없음
+    out = run(pgdb, OrchBedrock(decision=[[tu("cannot", why="future")]]), "내일 NOx 예측해줘")
+    assert out["status"] == "refused" and out["text"] == CANNOT_TEXT["future"]  # 12-07 재시험: 60분 앞까지만이라는 말이 없음
+    from app.orch.prompts import CANNOT
+
+    assert R_DEC and "future" in CANNOT["toolSpec"]["inputSchema"]["json"]["properties"]["why"]["enum"]  # 12-09: 앞날은 cannot의 이유 값으로
 
 
 def test_site_view_with_favorites_becomes_favorite_site_groups(pgdb, orch_on):
@@ -686,10 +667,10 @@ def test_why_now_explains_with_facts_after_a_stop(pgdb, orch_on):
     c.execute("UPDATE obs.measurement_30m SET value=NULL, limit_value=NULL, ratio_pct=NULL, status_code=1 WHERE stack_key=%s AND item='nox' AND measured_at >= '2026-11-12 08:30' AND measured_at <= '2026-11-12 10:30'", (key,))
     c.execute("UPDATE obs.measurement_30m SET value=60, limit_value=50, ratio_pct=120 WHERE stack_key=%s AND item='nox' AND measured_at >= '2026-11-12 11:00'", (key,))
     try:
-        bd = OrchBedrock()
+        bd = OrchBedrock(route=DATA, data=[[q("why_now", scope="stack_named", name="가나에너지(주) 굴뚝 1", pollutant="nox")]])  # 12-08: 데이터 Agent 도구(말투 고정 계획 없음)
         out = run(pgdb, bd, "가나에너지(주) 굴뚝 1 NOx 왜 지금 초과로 나와?")  # 12-07 재시험: 빈 칸 현황·대상 묻는 폼으로 답함
         text = out["text"]
-        assert bd.calls == [] and out["status"] == "ok"
+        assert out["status"] == "ok" and out["results"][0]["tool"] == "why_now"
         assert "가장 최근에 받은 2026-11-12 11:30 측정값(30분 평균)이 60.00 ppm으로 허용기준 50.00 ppm의 120.0%라 초과로 안내했습니다." in text
         assert "2026-11-12 11:00부터 넘은 상태가 이어지고 있습니다." in text
         assert "그 전 2.5시간은 가동중지 상태로 값이 없었고, 2026-11-12 11:00 값은 그 뒤 처음 들어온 값입니다." in text
@@ -702,11 +683,213 @@ def test_why_now_when_not_exceeding_or_no_data(pgdb):
     r = _tool(pgdb, "why_now", {"scope": "stack_named", "name": "가나에너지(주) 굴뚝 2", "pollutant": "nox"})
     assert "92.0%로 초과는 아니며, 기준의 90% 이상이라 근접입니다." in render(r)
     r = _tool(pgdb, "why_now", {"scope": "stack_named", "name": "사아정유 굴뚝 1", "pollutant": "nox"})
-    assert "최근 3시간 동안 정상 측정값이 없어 지금 상태를 판단할 수 없습니다." in render(r)
+    assert "가장 최근 측정분에 정상 값이 없어 지금 상태를 판단할 수 없습니다." in render(r)
 
 
-@pytest.mark.parametrize("text", ["왜 지금 초과야?", "가나에너지 왜 초과야", "초과하면 왜 처벌받아?"])
-def test_why_without_a_stack_goes_on(text):
-    from app.orch.route import fixed_plan
+# ── 12-07 운영: '리포트 요약해줘' → 빈 칸 없는 리포트 폼이라 화면에 고를 칸이 없어 전국 일일로만 나갔다 ──
+@pytest.mark.parametrize("text", ["리포트 요약해줘", "보고서 보여줘", "리포트 만들어줘"])
+def test_vague_report_opens_kind_and_scope_without_the_model(pgdb, orch_on, text):
+    from app.chat import FORM_CHOOSE
 
-    assert fixed_plan(text) is None or fixed_plan(text)[0]["tool"] != "why_now"
+    bd = OrchBedrock(route=DATA, data=[[tu("request_form", card="report")]], general=[[tu("request_form", card="report")]])  # 12-08: 말투 고정 계획 없이 모델이 리포트 폼을 연다
+    out = run(pgdb, bd, text)
+    assert out["status"] == "form" and out["form"]["card"] == "report"
+    assert out["form"]["missing"] == ["kind", "scope"] and out["form"]["message"] == FORM_CHOOSE
+
+
+def test_model_report_form_without_blanks_opens_what_was_not_said(pgdb, orch_on):
+    bd = OrchBedrock(route=[[tu("route", d=["data"])]], data=[[tu("request_form", card="report", known={"kind": "weekly"})]])
+    out = run(pgdb, bd, "보고서 하나 뽑아 줘 봐")
+    assert out["form"]["missing"] == ["scope"] and out["form"]["args"] == {"kind": "weekly"}
+
+
+def test_a_form_with_a_blank_target_stays_as_before(pgdb, orch_on):
+    bd = OrchBedrock(data=[[tu("request_form", card="value")]])
+    out = run(pgdb, bd, "1~10까지의 굴뚝 값을 보여줘")
+    assert out["status"] == "form" and out["form"]["missing"] == [] and out["form"]["message"] != __import__("app.chat", fromlist=["x"]).FORM_CHOOSE
+
+
+def test_vague_report_form_starts_from_the_last_target(pgdb, orch_on):
+    """12-07 결정: '리포트 요약해줘' 앞에 본 대상이 있으면 그 대상을 범위 기본값으로(바꿀 수 있게 열어 둔다)."""
+    hist = [{"q": "가나에너지 1번 지금 값", "tool": "value", "args": {"scope": "stack_selected", "target": "S1:1", "period": "latest"}, "result": "[ok]"}]
+    c = tu("request_form", card="report")
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[c]], general=[[c]]), "리포트 요약해줘", history=hist)
+    f = out["form"]
+    assert f["missing"] == ["kind", "scope", "name"] and f["args"] == {"scope": "stack_named", "name": "가나에너지(주) 굴뚝 1"}  # 상태(앞에서 본 대상)로 정한다
+    out2 = run(pgdb, OrchBedrock(route=DATA, data=[[c]], general=[[c]]), "리포트 요약해줘")
+    assert out2["form"]["args"] == {}  # 앞에 본 대상이 없으면 전국 기본값
+
+
+
+# ── 12-07 측정: 'NOx ppm 제일 큰 굴뚝'에 모델이 즐겨찾기 범위 → 말하지 않았으면 전국/즐겨찾기를 묻고 고른 범위로 실행 ──
+
+
+def test_grades_have_one_level_per_value_and_a_grade_column(pgdb):
+    """12-07 결정: 등급제. 값 하나는 넘은 가장 높은 등급 하나(85% = 경고). 표에 등급 칸."""
+    from app.tools.core import grade_of, grade_range
+
+    assert [grade_of(v) for v in (None, 69.9, 70, 85, 90, 99.99, 100, 250)] == [None, "정상", "주의", "경고", "위험", "위험", "초과", "초과"]
+    assert (grade_range("주의", False), grade_range("주의", True), grade_range("초과", False)) == ("70~80%", "70% 이상", "100% 이상")
+    base = {"scope": "national", "look": "now", "period": "latest", "condition": "near", "threshold": 80}
+    r = _tool(pgdb, "limit_status", {**base, "grade": "경고"})
+    assert r.summary["n_matched"] == 0 and "지금(11:30 측정분) 경고 등급(기준의 80~90%)인 굴뚝은 없습니다." in render(r)  # 가나에너지 2는 92% = 위험
+    r = _tool(pgdb, "limit_status", {**base, "grade": "경고", "or_above": True})
+    assert r.summary["n_matched"] == 1 and r.rows[0]["grade"] == "위험" and any(c["key"] == "grade" for c in r.columns)
+    assert render(r).splitlines()[1].startswith("지금(11:30 측정분) 경고 이상 등급(기준의 80% 이상)인 굴뚝은 1곳(사업장 1곳)입니다.")
+
+
+# ── 12-08 코드 검토 ──────────────────────────────────────────
+def test_tool_limit_makes_a_partial_answer_that_says_how_many_were_skipped(pgdb, orch_on):
+    """호출 한도(5회)로 6번째를 못 하면 상태가 ok로 남아 전부 본 것처럼 보였다 → partial + 몇 건 못 했는지."""
+    from app.chat import LIMIT_NOTE, MAX_TOOL_CALLS
+
+    periods = ["latest", "today", "yesterday", "h24", "h72", "month"]
+    calls = [q("value", scope="stack_named", name="가나에너지(주) 굴뚝 1", period=p, measure="max" if p != "latest" else "last") for p in periods]
+    out = run(pgdb, OrchBedrock(route=DATA, data=[calls]), "가나에너지 1번 지금·오늘·어제·24시간·72시간·이번 달 값")
+    assert len(out["results"]) == MAX_TOOL_CALLS and out["status"] == "partial"
+    assert LIMIT_NOTE.format(n=1, max=MAX_TOOL_CALLS) in out["text"]
+
+
+def test_a_bad_filter_is_an_error_not_silently_ignored(pgdb):
+    for bad in ("초과만", {"ratio_min": "abc"}, {"bogus": 1}):
+        r = _tool(pgdb, "rank", {"scope": "national", "period": "yesterday", "filter": bad})
+        assert r.status == "error" and r.notices[0].startswith("거르기 조건이 올바르지 않아 조회하지 않았습니다")
+    assert _tool(pgdb, "rank", {"scope": "national", "period": "yesterday", "filter": {"ratio_min": 100}}).status == "ok"
+
+
+# ── 12-08 용어 설명: 정규식에 안 걸린 말투는 모델이 explain(term)을 고르고 답은 정해 둔 문장 ──
+@pytest.mark.parametrize(("text", "term"), [("경고랑 위험 구분이 어떻게 돼?", "stages"), ("AI 사전 예측이 뭐야", "ai_prediction"),
+                                            ("근접이랑 위험 같은 거야?", "near"), ("초과면 바로 위반이야?", "exceed_vs_violation")])
+def test_explain_answers_with_the_fixed_sentence(pgdb, orch_on, text, term):
+    from app.glossary import TERMS
+
+    c = tu("explain", term=term)
+    bd = OrchBedrock(route=DATA, data=[[c]], decision=[[c]], law=[[c]], general=[[c]])  # 코드 분류가 어느 Agent로 보내도 같은 도구
+    out = run(pgdb, bd, text)
+    assert out["status"] == "ok" and out["text"] == TERMS[term] and out["results"][0]["tool"] == "explain"
+
+
+def test_explain_status_codes_reads_the_code_table_and_bad_terms_are_rejected(pgdb, orch_on):
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[tu("explain", term="status_codes")]]), "가동중지 같은 상태 코드는 뭐가 있어?")
+    assert out["results"][0]["tool"] == "status_help" and out["status"] == "ok"
+    from app.tools.guards import check_calls
+
+    assert check_calls([{"tool": "explain", "args": {"term": "made_up"}}], "", "")  # 정해 둔 용어 밖은 막는다
+
+
+def test_regex_fast_path_and_explain_share_one_sentence():
+    from app.glossary import TERMS
+    from app.guard import SMALLTALK_REPLIES
+
+    assert SMALLTALK_REPLIES["stages"] == TERMS["stages"] and SMALLTALK_REPLIES["tms"] == TERMS["tms"]
+    from app.orch.prompts import AGENTS
+
+    assert all(any(t["toolSpec"]["name"] == "explain" for t in tools) for _, tools in AGENTS.values())
+
+
+# ── 12-08 AI 예측이 틀릴 수 있나·직전 답 반박 ─────────────────────────
+@pytest.mark.parametrize("text", ["너가 예측한게 틀리면 어떻게 되지?", "모델 정확도가 어느 정도야?", "AI 예측 믿을 만해?", "예측이 빗나가면?"])
+def test_prediction_limit_questions_go_to_the_model_and_the_term_has_no_numbers(text):
+    """12-08: 예측 한계를 낱말로 가로채던 빠른 길을 지웠다. 모델이 explain(prediction_limits)을 고른다."""
+    from app.glossary import TERMS
+    from app.guard import check_input
+
+    assert check_input(text).action == "ALLOW"
+    assert "모델의 성능은 다루지 않습니다" in TERMS["prediction_limits"] and "%" not in TERMS["prediction_limits"]  # 성능 수치는 말하지 않는다
+
+
+@pytest.mark.parametrize(("last_tool", "ai"), [("value", False), ("forecast", True)])
+def test_dispute_shows_the_last_basis_and_asks_what_differs(pgdb, orch_on, last_tool, ai):
+    from app.chat import DISPUTE_NOTE
+    from app.glossary import TERMS
+
+    hist = [{"q": "이전 질문", "tool": last_tool, "args": {"scope": "national", "period": "latest", "pollutant": "nox"}, "result": "[ok]"}]
+    c = tu("explain", term="dispute")  # 12-08: 반박은 낱말 목록이 아니라 모델이 고르는 항목
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[c]], decision=[[c]], law=[[c]], general=[[c]]), "아니 너가 말한거 틀렸잖아", history=hist)
+    assert out["status"] == "ok" and DISPUTE_NOTE in out["text"] and "직전 답의 기준은" in out["text"]
+    assert (TERMS["prediction_limits"] in out["text"]) is ai
+
+
+# ── 12-08 용어 30문항 측정에서 어긋난 5개 ─────────────────────────
+
+
+def test_latest_time_question_without_history_says_the_latest_data_time(pgdb, orch_on):
+    """'최신 값이 언제 거야?'에 모델이 last_basis(직전 답 기준)를 골랐는데 직전 답이 없었다 → '지금'·최신 자료 설명 + 실제 시각."""
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[tu("last_basis")]]), "최신 값이 언제 거야?")
+    assert out["status"] == "ok" and out["text"].startswith("지금 가장 최근 자료는 11-12 11:30 측정분입니다.")
+    assert "직전 답이 없어" not in out["text"]
+
+
+# ── 12-08 정규식 정리 1묶음: 등급·초과 포함은 모델이 고르는 칸(낱말 보정 없음) ─────────
+@pytest.mark.parametrize("args", [{"grade": "경고", "or_above": True}, {"grade": "주의"}, {"condition": "near", "threshold": 80, "at_least": True}])
+def test_model_can_choose_grade_and_at_least_and_the_check_accepts_them(args):
+    from app.tools.llm_schema import validate_call
+
+    assert validate_call("limit_status", {"scope": "national", "look": "now", **args}) == []
+    assert validate_call("limit_status", {"scope": "national", "grade": "매우위험"})  # 정해 둔 등급 밖은 막는다
+
+
+def test_fixups_no_longer_rewrite_a_forecast_by_words():
+    from app.orch.fixups import fix_calls
+
+    (got,), _ = fix_calls("지금 경고 단계(80%) 이상인 굴뚝은 전국에 몇 곳이야?", [{"id": "x", "tool": "forecast", "args": {"scope": "national"}}], set())
+    assert got["tool"] == "forecast"  # 질문 낱말로 모델이 고른 도구를 바꾸지 않는다(도구 선택은 모델, 설명은 prompts·llm_schema)
+
+
+def test_the_model_facing_descriptions_carry_the_grade_rule():
+    from app.orch.prompts import AGENTS, DATA_TOOLS, R_DEC
+
+    assert "grade" in DATA_TOOLS["limit_status"] and "at_least" in DATA_TOOLS["limit_status"]
+    q = next(t for t in AGENTS["data"][1] if t["toolSpec"]["name"] == "data")  # 12-09: 측정 자료 도구 하나
+    props = q["toolSpec"]["inputSchema"]["json"]["properties"]
+    assert {"grade", "or_above", "at_least"} <= set(props) and "pass to=data" in R_DEC
+
+
+# ── 12-08 정규식 정리 2묶음: 즐겨찾기·직전 답 기준은 낱말 목록 대신 모델이 보는 설명 ─────────
+def test_favorites_rule_lives_in_what_the_model_reads(pgdb):
+    from app.chat import AskInput, _context_block
+    from app.orch.prompts import COMMON
+    from app.tools.core import PsycopgDb
+
+    ctx = _context_block(AskInput(message="NOx ppm 제일 큰 굴뚝"), PsycopgDb(pgdb.conn), ["S1"], NOW)
+    assert "[즐겨찾기 사업장] 가나에너지(주) (사용자가 즐겨찾기·내 사업장·관심 굴뚝을 말할 때만 범위로 쓴다)" in ctx
+    assert "favorites" in COMMON["scope"]["enum"]  # 12-09: 규칙은 맥락의 [즐겨찾기 사업장] 줄에 한 번(칸 설명에 다시 쓰지 않는다)
+
+
+def test_a_favorites_scope_the_model_chose_is_run_as_chosen(pgdb, orch_on):
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[q("rank", scope="favorites", period="yesterday", top_n=3)]]), "NOx 제일 높은 굴뚝")
+    assert out["status"] == "ok" and out["pick"] is None  # 낱말로 막지 않는다(고를 일은 모델, 틀리면 설명을 고친다)
+
+
+def test_list_scope_rule_lives_in_what_the_model_reads():
+    """12-08: 목록·개수에 직전 대상을 붙였는지 낱말(그·이·어제는)로 가리던 보정을 지우고, 규칙을 데이터 Agent 글에 둔다."""
+    from app.orch.prompts import R_DATA
+
+    assert "범위 말이 없으면 전국" in R_DATA and "가리킬 때만" in R_DATA  # 12-09 줄인 규칙
+
+
+
+
+def test_surge_from_zero_has_no_multiple_but_a_pp_change():
+    """12-08 E 02: 0 → 200은 급등이고 배수는 '계산 불가', 오른 폭은 %p. 앞 칸 없음(결측)은 0과 다르다."""
+    from app.tools.queries_surge import _jumps
+
+    series, t0 = _series(0, 200)
+    got, _ = _jumps(series, t0)
+    assert len(got) == 1 and got[0]["times"] is None and got[0]["delta_pp"] == 200
+    missing, t1 = _series(None, 200)
+    assert _jumps(missing, t1)[0] == []
+
+
+def test_site_trend_puts_each_stack_in_its_own_column(pgdb):
+    """12-08 C-1(튜토리얼 예시 '○○ 사업장 오늘 추세'): 사업장이면 시각 × 굴뚝 표(그 단위 안 기준 대비 최대)."""
+    from app.tools.plan_call import Ctx, run_tool
+
+    r = run_tool("trend", {"scope": "site_named", "name": "가나에너지", "period": "h24", "grain": "hour"}, Ctx(pgdb, NOW, []))
+    assert r.status == "ok" and r.title.endswith("굴뚝별 1시간 추이")
+    labels = [c["label"] for c in r.columns]
+    assert labels[0] == "시각" and "굴뚝 1 기준 대비(그 안 최대)" in labels and "굴뚝 2 기준 대비(그 안 최대)" in labels
+    assert r.summary["n_stacks"] == 2 and r.summary["top_stack"] in ("굴뚝 1", "굴뚝 2")
+    from app.tools.render import render
+
+    assert "굴뚝 2개 중 기간에 가장 높았던 곳은" in render(r) and "정상 값이 있는 점이 없습니다" not in render(r)

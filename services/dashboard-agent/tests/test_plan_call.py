@@ -112,10 +112,12 @@ class TestCards:
 
     def test_rank_defaults(self, pgdb):
         r = run(pgdb, "rank", {"scope": "national", "pollutant": "nox", "period": "yesterday", "measure": "max", "direction": "high", "top_n": 2})
-        assert [x["score"] for x in r.rows] == [60.0, 46.0]
+        assert [(x["score"], x["ppm"]) for x in r.rows] == [(120.0, 60.0), (92.0, 46.0)] and r.summary["metric"] == "ratio"  # 기본은 기준 대비 %(12-07)
+        v = run(pgdb, "rank", {"scope": "national", "pollutant": "nox", "period": "yesterday", "measure": "max", "direction": "high", "top_n": 2, "metric": "value"})
+        assert [x["score"] for x in v.rows] == [60.0, 46.0] and "ppm" not in v.rows[0]
 
     def test_date_period(self, pgdb):
-        r = run(pgdb, "rank", {"scope": "national", "pollutant": "nox", "period": "date", "date": "2026-11-10", "measure": "max", "direction": "high", "top_n": 1})
+        r = run(pgdb, "rank", {"scope": "national", "pollutant": "nox", "period": "date", "date": "2026-11-10", "measure": "max", "direction": "high", "top_n": 1, "metric": "value"})
         assert r.status == "ok" and r.meta.period_label == "2026-11-10(화) 하루" and r.rows[0]["score"] == 150.0
 
     def test_date_period_without_date_is_a_clear_error(self, pgdb):
@@ -198,7 +200,7 @@ class TestRender:
 
     def test_list_sentences(self, pgdb):
         base = {"scope": "national", "pollutant": "nox", "period": "yesterday"}
-        assert "허용기준을 넘은 굴뚝은 1곳입니다. (정상 값이 있던 굴뚝 3곳 중)" in render(run(pgdb, "attention", {**base, "condition": "exceed"}))
+        assert "허용기준을 넘은 굴뚝은 1곳(사업장 1곳)입니다. (정상 값이 있던 굴뚝 3곳 중)" in render(run(pgdb, "attention", {**base, "condition": "exceed"}))
         none = render(run(pgdb, "attention", {"scope": "national", "pollutant": "sox", "period": "yesterday", "condition": "exceed"}))
         assert "굴뚝은 없습니다. (정상 값이 있던 굴뚝 3곳 중)" in none
 
@@ -460,8 +462,11 @@ def test_daily_report_numbers_are_made_by_code_and_missing_is_not_zero(pgdb):
     assert (nox["rate_prev"], nox["rate_now"], nox["max_prev"], nox["max_now"], nox["exceed_prev"], nox["exceed_now"]) == (80.0, 57.9, 150.0, 60.0, 1, 2)  # 11-10 대비
     first, second, last = r.rows[0], r.rows[1], r.rows[-1]
     assert first["subject"] == "가나에너지(주) 굴뚝 1" and (first["nox_max"], first["nox_mean"], first["nox_limit"], first["nox_rate"], first["nox_exceed"], first["nox_gap_min"]) == (60.0, 21.74, 50.0, 89.6, 2, 150)
-    assert second["subject"].startswith("다라화학") and second["nox_max"] is None and second["nox_rate"] == 0.0  # 값이 없는 칸은 0이 아니라 None
-    assert last["subject"].startswith("사아정유") and last["nox_max"] is None and last["nox_rate"] is None and last["nox_gap_min"] is None  # 행이 아예 없던 굴뚝
+    # 12-09: 초과 다음은 기간 최고 기준 대비 % 순(92% 굴뚝 2가 하루 종일 미수신보다 앞), 값이 하나도 없는 굴뚝은 맨 아래 한 줄로 묶는다
+    assert second["subject"] == "가나에너지(주) 굴뚝 2" and second["nox_max"] == 46.0
+    assert last["subject"] == "값 없는 굴뚝 2곳(대표 다라화학㈜ 굴뚝 1)" and last["no_data"] == 2  # 대표 = 덜 빈 곳(미수신 행이라도 들어온 다라화학, 행이 아예 없는 사아정유보다 앞)
+    assert last["no_data_members"] == ["다라화학㈜ 굴뚝 1", "사아정유 굴뚝 1"] and last["nox_max"] is None and last["nox_rate"] == 0.0  # 값이 없는 칸은 0이 아니라 None
+    assert len(r.rows) == 4 and len(r.summary["csv_rows"]) == 5  # 표는 묶은 줄, CSV는 굴뚝마다 한 줄
 
 
 def test_report_text_carries_the_basis_the_delay_note_and_the_disclaimer(pgdb):
@@ -563,7 +568,7 @@ def test_short_report_is_a_conclusion_three_checks_and_what_you_will_get(pgdb):
     assert len(lines) == 6 and lines[0] == "전국 운영 요약 리포트"
     assert lines[1] == "2026-11-11(수) 하루 전국 굴뚝 5곳: 기준 초과 1곳(가나에너지(주) 굴뚝 1), 정상 값이 없던 곳 2곳(다라화학㈜ 굴뚝 1, 사아정유 굴뚝 1)."
     assert lines[2].startswith("· 수신률") and lines[3].startswith("· 최고값") and lines[4] == "· 값이 가장 오래 빈 곳 다라화학㈜ 굴뚝 1 24시간"
-    assert lines[5].startswith("받을 내용: CSV 굴뚝 5곳 × 15열 · PDF 2장") and "참고용(법적 효력 없음)" in lines[5] and "약 70분 지연" in lines[5]
+    assert lines[5].startswith("받을 내용: CSV 굴뚝 5곳 × 78열(표에는 값 없는 굴뚝 2곳을 한 줄로) · PDF 2장") and "참고용(법적 효력 없음)" in lines[5] and "약 70분 지연" in lines[5]
     assert "가나에너지(주) 굴뚝 1" in render(r)[:300]  # 직전 대화로 넘어가는 앞 300자 안에 초과 굴뚝 이름이 있다
     details = render_details(r)
     assert any("정상 수신률은 NOx 57.9%, SOx 60.0%" in x for x in details) and "참고용이며 법적 효력이 없습니다." in details
@@ -787,7 +792,7 @@ def test_series_for_the_top_ten_stacks_with_missing_slots_as_none(pgdb):
     assert by["02:30"]["value"] is None and by["02:30"]["status"] == 5  # 점검: 값 없음(0이 아니다)
     assert by["04:30"]["value"] is None and by["04:30"]["status"] is None  # 행 자체가 없는 칸
     nat = run(pgdb, "report", {"scope": "national", "kind": "date", "date": "2026-11-11"})
-    assert [s["subject"] for s in nat.summary["series"]] == [x["subject"] for x in nat.rows[:10]]  # 표와 같은 순서의 상위 10곳
+    assert [s["subject"] for s in nat.summary["series"]] == [x["subject"] for x in nat.rows[:10] if not x.get("no_data")]  # 표와 같은 순서의 상위 10곳(값 없는 굴뚝은 그래프 없음, 12-09)
 
 
 def test_series_is_left_out_for_periods_longer_than_three_days(pgdb):

@@ -153,7 +153,7 @@ def list_by_condition(
     base = [item, period.start, period.end, *sp]
     latest = period.id == "latest"
     if latest:
-        # '지금': 굴뚝마다 기간(최근 3시간, core.LATEST_HOURS) 안의 가장 최근 정상 값 하나로 가른다(signal·화면 첫 카드 숫자와 같은 정의).
+        # '지금': 굴뚝마다 기간(가장 최근 한 칸, core.LATEST_LABEL) 안의 정상 값 하나로 가른다(signal·화면 첫 카드 숫자와 같은 정의).
         # 기간 중 한 번이라도 넘은 곳은 '오늘'·'최근 24시간' 같은 기간으로 본다(아래 max 갈래).
         cond = "lv.ratio_pct >= %s" + (" AND lv.ratio_pct < %s" if high is not None else "")
         cond_params = [low] + ([high] if high is not None else [])
@@ -190,7 +190,8 @@ def list_by_condition(
         params = [low, low, low, *base, *having_params]
         order = "ORDER BY max_ratio DESC, stack_key"
     rows = db.query(f"SELECT * FROM ({inner}) x {order} LIMIT %s", [*params, limit + 1])
-    n_matched = int(db.query(f"SELECT count(*) AS n FROM ({inner}) x", params)[0]["n"])  # 잘라 보여도 전체 몇 곳인지 말한다
+    cnt = db.query(f"SELECT count(*) AS n, count(DISTINCT site_id) AS n_sites FROM ({inner}) x", params)[0]  # 잘라 보여도 전체 몇 곳인지 말한다
+    n_matched, n_sites = int(cnt["n"]), int(cnt["n_sites"])  # 굴뚝 수와 사업장 수를 함께(12-07: 화면 카드는 사업장 단위로 센다)
     n_rep = db.query(
         f"SELECT count(DISTINCT s.stack_key) AS n {FROM_VALID} WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where}",
         base,
@@ -229,7 +230,7 @@ def list_by_condition(
     status = "empty" if int(n_rep) == 0 else "ok"
     r = ToolResult(
         "list_by_condition", status, f"{scope.label} {ITEM_LABEL[item]} {'허용기준 초과' if condition == 'exceed' else f'기준 {int(low)}% 이상 근접'} 굴뚝",
-        columns, out_rows, {"condition": condition, "threshold": low, "n_listed": len(out_rows), "n_matched": n_matched, "n_reporting": int(n_rep), "limited": limited, "limit": limit,
+        columns, out_rows, {"condition": condition, "threshold": low, "n_listed": len(out_rows), "n_matched": n_matched, "n_sites": n_sites, "n_reporting": int(n_rep), "limited": limited, "limit": limit,
          "basis": "latest" if latest else "max"}, meta,
     )
     if status == "empty":
@@ -255,7 +256,7 @@ def rank_stacks(
             f"""
             WITH lastv AS (
               SELECT DISTINCT ON (s.stack_key) s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu,
-                     {METRICS[metric]} AS score, v.limit_value, v.is_extreme, v.measured_at
+                     {METRICS[metric]} AS score, v.value AS ppm, v.limit_value, v.is_extreme, v.measured_at
               {FROM_VALID}
               WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where} AND {METRICS[metric]} IS NOT NULL
               ORDER BY s.stack_key, v.measured_at DESC
@@ -270,7 +271,7 @@ def rank_stacks(
     rows = db.query(
         f"""
         SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu,
-               {agg} AS score, count(*) AS n_used, max(v.limit_value) AS limit_value, count(*) FILTER (WHERE v.is_extreme) AS n_extreme
+               {agg} AS score, {MEASURES[measure]}(v.value) AS ppm, count(*) AS n_used, max(v.limit_value) AS limit_value, count(*) FILTER (WHERE v.is_extreme) AS n_extreme
         {FROM_VALID}
         WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where} AND {METRICS[metric]} IS NOT NULL
         GROUP BY s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu
@@ -293,6 +294,7 @@ def _rank_result(rows: list[dict], scope: Scope, item: str, period: Period, meas
             "stack_key": r["stack_key"],
             "region": " ".join(x for x in (r["region_sido"], r["region_sigungu"]) if x),
             "score": _round(r["score"], 1 if metric == "ratio" else 2),
+            **({"ppm": _round(r["ppm"])} if metric == "ratio" else {}),  # 기준 대비 % 순에도 측정값을 함께(12-07)
             "n_used": int(r["n_used"]),
             "limit_value": _round(r["limit_value"]),
             "extreme": int(r["n_extreme"]) > 0,
@@ -305,7 +307,7 @@ def _rank_result(rows: list[dict], scope: Scope, item: str, period: Period, meas
     res = ToolResult(
         "rank_stacks", "ok" if out else "empty",
         f"{scope.label} {ITEM_LABEL[item]} {what}{word} {'높은' if direction == 'high' else '낮은'} 순서",
-        [col("rank", "순위"), col("subject", "굴뚝"), col("score", f"{what}{word}", unit),
+        [col("rank", "순위"), col("subject", "굴뚝"), col("score", f"{what}{word}", unit), *([col("ppm", f"{word} 측정값", "ppm")] if metric == "ratio" else []),
          *([col("at", "측정 시각")] if measure == "last" else [col("n_used", "사용 건수")]), col("limit_value", "허용기준", "ppm"), col("extreme", "극단값")],
         out, {"measure": measure, "metric": metric, "direction": direction, "top_n": top_n, "unit": unit}, meta,
     )
@@ -787,10 +789,51 @@ def reception(db: Db, scope: Scope, item: str, period: Period, view: str, as_of:
 GRAINS = {"slot": None, "hour": "hour", "day": "day"}
 
 
+SITE_TREND_MAX = 10  # 사업장 추이에 넣는 굴뚝 수(기간 중 최고 비율 높은 순)
+
+
+def site_trend(db: Db, scope: Scope, item: str, period: Period, grain: str, as_of: datetime | None) -> ToolResult:
+    """사업장 하나의 굴뚝별 추이(12-08 C-1, 튜토리얼 예시 '○○ 사업장 오늘 추세'): 시각 × 굴뚝 표, 칸은 그 단위 안 기준 대비 % 최대."""
+    unit = GRAINS[grain]
+    stacks = db.query("SELECT s.stack_key, s.stack_code FROM ref.v_stack s WHERE s.site_id = %s ORDER BY s.stack_code", [scope.site_ids[0]])
+    keys = [x["stack_key"] for x in stacks]
+    bucket = "v.measured_at" if unit is None else f"date_trunc('{unit}', v.measured_at)"  # 허용 목록 값만 SQL에 들어간다
+    pts = db.query(
+        f"""SELECT v.stack_key, {bucket} AS t, max(v.ratio_pct) AS ratio FROM obs.v_valid_measurement v
+            WHERE v.stack_key = ANY(%s) AND v.item = %s AND v.measured_at >= %s AND v.measured_at < %s GROUP BY 1, 2 ORDER BY 2""",
+        [keys, item, period.start, period.end],
+    ) if keys else []
+    peak: dict[str, float] = {}
+    for r in pts:
+        if r["ratio"] is not None:
+            peak[r["stack_key"]] = max(peak.get(r["stack_key"], 0.0), float(r["ratio"]))
+    code = {x["stack_key"]: x["stack_code"] for x in stacks}
+    shown = sorted(peak, key=lambda k: -peak[k])[:SITE_TREND_MAX]
+    by_t: dict[datetime, dict] = {}
+    for r in pts:
+        if r["stack_key"] in shown:
+            by_t.setdefault(r["t"], {"t": r["t"]})[f"s_{code[r['stack_key']]}"] = _round(r["ratio"], 1)
+    rows = [by_t[t] for t in sorted(by_t)]
+    ordered = sorted(shown, key=lambda k: str(code[k]))
+    names = {"slot": "30분", "hour": "1시간", "day": "하루"}
+    cols = [col("t", "시각"), *[col(f"s_{code[k]}", f"굴뚝 {code[k]} 기준 대비" + ("" if grain == "slot" else "(그 안 최대)"), "%") for k in ordered]]
+    top = max(shown, key=lambda k: peak[k]) if shown else None
+    summary = {"grain": grain, "n_points": len(rows), "n_stacks": len(stacks), "n_listed": len(shown),
+               "max_ratio_pct": _round(peak[top], 1) if top else None, "top_stack": f"굴뚝 {code[top]}" if top else None}
+    res = ToolResult("trend", "ok" if rows else "empty", f"{scope.label} {ITEM_LABEL[item]} 굴뚝별 {names[grain]} 추이", cols, rows, summary, _meta(item, period, as_of))
+    if not rows:
+        res.notices.append("이 기간에는 그릴 관측이 없습니다.")
+    elif len(peak) > SITE_TREND_MAX:
+        res.notices.append(f"굴뚝 {len(peak)}개 중 기간 중 비율이 높은 {SITE_TREND_MAX}개만 넣었습니다.")
+    return res
+
+
 def trend(db: Db, scope: Scope, item: str, period: Period, grain: str, as_of: datetime | None) -> ToolResult:
     _check_item(item)
+    if scope.kind == "site" and scope.site_ids and grain in GRAINS:  # 사업장: 굴뚝별 추이(12-08 C-1)
+        return site_trend(db, scope, item, period, grain, as_of)
     if scope.kind != "stack" or grain not in GRAINS:
-        raise ValueError("굴뚝 하나와 단위를 정해야 합니다.")
+        raise ValueError("굴뚝 하나(또는 사업장 하나)와 단위를 정해야 합니다.")
     p = [scope.stack_key, item, period.start, period.end]
     if GRAINS[grain] is None:
         pts = db.query(

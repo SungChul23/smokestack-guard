@@ -337,13 +337,42 @@ class ReportAiRequest(BaseModel):
     target: str | None = None
     period_label: str | None = None
     as_of: str | None = None
+    in_progress: bool | None = None  # 진행 중인 기간인가(12-09): 끝난 기간이면 AI 예측을 넣지 않고 요약을 기준 시각과 상관없이 저장해 다시 쓴다
+    period_start: str | None = None  # 리포트 기간 [시작, 끝) ISO(12-07): 있으면 서버가 흐름·끊김·직전 비교를 계산해 요약 재료에 넣는다
+    period_end: str | None = None
     reception: dict = {}
     change: dict = {}
     rows: list[dict] = []
+    items: list[dict] = []  # 표에 넣은 물질 [{id, label, unit}](12-09: 7종 중 2종). 비우면 NOx·SOx
+    other_items: dict = {}  # 표에 넣지 않은 물질 요약(sections.other_items). 기본 요약 줄과 AI 요약 재료
 
 
 def _model_id() -> str:
     return "local-bridge" if os.environ.get("AGENT_LOCAL_BRIDGE_DIR") else (os.environ.get("AGENT_MODEL_ID") or "global.anthropic.claude-haiku-4-5-20251001-v1:0")
+
+
+class ContinueRequest(BaseModel):
+    """번호 폼을 채운 뒤 이어 실행(12-09, app/parts.py): 폼마다 카드 계획, 그 폼을 기다리던 단계(질문 답의 pending 그대로)."""
+
+    filled: list[dict] = []  # [{part, plan: {card, args}}]
+    pending: list[dict] = []  # [{part, tool, args, from_part}]
+
+
+@app.post("/agent/continue")
+def continue_parts(req: ContinueRequest, user: CurrentUser, conn: Annotated[object, Depends(get_conn)], docs: Annotated[object, Depends(get_docs)]) -> dict:
+    """모델을 부르지 않는다: 폼 계획은 카드 실행과 같은 검사(card_runner), 기다리던 단계는 도구 실행(plan_call)."""
+    from app.guardrail import get_guardrail
+    from app.parts import continue_parts as cont
+    from app.tools.card_runner import run_card as run
+    from app.tools.core import PsycopgDb
+    from app.tools.plan_call import TOOLS, Ctx, run_tool
+    from app.tools.render import render
+
+    db = PsycopgDb(conn)
+    ctx = Ctx(db, _now_kst(), _favorites(db, user))
+    pending = [w for w in req.pending if str(w.get("tool")) in TOOLS][:10]  # 화면이 보낸 단계: 아는 도구만, 몇 개까지만(검사는 run_tool이 한다)
+    return cont(req.filled[:10], pending, run_plan=lambda plan: run(plan, ctx=lambda: ctx, docs=docs, guardrail=get_guardrail)[0],
+                run_tool=lambda tool, args: run_tool(tool, args, ctx), render_fn=render)
 
 
 @app.post("/agent/report/ai")
@@ -364,7 +393,7 @@ def report_ai(req: ReportAiRequest, user: CurrentUser, conn: Annotated[object, D
     out = summarize(req.model_dump(), PsycopgDb(conn), bedrock, _model_id(), _now_kst())
     tok = out.get("_tokens") or {}
     emit("agent_report_ai", sub=sub, status=out["status"], error=out.get("error") or None, n_stacks=len(req.rows), facts_chars=out.get("_facts_chars"),
-         tokens_in=tok.get("in"), tokens_out=tok.get("out"), cost_usd_est=cost_usd_est(tok.get("in", 0), tok.get("out", 0)), bad_numbers=out.get("_bad"),
+         tokens_in=tok.get("in"), tokens_out=tok.get("out"), cost_usd_est=cost_usd_est(tok.get("in", 0), tok.get("out", 0)), bad_numbers=out.get("_bad"), cached=bool(out.get("cached")),
          ms=int((time.perf_counter() - t0) * 1000))
     return {k: v for k, v in out.items() if not k.startswith("_")}
 

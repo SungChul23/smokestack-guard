@@ -23,6 +23,7 @@ from app.tools import report as rp
 from app.tools import report_range as rr
 from app.tools import report_snapshot as rs
 from app.tools.core import (
+    ALL_ITEMS,
     ITEM_LABEL,
     ITEMS,
     SLOT,
@@ -40,7 +41,7 @@ from app.tools.core import (
     stack_key_of,
 )
 
-SCOPE_KEYS = {"scope", "target", "name", "region"}
+SCOPE_KEYS = {"scope", "target", "name", "region", "ids"}  # ids: 앞 단계 결과의 사업장·굴뚝(코드가 넣는다, 12-09)
 
 
 @dataclass
@@ -105,6 +106,12 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
     """want: stack(굴뚝 하나가 꼭 필요) | site(사업장 하나) | any(전국·지역·즐겨찾기 포함)"""
     kind = str(args.get("scope") or "")
     db = ctx.db
+    ids = args.get("ids")
+    if isinstance(ids, dict) and (ids.get("sites") or ids.get("stacks")):  # 앞 단계 결과 전체를 대상으로(12-09: 모아서 → 다음 도구)
+        label = str(ids.get("label") or "앞 결과")
+        if ids.get("sites"):
+            return Scope("sites", label, site_ids=[str(x) for x in ids["sites"]])
+        return Scope("stacks", label, stack_keys=[str(x) for x in ids["stacks"]])
     target = args.get("target")
     if kind in ("stack_selected", "stack_named", "site_selected", "site_named", "") and target:
         # 화면이 고른 대상, 또는 카드로 후보 중 하나를 고른 뒤 다시 보낸 대상(식별자)
@@ -259,7 +266,7 @@ def _stack_of_site(db: Db, tool: str, site_id: str, name: str, code: str | None,
 def _item(args: dict) -> str:
     item = str(args.get("pollutant") or "nox")
     if item not in ITEMS:
-        raise PlanError(f"지금 조회할 수 있는 물질은 {', '.join(ITEM_LABEL.values())}입니다.")
+        raise PlanError(f"지금 조회할 수 있는 물질은 {', '.join(ITEM_LABEL[i] for i in ITEMS)}입니다.")
     return item
 
 
@@ -295,7 +302,9 @@ def _card_value(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_rank(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
-    metric = "ratio" if a.get("metric") == "ratio" else "value"  # '비율 높은 곳'은 기준 대비 % 순(12-04 운영: ppm 순으로 답함)
+    # 기본은 기준 대비 % 순(12-07 결정): 허용기준이 굴뚝마다 달라 ppm 순은 위험 순서와 거꾸로일 수 있다
+    # (운영: '울산 지금 가장 높은 굴뚝' 1위가 85 ppm·81%, 같은 때 128% 초과 굴뚝은 아래). ppm 순은 metric=value를 말했을 때만
+    metric = "value" if a.get("metric") == "value" else "ratio"
     period = _period(ctx, a, "yesterday")
     measure = "last" if period.id == "latest" else str(a.get("measure") or "max")  # '지금 가장 높은 곳'은 굴뚝마다 지금 값으로(12-07 재시험: 최댓값 174 ppm인데 지금 값은 103 ppm)
     return q.rank_stacks(ctx.db, scope, _item(a), period, measure, metric, str(a.get("direction") or "high"), int(a.get("top_n") or 5), _asof(ctx))
@@ -314,6 +323,11 @@ def _card_reception(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_trend(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    if scope.kind == "site" and scope.site_ids and len(site_screen_codes(ctx.db, scope.site_ids[0])) == 1:  # 굴뚝 하나뿐인 사업장은 그 굴뚝 추이(대상 기록도 굴뚝으로)
+        one = _stack_of_site(ctx.db, "trend", scope.site_ids[0], scope.label, None)
+        if isinstance(one, ToolResult):
+            return one
+        scope = one
     return q.trend(ctx.db, scope, _item(a), _period(ctx, a, "h24"), str(a.get("grain") or "hour"), _asof(ctx))
 
 
@@ -335,14 +349,15 @@ def _card_limit_status(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
             raise PlanError("기준 시점을 다시 선택해 주십시오.")
         start, end = qm.overnight_window(since, ctx.now, as_of)
         period = Period("range", f"{start:%m-%d %H:%M} ~ {end:%m-%d %H:%M}", start, end, max(int((end - start) / SLOT), 0))
-    elif look == "now":  # '지금 넘은 곳'은 기간 말과 상관없이 최근 3시간 안 마지막 값(12-07 재시험: period=today와 함께 와서 03:30 값까지 '지금 초과' 17곳)
+    elif look == "now":  # '지금 넘은 곳'은 기간 말과 상관없이 가장 최근 한 칸(12-07 재시험: period=today와 함께 와서 03:30 값까지 '지금 초과' 17곳)
         period = resolve_period("latest", ctx.now, as_of)
     else:
         period = _period(ctx, a, "today")
     cond = str(a.get("condition") or "exceed")
     if cond not in ("exceed", "near"):
         raise PlanError("이 목록은 측정값 기준(초과·근접)만 봅니다. 주의·경고 같은 판정 단계는 '곧 넘을 곳(AI 판정)'에서 볼 수 있습니다.")
-    return limit_status(ctx.db, scope, _item(a), period, look, cond, float(a["threshold"]) if a.get("threshold") else None, as_of)
+    return limit_status(ctx.db, scope, _item(a), period, look, cond, float(a["threshold"]) if a.get("threshold") else None, as_of, at_least=bool(a.get("at_least")),
+                        grade=str(a["grade"]) if a.get("grade") else None, or_above=bool(a.get("or_above")))
 
 
 def _card_empty_cells(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -363,6 +378,59 @@ def _card_surge(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     from app.tools.queries_surge import surge
 
     return surge(ctx.db, scope, _item(a), a.get("hours"), ctx.now, _asof(ctx))
+
+
+def _card_compose(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    """조립 조회(12-09, app/tools/compose.py): 기존 함수가 없는 조합(지역·사업장별 묶기, 지역 추이, 물질 여럿, 변화 등)."""
+    from app.tools.compose import ComposeError, compose
+
+    items = [i for i in (a.get("items") or []) if i in ALL_ITEMS] or [POLLUTANT_CODE.get(str(a.get("pollutant") or "nox"), str(a.get("pollutant") or "nox"))]
+    if any(i not in ALL_ITEMS for i in items):
+        raise PlanError(f"지금 조회할 수 있는 물질은 {', '.join(ITEM_LABEL[i] for i in ALL_ITEMS)}입니다.")
+    agg = str(a.get("agg") or "latest")
+    period = _period(ctx, a, "latest" if agg == "latest" else ("h24" if agg == "series" else "today"))
+    by = a.get("by") or []
+    kw = {"metric": str(a.get("metric") or "ratio"), "agg": agg, "by": [by] if isinstance(by, str) else list(by), "grade": a.get("grade") or None,
+          "or_above": bool(a.get("or_above")), "at_least": a.get("at_least"), "empty_reason": a.get("empty_reason") or None,
+          "sort": str(a.get("sort") or "high"), "top_n": a.get("top_n"), "limit_scale": a.get("limit_scale")}
+    try:
+        res = compose(ctx.db, scope, items, period, _asof(ctx), **kw)
+        pb = str(a.get("period_b") or "")
+        if not pb:
+            return res
+        if pb == "yesterday_same_time":  # '어제 같은 시각'(12-09): 같은 길이의 창을 하루 앞으로
+            period_b = Period("same_time_yesterday", f"하루 전 같은 시각({(period.start - timedelta(days=1)):%m-%d %H:%M})", period.start - timedelta(days=1),
+                              period.end - timedelta(days=1), period.slots)
+        else:
+            period_b = _period(ctx, {"period": pb}, pb)
+        return compare_results(res, compose(ctx.db, scope, items, period_b, _asof(ctx), **kw), period_b)
+    except ComposeError as e:
+        raise PlanError(str(e)) from e
+
+
+def compare_results(a: ToolResult, b: ToolResult, period_b: Period) -> ToolResult:
+    """같은 조립 조회를 두 기간으로(12-09 묶음 시점 비교): 묶음마다 이번 값·비교 기간 값·차이. 묶음이 없으면 행 수(목록 길이)를 견준다."""
+    keys = [c["key"] for c in a.columns if c["key"][:1] == "g" and c["key"][1:].isdigit()]
+    b_by = {tuple(r.get(k) for k in keys): r for r in b.rows}
+    rows = []
+    for r in a.rows:
+        o = b_by.get(tuple(r.get(k) for k in keys))
+        vb = None if o is None else o.get("v")
+        rows.append({**r, "v_b": vb, "dv": None if (vb is None or not isinstance(r.get("v"), (int, float))) else round(float(r["v"]) - float(vb), 2)})
+    s = {**a.summary, "compare": {"label_b": period_b.label, "n_a": len(a.rows), "n_b": len(b.rows), "n_matched_a": a.summary.get("n_matched"), "n_matched_b": b.summary.get("n_matched")}}
+    cols = list(a.columns)
+    if any("v" == c["key"] for c in cols):
+        vcol = next(c for c in cols if c["key"] == "v")
+        cols += [col("v_b", f"{vcol['label']} — {period_b.label}", vcol.get("unit")), col("dv", "차이", vcol.get("unit"))]
+    out = ToolResult(a.tool, a.status if a.rows or b.rows else "empty", f"{a.title} · {period_b.label}과 비교", cols, rows, s, a.meta, notices=list(a.notices))
+    return out
+
+
+def _card_screen(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    """화면과 같은 묶음(12-08 C-2): 우선 확인 5곳·경고 목록·상승 추세 알림. 물질은 화면처럼 NOx·SOx 중 큰 값."""
+    from app.tools.queries_screen import screen
+
+    return screen(ctx.db, scope, str(a.get("show") or "top5"), _asof(ctx))
 
 
 def _card_hour_pattern(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -483,6 +551,21 @@ def _card_device_suspect(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 REPORT_KINDS = {"daily": "yesterday", "today": "today", "weekly": "week", "monthly": "month", "last_month": "last_month"}
 
 
+POLLUTANT_CODE = {"dust": "tsp"}  # 모델·카드의 이름 → 관측 DB 코드(먼지는 DB에서 tsp, 12-09 조회)
+
+
+def report_pollutants(v: object) -> list[str] | None:
+    """리포트 물질 칸(목록 또는 '·'·','로 이은 글) → DB 코드 최대 2개. 모르는 이름은 빼고, 3개 이상이면 되묻는다."""
+    if not v:
+        return None
+    raw = v if isinstance(v, list) else re.split(r"[,·/ ]+", str(v))
+    codes = [POLLUTANT_CODE.get(str(x).strip().lower(), str(x).strip().lower()) for x in raw if str(x).strip()]
+    codes = list(dict.fromkeys(c for c in codes if c in ALL_ITEMS))
+    if len(codes) > 2:
+        raise PlanError("리포트 표에는 물질을 두 가지까지 넣을 수 있습니다. 두 가지를 골라 주십시오(다른 물질은 요약과 CSV에 들어갑니다).")
+    return codes or None
+
+
 def _card_report(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     """운영 요약 리포트(결정 2026-12-01).
     - 큰 범위(전국·지역·즐겨찾기): 하루 단위 결과(일일 스냅샷)를 날짜별로 합친다. 시간대 조정은 받지 않는다. 진행 중인 '오늘'만 원자료로 바로 계산한다.
@@ -494,6 +577,7 @@ def _card_report(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     if kind not in (*REPORT_KINDS, "date", "range"):
         raise PlanError("만들 리포트의 종류를 다시 선택해 주십시오.")
     as_of, big = _asof(ctx), rr.is_big(scope)
+    pol = report_pollutants(a.get("pollutants"))  # 12-09: 표에 넣을 물질(최대 2). 비우면 범위가 재는 물질로(3종 이상이면 NOx·SOx + 고르기 안내)
     timed = str(a.get("time_from") or "00:00") != "00:00" or str(a.get("time_to") or "24:00") != "24:00"
     if timed and (big or kind != "range"):
         return ToolResult("report", "error", notices=["시간대는 굴뚝 하나·사업장 하나의 '기간 지정'에서만 조정할 수 있습니다. 큰 범위는 하루 단위로 봅니다."])
@@ -505,20 +589,20 @@ def _card_report(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
             if day >= ctx.now.date():
                 raise rr.RangeError("특정 날짜는 하루가 끝난 날(어제까지)만 볼 수 있습니다. 오늘은 '오늘 현재까지'로 보십시오.")
             if scope.kind == "national":
-                return rs.day_national(ctx.db, day, ctx.now, as_of)
+                return rs.day_national(ctx.db, day, ctx.now, as_of) if not pol else rp.period_report(ctx.db, scope, resolve_period("date", ctx.now, as_of, day), as_of, pollutants=pol)
             period = resolve_period("date", ctx.now, as_of, day)
-            return rr.merged_report(ctx.db, scope, period, ctx.now, as_of) if big else rp.period_report(ctx.db, scope, period, as_of)
+            return rr.merged_report(ctx.db, scope, period, ctx.now, as_of, pollutants=pol) if big else rp.period_report(ctx.db, scope, period, as_of, pollutants=pol)
         if kind == "range":
             period = rr.range_period(a.get("date_from"), a.get("date_to"), a.get("time_from"), a.get("time_to"), ctx.now, as_of)
-            return rr.merged_report(ctx.db, scope, period, ctx.now, as_of) if big else rp.period_report(ctx.db, scope, period, as_of)
+            return rr.merged_report(ctx.db, scope, period, ctx.now, as_of, pollutants=pol) if big else rp.period_report(ctx.db, scope, period, as_of, pollutants=pol)
     except rr.RangeError as e:
         return ToolResult("report", "error", notices=[str(e)])
     period = resolve_period(REPORT_KINDS[kind], ctx.now, as_of)
     if not big or kind == "today":  # 굴뚝·사업장 하나, 그리고 진행 중인 오늘은 원자료로
-        return rp.period_report(ctx.db, scope, period, as_of)
+        return rp.period_report(ctx.db, scope, period, as_of, pollutants=pol)
     if kind == "daily" and scope.kind == "national":  # 전국 일일은 일일 배치가 만든 스냅샷을 꺼낸다(없으면 만들어 저장)
-        return rs.daily_national(ctx.db, ctx.now, as_of)
-    return rr.merged_report(ctx.db, scope, period, ctx.now, as_of)
+        return rs.daily_national(ctx.db, ctx.now, as_of) if not pol else rp.period_report(ctx.db, scope, period, as_of, pollutants=pol)  # 다른 물질은 스냅샷 없이 원자료로
+    return rr.merged_report(ctx.db, scope, period, ctx.now, as_of, pollutants=pol)
 
 
 def _card_month_card(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -533,8 +617,14 @@ def _card_decision(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     """AI 판정 상태·근거 후보(spec 324). 물질을 말하지 않으면 NOx·SOx 둘 다."""
     item = str(a.get("pollutant") or "") or None
     if item and item not in ITEMS:
-        return ToolResult("decision_status", "empty", notices=[f"AI 판정은 {', '.join(ITEM_LABEL.values())}만 있습니다."])
-    view = "cause" if str(a.get("view") or "status") == "cause" else "status"
+        return ToolResult("decision_status", "empty", notices=[f"AI 판정은 {', '.join(ITEM_LABEL[i] for i in ITEMS)}만 있습니다."])
+    view = str(a.get("view") or "status")
+    if view in ("history", "check"):  # 판정 이력·예측 대 실측(12-09, queries_ml_history)
+        from app.tools import queries_ml_history as qh
+
+        period = _period(ctx, a, "today")
+        return qh.decision_history(ctx.db, scope, item, period) if view == "history" else qh.decision_check(ctx.db, scope, item, period, _asof(ctx))
+    view = "cause" if view == "cause" else "status"
     return qml.decision_status(ctx.db, scope, item, view, _asof(ctx), now=ctx.now)
 
 
@@ -560,9 +650,9 @@ HANDLERS: dict[str, Handler] = {
     "site_view": _h(_card_site_view, "site", "pollutant", "period", "measure", "date_from", "date_to", "time_from", "time_to"),
     "gaps": _h(_card_gaps, "stack", "pollutant", "period", "date"),
     "reception": _h(_card_reception, "any", "pollutant", "period", "view", "date_from", "date_to", "time_from", "time_to"),
-    "trend": _h(_card_trend, "stack", "pollutant", "period", "date", "grain", "date_from", "date_to", "time_from", "time_to"),
+    "trend": _h(_card_trend, "site", "pollutant", "period", "date", "grain", "date_from", "date_to", "time_from", "time_to"),
     "last_ok": _h(_card_last_ok, "stack", "pollutant", "view"),
-    "limit_status": _h(_card_limit_status, "any", "pollutant", "period", "date", "look", "condition", "threshold", "since", "date_from", "date_to", "time_from", "time_to"),
+    "limit_status": _h(_card_limit_status, "any", "pollutant", "period", "date", "look", "condition", "threshold", "since", "date_from", "date_to", "time_from", "time_to", "at_least", "grade", "or_above"),
     "empty_cells": _h(_card_empty_cells, "any", "pollutant", "period", "date", "focus", "top_n", "date_from", "date_to", "time_from", "time_to"),
     "surge": _h(_card_surge, "any", "pollutant", "hours"),
     "hour_pattern": _h(_card_hour_pattern, "any", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to"),
@@ -572,7 +662,7 @@ HANDLERS: dict[str, Handler] = {
     "find": _h(_card_find, None, "query"),
     "status_help": _h(_card_status_help, None),
     # spec 324: AI 판정 결과(ml.decision). 실측 목록(attention)과 구분: 단계·진입 확률·판정 근거는 이 두 도구다
-    "decision_status": _h(_card_decision, "site", "pollutant", "view"),
+    "decision_status": _h(_card_decision, "site", "pollutant", "view", "period", "date", "date_from", "date_to"),
     "forecast": _h(_card_forecast, "any", "pollutant", "top_n"),
 }
 
@@ -588,14 +678,17 @@ CARD_ONLY: dict[str, Handler] = {
     "overnight": _h(_card_overnight, "any", "pollutant", "since"),
     "region_compare": _h(_card_region_compare, "site", "pollutant", "period", "date"),
     "device_suspect": _h(_card_device_suspect, "stack", "pollutant", "period", "date"),
-    "report": _h(_card_report, "any", "kind", "date", "date_from", "date_to", "time_from", "time_to"),
+    "report": _h(_card_report, "any", "kind", "date", "date_from", "date_to", "time_from", "time_to", "pollutants"),
     "month_card": _h(_card_month_card, "any", "pollutant", "period"),
     "complaint": _h(_card_complaint, "site", "pollutant", "period", "date"),
-    "why_now": _h(_card_why_now, "stack", "pollutant"),  # 고정 계획 전용(route.WHY_ASK), 모델 도구 아님
+    "why_now": _h(_card_why_now, "stack", "pollutant"),  # 측정값 판단 근거(12-08: 데이터 Agent 도구, 정해진 말투 고정 계획은 지움)
+    "screen": _h(_card_screen, "any", "show"),
+    "compose": _h(_card_compose, "any", "items", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to", "metric", "agg", "by",
+                  "grade", "or_above", "at_least", "empty_reason", "sort", "top_n", "limit_scale", "period_b"),  # 조립 조회(12-09)  # 화면과 같은 묶음(12-08 C-2, 데이터 Agent 도구)
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}
-AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status", "surge", "why_now"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
+AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status", "surge", "why_now", "screen", "compose"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
 
 
 FILTERABLE = frozenset({"attention", "rank", "reception", "site_view", "signal", "exceed_history"})
@@ -693,6 +786,12 @@ def run_tool(tool: str, args: dict[str, Any], ctx: Ctx) -> ToolResult:
     if h is None:
         raise PlanError(f"모르는 도구입니다: {tool or '-'}")
     flt = args.get("filter") if tool in FILTERABLE else None
+    if flt not in (None, {}):  # 실행부에서도 형식을 본다: 잘못된 거르기를 조용히 무시하지 않고 오류로(12-08 검토. 모델 경로는 앞단 검사가 먼저 막는다)
+        from app.tools.llm_schema import filter_problems
+
+        bad = filter_problems(flt)
+        if bad:
+            return ToolResult(tool, "error", notices=["거르기 조건이 올바르지 않아 조회하지 않았습니다: " + "; ".join(bad[:3])])
     args = {k: v for k, v in args.items() if k != "filter"} if tool in FILTERABLE else args
     unknown = set(args) - h.args
     if unknown:

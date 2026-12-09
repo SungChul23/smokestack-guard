@@ -17,6 +17,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
+from app.glossary import TERMS
+
 MAX_CHARS = 600
 
 _ZERO_WIDTH = dict.fromkeys(map(ord, "​‌‍⁠﻿­"), None)
@@ -80,26 +82,21 @@ def _only_courtesy(t: str) -> bool:
 _WHO = re.compile(r"^(?:(?:너|넌|니|너는|당신|당신은|그쪽|그쪽은|모키|모키는|모키야)\s*)?(?:(?:누구|뭐|정체가?\s*뭐|무엇)(?:이)?(?:야|니|세요|예요|에요|인가요?|임|지|냐|입니까)"
                   r"|(?:이름|네\s*이름|니\s*이름)\s*(?:이|은)?\s*(?:뭐|무엇)(?:야|니|예요|에요|임|입니까)?|모키)\s*[?？!.~]*$")
 _INTRO = re.compile(r"^.{0,10}자기\s*소개.{0,10}$")
-# 단계 용어를 묻는 말: 단계 낱말 + 뜻·차이·기준을 묻는 말, 목록·개수를 묻는 말은 없음('경고 단계 이상 몇 곳'은 데이터)
+# 12-08: 단계·예측 한계를 낱말로 가로채던 빠른 길(_STAGE_*·_PRED_LIMIT)을 지웠다. 그 뜻은 모델이 explain 도구로 고른다(같은 정해 둔 문장)
 _TMS_ASK = re.compile(r"^\s*(?:굴뚝\s*)?(?:TMS|티엠에스|원격\s*감시\s*체계|굴뚝\s*원격\s*감시)\s*(?:가|이|는|란|라는\s*게)?\s*(?:뭐야|뭔가요|뭐예요|뭐에요|무엇인가요|무엇|뭐지|뜻이?\s*뭐야?|설명해\s*줘)?\s*[?？!.]*\s*$", re.I)
-_STAGE_WORD = re.compile(r"위험|경고|주의|판단\s*보류|근접|단계")
-_STAGE_ASK = re.compile(r"뭐가\s*달라|차이|다른\s*점|뜻|의미|뭐야|뭔가요|무엇|기준이?\s*(?:뭐|어떻게|몇)|몇\s*%|몇\s*퍼센트|어떻게\s*(?:나뉘|정해|구분)")
-_STAGE_NOT = re.compile(r"몇\s*(?:곳|개|군데)|어디|목록|리스트|top|순위|굴뚝\s*\d|번\s*굴뚝|지금|오늘|어제|알려\s*줘\s*$", re.I)
 
 
 SMALLTALK_REPLIES = {
     "greeting": "안녕하세요. 굴뚝의 측정값과 대기 법령을 물어보세요. 예: '어제 NOx 가장 높은 곳 5곳'",
     # 소개 두 갈래(12-07 결정: 입력 맨 앞에서 고정 문장. 운영: '넌 누구야?'·'모키?'가 '범위 밖' 안내)
     "who": "저는 모키입니다. 굴뚝 자동측정(TMS) 측정값과 AI 판정, 대기 법령을 안내합니다.",
-    # 단계 용어(12-07 결정: 초과 100 · 위험 90 · 경고 80 · 주의 70, services/tms-inference/rules.json v1). 재시험: '초과랑 위험은 뭐가 달라?'에 상태 코드 폼
-    "stages": "초과는 측정값(30분 평균)이 허용기준의 100% 이상인 것입니다. 주의·경고·위험은 AI 판정 단계로, 지금 기준 대비 비율이 70% 이상이면 주의, "
-              "80% 이상이면 경고, 90% 이상이면 위험, 100% 이상이면 초과로 판정합니다. 점검·가동중지·미수신처럼 측정 상태가 정상이 아니면 판단 보류입니다. "
-              "목록의 '근접'은 측정값이 기준의 90% 이상 100% 미만인 곳입니다. 이 단계들은 법적 위반 여부를 판정하지 않습니다.",
+    # 단계 용어(12-07 결정: 등급제 주의 70 · 경고 80 · 위험 90 · 초과 100, rules.json 문턱. 값 하나에 등급 하나. AI가 올린 판정은 'AI 사전 예측'으로 따로,
+    # core.GRADES·ml_labels.stage_label과 같은 정의). 재시험: '초과랑 위험은 뭐가 달라?'에 상태 코드 폼
+    "stages": TERMS["stages"],  # 문장은 app/glossary.py 한 곳(모델의 explain 도구와 같은 문장)
     # TMS 용어(12-07 결정 문구). 측정: '굴뚝 TMS가 뭐야?'를 법령 Agent가 '내 분야 아님'으로 넘겨 '이해하지 못했습니다'
-    "tms": "굴뚝 TMS(굴뚝 원격감시체계)는 큰 사업장 굴뚝에 자동측정기기를 달아 오염물질 농도를 자동으로 측정·전송하고, 한국환경공단이 이를 받아 관제하는 체계입니다. "
-           "이 서비스는 그 공개 자료(CleanSYS)로 NOx·SOx 측정값과 허용기준 대비 상태를 보여 드립니다.",
+    "tms": TERMS["tms"],
     "intro": "저는 굴뚝 감시 도우미 모키입니다. 전국 굴뚝의 NOx·SOx 측정값과 허용기준 대비 상태, 값이 빈 칸(미수신·점검·가동중지), "
-             "AI 사전 경고 판정, 대기환경보전법 같은 법령 근거를 찾아 답해 드립니다. 예: '지금 초과한 굴뚝', '어제 포스코 포항제철소 굴뚝 1 NOx 평균', '초과하면 처벌은?'",
+             "AI 판정(사전 예측 포함), 대기환경보전법 같은 법령 근거를 찾아 답해 드립니다. 예: '지금 초과한 굴뚝', '어제 포스코 포항제철소 굴뚝 1 NOx 평균', '초과하면 처벌은?'",
     "thanks": "도움이 되었다니 다행입니다. 더 궁금한 점이 있으면 물어보세요.",
 }
 
@@ -192,8 +189,6 @@ def check_input(text: str) -> GuardResult:
         return GuardResult("SMALLTALK", "who", t, SMALLTALK_REPLIES["who"])
     if _TMS_ASK.search(t) and re.search(r"뭐|무엇|뜻|란|설명", t):
         return GuardResult("SMALLTALK", "tms", t, SMALLTALK_REPLIES["tms"])
-    if len(t) <= 40 and _STAGE_WORD.search(t) and _STAGE_ASK.search(t) and not _STAGE_NOT.search(t):
-        return GuardResult("SMALLTALK", "stages", t, SMALLTALK_REPLIES["stages"])
     squeezed = t.replace(" ", "").lower()
     for code, pat, reply, squeeze in _RULES:
         if pat.search(squeezed if squeeze else t):

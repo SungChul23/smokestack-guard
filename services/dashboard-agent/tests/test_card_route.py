@@ -23,7 +23,7 @@ def test_attention_returns_result_and_text(client):
     plan = {"card": "attention", "args": {"scope": "national", "pollutant": "nox", "condition": "exceed", "period": "yesterday"}}
     body = client.post("/agent/card", json={"plan": plan}).json()
     assert body["result"]["status"] == "ok" and body["result"]["rows"][0]["max_ratio_pct"] == 120.0
-    assert "허용기준을 넘은 굴뚝은 1곳입니다" in body["text"]
+    assert "허용기준을 넘은 굴뚝은 1곳(사업장 1곳)입니다" in body["text"]
     assert body["result"]["meta"]["as_of"] == "2026-11-12T11:30"
 
 

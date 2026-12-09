@@ -287,6 +287,7 @@ def test_recent_conversations_list_and_load_only_my_own(api):
     assert items["items"][0]["title"] == "지금 NOx 값 [전화번호]"  # 제목은 가린 첫 질문
     msgs = client.get(f"/agent/conversations/{cid}").json()["messages"]
     assert [m["who"] for m in msgs] == ["user", "agent", "user", "agent"] and msgs[0]["text"] == "지금 NOx 값 [전화번호]" and "가나에너지" in msgs[1]["text"]
+    assert items["items"][0]["last_at"].endswith("+09:00") and msgs[0]["at"].endswith("+09:00")  # 한국 시각으로 표시(12-07)
     who["sub"] = "someone-else"
     assert client.get(f"/agent/conversations/{cid}").status_code == 404  # 남의 대화는 없는 것과 같다
     assert all(x["conversation_id"] != cid for x in client.get("/agent/conversations").json()["items"])
@@ -428,3 +429,20 @@ def test_seen_order_keeps_the_first_seen_order_when_a_target_is_revisited(api):
     bd = FakeBedrock(say("끝"))
     ask(api, bd, "두번째로 본 굴뚝", cid=cid)
     assert "[본 대상 순서] 1. 다라화학㈜ 굴뚝 1 (직전) / 2. 가나에너지(주) 굴뚝 1" in prompt(bd)
+
+
+# ── 12-08 G: 직전 대화의 '결과'는 사실 묶음(값·시각·표시) ─────────────
+def test_previous_turn_result_carries_the_values_and_times_it_answered_with(api):
+    cid = ask(api, FakeBedrock(use(VALUE_SEL)), "지금 NOx 값", sel="S1:1")["conversation_id"]
+    ev = api[2].execute("SELECT evidence FROM app.message WHERE conversation_id = %s AND role = 'assistant'", (cid,)).fetchone()["evidence"]
+    assert ev["facts"] and ev["facts"][0].startswith("[stack_value]")
+    bd = FakeBedrock(say("끝"))
+    ask(api, bd, "그거 몇 시 기준이야?", cid=cid)
+    p = prompt(bd)
+    assert "측정값(ppm)=20.0" in p and "기준 대비(%)=40.0" in p and "자료 시각=2026-11-12 11:30" in p and "단계=정상" in p
+    assert "기준 50.00 ppm의 40.0%(기준 이내)입니다" not in p  # 코드 문장(render)은 남기지 않는다
+
+
+def test_old_records_without_facts_still_read_as_before():
+    ev = {"result": {"status": "ok", "title": "순위"}, "shown": [{"rank": 1, "label": "가나에너지(주) 굴뚝 1", "value": 120.0}]}
+    assert store._result_text(ev) == "[ok] 순위 · 보여 준 대상: 1. 가나에너지(주) 굴뚝 1 (120.0)"

@@ -53,6 +53,9 @@ class OrchBedrock:
         if isinstance(self.q.get(who), Exception):
             raise self.q[who]
         items = self.q.get(who) or []
+        if who == "route" and not items:  # Supervisor 답을 적지 않은 시험: 시험이 답을 적어 둔 분야 Agent를 고른다(12-08: 분야 낱말 분류를 지움)
+            picked = [d for d in ("data", "decision", "law") if self.q.get(d)] or ["other"]
+            return _resp([{"toolUse": {"toolUseId": "route0", "name": "route", "input": {"d": picked}}}])
         return _resp(items.pop(0)) if items else _resp([{"text": "끝"}])
 
 
@@ -71,41 +74,6 @@ def run(pgdb, bd, message, **kw):
 
 
 # ── 코드만(DB 없음) ─────────────────────────────────────────
-@pytest.mark.parametrize(("question", "prev", "want", "by"), [
-    ("측정기 고장 나면 언제까지 신고해야 해?", None, ["law"], "code"),
-    # 12-06 측정: 측정값 말 + 규정을 묻는 말투는 코드가 정하지 않는다(모델 분류). 조건 바꾸기·횟수 묻기는 그대로 데이터
-    ("30분 평균이 몇 번 넘어야 초과로 쳐?", None, [], ""),
-    ("하루에 두 번 넘으면 초과로 인정돼?", None, [], ""),
-    ("값이 0이면 미수신으로 간주돼?", None, [], ""),
-    ("고려제지 굴뚝 4 이번 달 초과 몇 번이야?", None, ["data"], "code"),
-    ("어제 평균 값으로 봐줘", "data", ["data"], "code"),
-    ("제일 위험한 곳", None, ["decision"], "code"),
-    ("가나에너지 1번 굴뚝 판정 상태", None, ["decision"], "code"),
-    ("어제 초과한 굴뚝 목록이랑 초과하면 해야 하는 조치", None, ["law", "data"], "code"),
-    ("표준산소농도가 뭔지랑 대왕페이퍼 1번 굴뚝 지금 값", None, ["law", "data"], "code"),
-    ("굴뚝 연기 영상 판정", None, ["video", "decision"], "code"),
-    ("그럼 SOx는?", "data", ["data"], "follow"),
-    ("그럼 SOx는?", None, [], ""),
-    ("안녕 반가워요 모키", None, [], ""),
-    ("수신 확인 방법 알려줘", None, ["data"], "code"),  # '방법'의 '법'은 법령이 아니다
-    ("경고 났을 때 해야 할 일", None, ["law"], "code"),  # 경고가 났을 때의 의무는 법령(판정 조회가 아니다)
-    ("대기환경보전법상 측정기 고장 신고 기한", None, ["law"], "code"),
-    ("예측값좀 알려줘", None, ["decision"], "code"),  # 12-04 운영: '값' 때문에 판정+데이터로 나뉨
-    ("가나에너지 1번 예상치랑 지금 값", None, ["decision", "data"], "code"),  # 진짜 측정값도 물으면 둘 다
-    # 12-06 리뷰: 데이터 질문에도 흔한 법령 말('~가 뭐야'·주기·위반)만으로는 법령으로 보내지 않는다
-    ("오늘 상태가 뭐야", None, ["data"], "code"),
-    ("1위가 뭐야", None, ["data"], "code"),
-    ("이번달 위반 굴뚝", None, ["data"], "code"),
-    ("수신 주기 보여줘", None, ["data"], "code"),
-    ("위반하면 어떻게 돼?", None, ["law"], "code"),  # 데이터 말이 없으면 그대로 법령
-    ("TMS가 뭐야", None, ["law"], "code"),
-    ("정도검사 주기가 어떻게 돼?", None, ["law"], "code"),
-    ("어제 초과한 굴뚝이랑 위반 시 과태료", None, ["law", "data"], "code"),  # 강한 법령 말(과태료)이 있으면 둘 다
-    ("초과 기준이 뭐야", None, ["law", "data"], "code"),  # '기준이 뭐야'는 결과가 아니라 규정을 묻는다
-    ("배출허용기준 초과하면 바로 법 위반이야?", None, ["law", "data"], "code"),  # '위반이야?'는 법령('위반 굴뚝'만 데이터)
-])
-def test_code_route_table(question, prev, want, by):
-    assert code_route(question, prev) == (want, by)
 
 
 def test_fixed_plan_only_for_vague_whole_status():
@@ -115,7 +83,7 @@ def test_fixed_plan_only_for_vague_whole_status():
 
 def test_every_call_is_at_most_about_a_tenth_of_the_single_prompt():
     sizes = size_report()
-    assert sizes["supervisor"] < BASE * 0.02 and sizes["law"] < BASE * 0.10  # 12-06: 법령 Agent에 [문서 목록](41개, 약 2.4천 자, 캐시) — 사용자 말과 법령 말이 달라 문서를 고르게 했다
+    assert sizes["supervisor"] < BASE * 0.02 and sizes["law"] < BASE * 0.11  # 12-06: 법령 Agent에 [문서 목록](41개, 약 2.4천 자, 캐시). 12-08: 상황 지도 뜻 13개(약 0.7천 자, 캐시)
     assert max(sizes["data"], sizes["decision"]) < BASE * 0.19 and sizes["general"] < BASE * 0.28  # research 11 R2: 10~12% → 12-04 운영 보강 13~14% → 12-05 카드 전용 기능 10개 열기 17~19% → 12-06 pass.to(다시 보내기) +1% · 일반 Agent는 하나짜리 기본 경로가 되며 법령 문서 목록(약 2.4천 자)을 더해 약 27%
 
 
@@ -150,11 +118,11 @@ def test_on_by_default_and_the_off_switch_uses_the_single_prompt(pgdb, monkeypat
 def test_data_question_goes_to_data_agent_with_one_small_tool(pgdb, orch_on):
     bd = OrchBedrock(data=[[q("limit_status", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "어제 NOx 초과한 곳")
-    who, kw = bd.calls[0]
-    assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["q", "again", "request_form", "cannot", "last_basis", "pass"]
-    assert out["status"] == "ok" and "하루에 기준을 넘은 굴뚝은 1곳입니다" in out["text"]
-    assert out["plan"]["card"] == "limit_status" and out["orch"] == {"domains": ["data"], "by": "code", "passed": False, "steps": 1}
-    assert [c.get("stage") for c in out["_ledger"]["calls"] if c.get("purpose") == "tool_choice"] == ["data"]
+    who, kw = next(c for c in bd.calls if c[0] != "route")  # 12-08: 분야는 Supervisor 모델이 정한다
+    assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["data", "why", "info", "report", "again", "request_form", "cannot", "last_basis", "explain", "pass"]  # 12-09: 측정 자료는 data 하나(칸 → 내부 조회는 semantic.py)
+    assert out["status"] == "ok" and "하루에 기준을 넘은 굴뚝은 1곳(사업장 1곳)입니다" in out["text"]
+    assert out["plan"]["card"] == "limit_status" and out["orch"] == {"domains": ["data"], "by": "model", "passed": False, "steps": 1}
+    assert [c.get("stage") for c in out["_ledger"]["calls"] if c.get("purpose") == "tool_choice"] == ["route", "data"]
 
 
 def test_fixed_plan_calls_no_model(pgdb, orch_on):
@@ -182,28 +150,28 @@ def test_route_failure_ends_with_the_model_down_message(pgdb, orch_on):
 def test_pass_ends_with_the_unclear_sentence_without_the_general_agent(pgdb, orch_on):
     from app.chat import CANNOT_TEXT
 
-    bd = OrchBedrock(law=[[tu("pass")]], general=[[q("limit_status", condition="exceed", period="yesterday")]])
+    bd = OrchBedrock(route=[[tu("route", d=["law"])]], law=[[tu("pass")]], general=[[q("limit_status", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "규정상 그거 어떻게 해")
-    assert who(bd) == ["law"] and out["orch"]["passed"] is True and out["text"] == CANNOT_TEXT["unclear"]
+    assert who(bd) == ["route", "law"] and out["orch"]["passed"] is True and out["text"] == CANNOT_TEXT["unclear"]
 
 
 def test_pass_pointing_elsewhere_reroutes_once(pgdb, orch_on):
     """12-06: 잘못 온 Agent가 pass(to=다른 분야)면 그 Agent에게 한 번만 다시 보낸다(Supervisor는 다시 안 부름)."""
-    bd = OrchBedrock(law=[[tu("pass", to="data")]], data=[[q("limit_status", condition="exceed", period="yesterday")]])
+    bd = OrchBedrock(route=[[tu("route", d=["law"])]], law=[[tu("pass", to="data")]], data=[[q("limit_status", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "규정상 그거 어떻게 해")
-    assert who(bd) == ["law", "data"] and out["orch"]["rerouted"] == "law→data" and out["orch"]["passed"] is False
+    assert who(bd) == ["route", "law", "data"] and out["orch"]["rerouted"] == "law→data" and out["orch"]["passed"] is False
     assert out["orch"]["domains"] == ["data"] and {r["tool"] for r in out["results"]} >= {"limit_status"}
     assert "다시 보내기" in [s["stage"] for s in out["trace"]["steps"]]
 
 
 def test_form_for_an_unknown_target_apologizes_but_a_feature_form_does_not(pgdb, orch_on):
     """12-06 결정: 부를 수 있는 도구인데 폼을 열면(대상을 모름) 사과, 모델 도구에 없는 기능 카드 폼은 안내만."""
-    from app.chat import FORM_FILL, FORM_SORRY
+    from app.chat import FORM_CHOOSE, FORM_SORRY
 
     out = run(pgdb, OrchBedrock(route=[[tu("route", d=["data"])]], data=[[tu("request_form", card="site_view")]]), "1~10까지의 굴뚝을 보여줘")
-    assert out["form"]["message"] == FORM_SORRY and out["text"].startswith("죄송합니다.")
+    assert out["form"]["message"] == FORM_SORRY and out["text"].startswith("어느 굴뚝·사업장을 볼지") and "죄송" not in out["text"]  # 12-07: 대상만 필요하니 중립 문구
     out2 = run(pgdb, OrchBedrock(route=[[tu("route", d=["data"])]], data=[[tu("request_form", card="report")]]), "보고서 하나 뽑아 줘 봐")
-    assert out2["form"]["message"] == FORM_FILL
+    assert out2["form"]["message"] == FORM_CHOOSE and out2["form"]["missing"] == ["kind", "scope"]  # 12-07: 빈 칸 없는 폼은 고를 칸을 연다
 
 
 def test_pass_together_with_a_real_call_keeps_the_call(pgdb, orch_on):
@@ -233,33 +201,33 @@ def test_a_tool_outside_the_agents_domain_is_dropped_with_a_short_apology(pgdb, 
 def test_reroute_happens_only_once_and_never_back(pgdb, orch_on):
     from app.chat import CANNOT_TEXT
 
-    bd = OrchBedrock(law=[[tu("pass", to="data")]], data=[[tu("pass", to="law")]])  # 되돌려 보내기·두 번째 다시 보내기 없음
+    bd = OrchBedrock(route=[[tu("route", d=["law"])]], law=[[tu("pass", to="data")]], data=[[tu("pass", to="law")]])  # 되돌려 보내기·두 번째 다시 보내기 없음
     out = run(pgdb, bd, "규정상 그거 어떻게 해")
-    assert who(bd) == ["law", "data"] and out["orch"]["passed"] is True and out["text"] == CANNOT_TEXT["unclear"]
-    bd2 = OrchBedrock(law=[[tu("pass", to="none")]], data=[[q("limit_status", condition="exceed")]])
+    assert who(bd) == ["route", "law", "data"] and out["orch"]["passed"] is True and out["text"] == CANNOT_TEXT["unclear"]
+    bd2 = OrchBedrock(route=[[tu("route", d=["law"])]], law=[[tu("pass", to="none")]], data=[[q("limit_status", condition="exceed")]])
     out2 = run(pgdb, bd2, "규정상 그거 어떻게 해")
-    assert who(bd2) == ["law"] and out2["text"] == CANNOT_TEXT["unclear"]
+    assert who(bd2) == ["route", "law"] and out2["text"] == CANNOT_TEXT["unclear"]
 
 
 def test_all_parallel_passes_reroute_to_an_uncalled_domain(pgdb, orch_on):
-    bd = OrchBedrock(law=[[tu("pass", to="decision")]], data=[[tu("pass", to="law")]], decision=[[q("forecast", scope="national")]])
-    out = run(pgdb, bd, "초과하면 뭘 해야 해?")  # law+data로 감(코드 분류) → 둘 다 넘김 → 안 부른 decision만
-    assert sorted(who(bd)) == ["data", "decision", "law"] and out["orch"]["rerouted"].endswith("→decision")
+    bd = OrchBedrock(route=[[tu("route", d=["law", "data"])]], law=[[tu("pass", to="decision")]], data=[[tu("pass", to="law")]], decision=[[q("forecast", scope="national")]])
+    out = run(pgdb, bd, "초과하면 뭘 해야 해?")  # law+data로 감(Supervisor) → 둘 다 넘김 → 안 부른 decision만
+    assert sorted(who(bd)) == ["data", "decision", "law", "route"] and out["orch"]["rerouted"].endswith("→decision")
     assert out["orch"]["passed"] is False
 
 
 def test_mixed_question_runs_both_agents_and_answers_both(pgdb, orch_on):
-    bd = OrchBedrock(law=[[tu("search_law", query="배출허용기준 초과 보고")]], data=[[q("limit_status", condition="exceed", period="yesterday")]])
+    bd = OrchBedrock(route=[[tu("route", d=["law", "data"])]], law=[[tu("search_law", query="배출허용기준 초과 보고")]], data=[[q("limit_status", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "어제 초과한 굴뚝 목록이랑 초과하면 해야 하는 조치")
-    assert sorted(who(bd)) == ["data", "law"] and out["orch"]["domains"] == ["law", "data"]
+    assert sorted(who(bd)) == ["data", "law", "route"] and out["orch"]["domains"] == ["law", "data"]
     assert {r["tool"] for r in out["results"]} >= {"limit_status"}
 
 
 def test_find_result_gets_one_more_pick_from_the_same_agent(pgdb, orch_on):
     bd = OrchBedrock(data=[[q("find", query="가나에너지")], [q("site_view", name="가나에너지(주)", period="latest")]])
     out = run(pgdb, bd, "가나에너지 굴뚝들 지금 비교")
-    assert who(bd) == ["data", "data"]
-    second = bd.calls[1][1]["messages"]
+    assert who(bd) == ["route", "data", "data"]
+    second = bd.calls[2][1]["messages"]
     assert second[-1]["role"] == "user" and "toolResult" in second[-1]["content"][0]  # find 결과를 보고 다시 고름
     assert "한 번 더 고르기" in [s["stage"] for s in out["trace"]["steps"]]
 
@@ -269,7 +237,7 @@ def test_bad_call_is_an_apology_without_sending_it_back(pgdb, orch_on):
 
     bd = OrchBedrock(data=[[q("limit_status", condition="warning")], [q("limit_status", condition="exceed")]])
     out = run(pgdb, bd, "초과한 곳")
-    assert who(bd) == ["data"] and out["status"] == "apology" and out["text"] == APOLOGY
+    assert who(bd) == ["route", "data"] and out["status"] == "apology" and out["text"] == APOLOGY
 
 
 def test_video_is_isolated_and_ready_later(pgdb, orch_on):
@@ -278,10 +246,6 @@ def test_video_is_isolated_and_ready_later(pgdb, orch_on):
     assert bd.calls == [] and "준비 중" in out["text"] and out["results"] == []
 
 
-def test_follow_up_uses_previous_domain(pgdb, orch_on):
-    bd = OrchBedrock(decision=[[q("decision_status", name="가나에너지(주) 1번")]])
-    run(pgdb, bd, "그럼 SOx는?", prev_domain="decision")
-    assert who(bd)[0] == "decision" and set(who(bd)) == {"decision"}  # 결과가 비면 같은 Agent에게 한 번 더 묻는다(지금 경로와 같음)
 
 
 def test_one_agent_failing_keeps_the_other_result(pgdb, orch_on):
@@ -327,8 +291,8 @@ def test_activity_log_has_orch_and_cost_estimate(pgdb, orch_on, caplog):
     bd = OrchBedrock(data=[[q("limit_status", condition="exceed", period="yesterday")]])
     run(pgdb, bd, "어제 NOx 초과한 곳")
     line = next(json.loads(r.getMessage()) for r in caplog.records if '"agent_ask"' in r.getMessage())
-    assert line["orch"]["domains"] == ["data"] and line["orch"]["by"] == "code"
-    assert line["cost_usd_est"] == round((50 * 1.0 + 5 * 5.0) / 1_000_000, 6)  # 가짜 모델: 호출 1회 입력 50·출력 5 토큰
+    assert line["orch"]["domains"] == ["data"] and line["orch"]["by"] == "model"
+    assert line["cost_usd_est"] == round(2 * (50 * 1.0 + 5 * 5.0) / 1_000_000, 6)  # 가짜 모델: Supervisor + data Agent 2회, 회마다 입력 50·출력 5 토큰
 
 
 def test_normalize_does_not_change_the_tool_the_model_chose():
@@ -388,3 +352,25 @@ def test_slow_query_is_cut_with_a_friendly_message():
 
     r = run_tool("forecast", {"scope": "national"}, Ctx(SlowDb(), datetime(2026, 12, 4, 15, 0), []))
     assert r.status == "error" and r.notices == [SLOW_QUERY]
+
+
+# ── 12-08: 분야는 낱말이 아니라 Supervisor 모델이 정한다 ─────────────
+@pytest.mark.parametrize("question", ["초과하면 어떻게 돼?", "어제 초과한 굴뚝", "곧 넘을 굴뚝", "그럼 SOx는?", "몇 시간 기준이야?", "TMS 안 달면 어떻게 되나요"])
+def test_code_route_leaves_every_domain_to_the_supervisor(question):
+    """'초과'가 든 법령 질문이 데이터로 새던 낱말 분류(W_LAW·W_DATA·FOLLOW 등)를 지웠다. 코드는 영상 말만 정한다."""
+    assert code_route(question, "data") == ([], "")
+
+
+def test_code_route_still_isolates_video():
+    assert code_route("굴뚝 카메라 영상 보여줘", None) == (["video"], "code")
+
+
+def test_supervisor_defines_domains_by_where_the_answer_comes_from():
+    for words in ("측정 자료에서 나오는 답", "AI 판정·예측에서 나오는 답", "법·규정이 정해 둔 것에서 나오는 답", "그 결과·해야 할 일을 물으면 law"):
+        assert words in R_SUP
+
+
+def test_law_question_with_data_words_goes_to_law_when_the_supervisor_says_so(pgdb, orch_on):
+    bd = OrchBedrock(route=[[tu("route", d=["law"])]], law=[[tu("search_law", query="배출허용기준 초과 시 개선명령")]])
+    out = run(pgdb, bd, "초과하면 어떻게 돼?")
+    assert who(bd) == ["route", "law"] and out["orch"]["domains"] == ["law"] and out["orch"]["by"] == "model"

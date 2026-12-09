@@ -50,16 +50,6 @@ def empty_cells(db: Db, scope: Scope, item: str, period: Period, focus: str, as_
           FROM obs.measurement_30m m JOIN st ON st.stack_key = m.stack_key
           WHERE m.item = %s AND m.measured_at >= %s AND m.measured_at < %s
           GROUP BY m.stack_key
-        ), tail AS (
-          SELECT DISTINCT ON (m.stack_key) m.stack_key, m.measured_at AS tail_at, m.status_code AS tail_code
-          FROM obs.measurement_30m m JOIN st ON st.stack_key = m.stack_key
-          WHERE m.item = %s AND m.measured_at >= %s AND m.measured_at < %s
-          ORDER BY m.stack_key, m.measured_at DESC
-        ), lastok AS (
-          SELECT m.stack_key, max(m.measured_at) AS last_ok
-          FROM obs.measurement_30m m JOIN st ON st.stack_key = m.stack_key
-          WHERE m.item = %s AND m.status_code = 0 AND m.value IS NOT NULL AND m.measured_at < %s
-          GROUP BY m.stack_key
         ), brk AS (
           -- 끊김: 정상 값의 다음 정상 값이 30분 뒤가 아니다(그 사이가 빈 칸). 기간 끝 바로 앞의 마지막 정상 값 다음이 기간 안이면 그것도 끊김
           SELECT v.stack_key, count(*) FILTER (WHERE v.nxt IS DISTINCT FROM v.measured_at + interval '30 minutes' AND v.measured_at + interval '30 minutes' < %s) AS n_breaks
@@ -71,11 +61,18 @@ def empty_cells(db: Db, scope: Scope, item: str, period: Period, focus: str, as_
         SELECT st.stack_key, st.stack_code, st.display_name, st.region_sido, coalesce(brk.n_breaks, 0) AS n_breaks,
                agg.n_rows, agg.n_ok, agg.n_null_value, {", ".join(f"agg.n_{k}" for k in REASONS)},
                tail.tail_at, tail.tail_code, c.display_ko AS tail_reason, lastok.last_ok
-        FROM st LEFT JOIN agg ON agg.stack_key = st.stack_key LEFT JOIN tail ON tail.stack_key = st.stack_key
-        LEFT JOIN ref.status_code c ON c.code = tail.tail_code LEFT JOIN lastok ON lastok.stack_key = st.stack_key
-        LEFT JOIN brk ON brk.stack_key = st.stack_key
+        FROM st LEFT JOIN agg ON agg.stack_key = st.stack_key LEFT JOIN brk ON brk.stack_key = st.stack_key
+        -- 기간 마지막 줄·마지막 정상 값은 굴뚝마다 기본 키(stack_key, item, measured_at)를 거꾸로 한 줄만 읽는다(12-07 운영: '일주일 자주 끊긴 굴뚝'
+        -- 20초 초과. 마지막 정상 값을 전체 이력 GROUP BY로 구해 기간과 상관없이 모든 줄을 훑었다)
+        LEFT JOIN LATERAL (SELECT m.measured_at AS tail_at, m.status_code AS tail_code FROM obs.measurement_30m m
+                           WHERE m.stack_key = st.stack_key AND m.item = %s AND m.measured_at >= %s AND m.measured_at < %s
+                           ORDER BY m.measured_at DESC LIMIT 1) tail ON TRUE
+        LEFT JOIN ref.status_code c ON c.code = tail.tail_code
+        LEFT JOIN LATERAL (SELECT m.measured_at AS last_ok FROM obs.measurement_30m m
+                           WHERE m.stack_key = st.stack_key AND m.item = %s AND m.measured_at < %s AND m.status_code = 0 AND m.value IS NOT NULL
+                           ORDER BY m.measured_at DESC LIMIT 1) lastok ON TRUE
         """,
-        [*sp, item, period.start, period.end, item, period.start, period.end, item, period.end, period.end, item, period.start, period.end],
+        [*sp, item, period.start, period.end, period.end, item, period.start, period.end, item, period.start, period.end, item, period.end],
     )
     expected = period.slots
     last_slot = period.end - SLOT

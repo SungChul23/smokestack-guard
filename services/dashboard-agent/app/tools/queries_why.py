@@ -1,6 +1,6 @@
 """'왜 지금 초과로 나와?'(12-07 결정): 원인 추정이 아니라 판단 근거를 사실로 답한다.
 
-- 가장 최근에 받은 정상 값(최근 3시간 안)과 그 시각, 허용기준, 기준 대비 % → 초과·근접·정상.
+- 가장 최근 측정분(30분 한 칸)의 정상 값과 그 시각, 허용기준, 기준 대비 % → 초과·근접·정상.
 - 지금 넘은 상태가 이어지면 언제부터(최근 24시간 안).
 - 그 구간(넘은 구간, 없으면 최근 값) 바로 앞에 값이 비어 있었으면 얼마나·무슨 상태였나(가동중지·점검 등, 1시간 이상일 때만): 재가동 직후 값일 수 있다.
 - 기준의 200%를 넘으면 측정기 이상일 수 있다는 안내. 설비 원인은 이 자료로 알 수 없다고 밝힌다.
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from app.tools.core import ITEM_LABEL, LATEST_HOURS, SLOT, Db, Scope, ToolResult, resolve_period
+from app.tools.core import ITEM_LABEL, SLOT, Db, Scope, ToolResult, resolve_period
 from app.tools.queries import _check_item, _meta, _round
 from app.tools.queries_limit import limit_status
 
@@ -25,10 +25,10 @@ def why_now(db: Db, scope: Scope, item: str, now: datetime, as_of: datetime | No
     title = f"{scope.label} {ITEM_LABEL[item]} 지금 상태의 근거"
     meta = _meta(item, resolve_period("latest", now, as_of), as_of)
     x = base.rows[0] if base.rows else None
-    fresh_from = (as_of + SLOT - timedelta(hours=LATEST_HOURS)) if as_of else None
+    fresh_from = as_of  # '지금' = 가장 최근 한 칸(12-07 2차 결정)
     if not x or x.get("latest_at") is None or (fresh_from and x["latest_at"] < fresh_from):
         last = x.get("latest_at") if x else None
-        return ToolResult("why_now", "empty", title, [], [], {"last_ok": last, "hours": LATEST_HOURS}, meta)
+        return ToolResult("why_now", "empty", title, [], [], {"last_ok": last}, meta)
     ratio = x.get("latest_ratio_pct")
     state = "자료 없음" if ratio is None else ("초과" if ratio >= 100 else ("근접" if ratio >= 90 else "정상"))
     start = x.get("exceeding_since") or x["latest_at"]  # 지금 넘은 구간의 시작(넘지 않았으면 최근 값)

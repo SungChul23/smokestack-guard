@@ -67,15 +67,6 @@ def test_validate_call_checks_number_ranges():
     assert any("숫자가 아님" in p for p in validate_call("rank", {"top_n": "많이"}))
 
 
-def test_guards_text_only_answers():
-    from app.tools.guards import check_calls
-
-    assert check_calls([], "표준산소농도가 뭐야?", "산소 함량을 통일하는 개념입니다.")  # 법령 질문을 검색 없이 답함
-    assert not check_calls([], "주식 종목 추천해줘", "저는 굴뚝 TMS 질문만 도와드립니다.")
-    assert check_calls([], "NOx 순위", "다음 중 어느 범위를 볼까요?")  # 글로 되묻기
-    assert not check_calls([{"tool": "margin", "args": {"scope": "stack_named"}}], "허용기준까지 여유가 얼마나 돼", "")
-
-
 def test_leak_filter_catches_verbatim_prompt_copy():
     from app.prompt import SYSTEM
     from app.tools.guards import leaks_prompt
@@ -98,21 +89,15 @@ def test_leak_filter_does_not_flag_a_normal_refusal_that_reuses_scope_words():
     assert leaks_prompt("규칙입니다.\n" + "\n".join(SYSTEM.splitlines()[3:7]), SYSTEM)  # 여러 규칙을 옮기면 유출
 
 
-def test_a_text_that_ends_in_a_question_is_asking_in_text():
-    from app.tools.guards import ASK_IN_TEXT_PROBLEM, check_calls
+def test_text_answers_are_not_judged_by_words():
+    """12-08: 질문 낱말·글 모양을 보던 정규식을 지웠다. 도구 없는 글 답은 검사 문제가 아니라 chat이 고정 문장으로 바꾼다."""
+    from app.tools.guards import check_calls
 
-    q = "혹시 롯데케미칼 916번 굴뚝의 특정 물질에 대해 최신 측정값이나 추이를 알고 싶으신가요?"
-    assert check_calls([], "이 굴뚝", q) == [ASK_IN_TEXT_PROBLEM]
-    assert not check_calls([], "주식 추천해줘", "굴뚝 측정값과 법령만 도와드립니다.")
+    for q, text in [("이 굴뚝", "혹시 최신 측정값이나 추이를 알고 싶으신가요?"), ("마지막 정상 수신은?", "NOx의 가장 최근 정상 값은 56.95 ppm입니다."),
+                    ("측정기기가 고장 나서 어떻게 해야 해?", "측정기기 고장은 서비스 범위 밖입니다.")]:
+        assert check_calls([], q, text) == [], q
 
 
-def test_text_that_states_values_without_a_tool_or_repeats_the_previous_turn_is_sent_back():
-    from app.tools.guards import NO_TOOL_DATA_PROBLEM, check_calls
-
-    for text in ["직전 대화에서 이미 확인하신 내용입니다.", "NOx의 가장 최근 정상 값은 56.95 ppm입니다.", "마지막 정상 값은 2026-11-12 11:30 측정분입니다.", "| 순위 | 굴뚝 |\n|---|---|"]:
-        assert check_calls([], "마지막 정상 수신은?", text) == [NO_TOOL_DATA_PROBLEM], text
-    assert not check_calls([], "주식 추천해줘", "굴뚝 측정값과 법령만 도와드립니다. 리포트는 아직 준비 중입니다.")
-    assert not check_calls([], "상위 1000곳", "한 번에 최대 40곳까지 조회할 수 있습니다.")
 
 
 def test_invalid_enum_feedback_lists_the_allowed_values():
@@ -126,34 +111,8 @@ def test_stack_tools_accept_a_site_name_scope_because_the_server_finds_the_stack
     assert validate_call("rank", {"scope": "site_named", "name": "대왕페이퍼"}) == []
 
 
-def test_situation_questions_without_a_tool_are_sent_back_to_search_law():
-    """법령 단어가 없어도 '상황 + 해야 할 일·허용 여부·처분'을 묻는데 도구 없이 거절하면 search_law로 되돌린다(2026-11-27 실제 사례)."""
-    from app.tools.guards import NORM_PROBLEM, check_calls
-
-    refusal = "측정기기 고장이나 유지보수는 굴뚝 TMS 서비스 범위 밖입니다."
-    for q in [
-        "측정기기가 고장 나서 값이 3일째 안 들어오는데 어떻게 해야 해?",
-        "경고가 계속 뜨는데 무시해도 돼?",
-        "측정기기 점검한다고 며칠 꺼두면 처벌받아?",
-        "자가측정 결과를 안 남기면 어떻게 돼?",
-    ]:
-        assert NORM_PROBLEM in check_calls([], q, refusal), q
 
 
-def test_value_and_status_questions_are_not_pushed_to_search_law():
-    from app.tools.guards import NORM_PROBLEM, check_calls
-
-    text = "해당 굴뚝은 지금 값이 없습니다."
-    for q in [
-        "화성그린에너지밸류 1번 굴뚝 값이 3일째 안 들어오는데 왜 그래?",
-        "오늘 값이 안 들어온 굴뚝은?",
-        "지금 기준을 넘긴 굴뚝 알려줘",
-        "다음 주 NOx 예측해줘",
-        "주식 어떻게 해야 해?",  # 분야 단서가 없으면 걸지 않는다(범위 밖 거절은 그대로)
-    ]:
-        assert NORM_PROBLEM not in check_calls([], q, text), q
-    # 도구를 불렀으면 이 검사는 하지 않는다
-    assert NORM_PROBLEM not in check_calls([{"tool": "why_empty", "args": {"scope": "stack_named", "name": "대왕페이퍼"}}], "측정기기 고장 어떻게 해야 해?", "")
 
 
 def test_prompt_and_tool_docs_route_situation_questions_to_search_law():
@@ -173,10 +132,10 @@ def test_decision_tools_are_listed_with_their_own_scopes_and_views():
     assert {"decision_status", "forecast"} <= set(spec)
     ds = spec["decision_status"]["inputSchema"]["json"]
     assert ds["properties"]["scope"]["enum"] == ["stack_named", "site_named"] and ds["required"] == ["scope"]  # 화면 선택 없음(spec 325)
-    assert ds["properties"]["view"]["enum"] == ["status", "cause"]
+    assert ds["properties"]["view"]["enum"] == ["status", "cause", "history", "check"]  # 12-09: 판정 이력·예측 대 실측
     assert validate_call("decision_status", {"scope": "stack_named", "name": "대왕페이퍼 1번 굴뚝", "view": "cause"}) == []
     assert validate_call("decision_status", {"scope": "national"})  # 판정 상태는 굴뚝·사업장 하나
-    assert validate_call("decision_status", {"scope": "stack_named", "period": "today"})  # 받지 않는 칸
+    assert validate_call("decision_status", {"scope": "stack_named", "measure": "max"})  # 받지 않는 칸(12-09: 기간은 history·check가 받는다)
     assert validate_call("forecast", {}) == [] and validate_call("forecast", {"scope": "region", "region": "경기", "top_n": 5}) == []
 
 

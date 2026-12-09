@@ -11,9 +11,17 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from app.tools.core import ITEMS, SLOT, Db, Period, Scope, ToolResult, _slots
+from app.tools.core import ALL_ITEMS, SLOT, Db, Period, Scope, ToolResult, _slots
 from app.tools.queries import MAX_ROWS
-from app.tools.report import _aggregate, _item_of, _r, assemble, peaks_from_agg, prior_period
+from app.tools.report import (
+    _aggregate,
+    _item_of,
+    _r,
+    assemble,
+    peaks_from_agg,
+    pick_items,
+    prior_period,
+)
 from app.tools.report_snapshot import load
 
 MAX_DAYS = 92  # 한 번에 볼 수 있는 가장 긴 기간(약 3달)
@@ -106,7 +114,7 @@ def _add(acc: dict, key: str, subject: str, item: str, n_rows: int, n_ok: int, m
 def _from_row(acc: dict, row: dict, keys: set[str] | None) -> None:
     if keys is not None and row["stack_key"] not in keys:
         return
-    for i in ITEMS:
+    for i in ALL_ITEMS:  # 12-09: 7종(예전 스냅샷은 NOx·SOx 칸만 있어 다른 물질은 '행 없음'으로 더해진다)
         n_ok = row.get(f"{i}_n_ok")
         if n_ok is None:  # 예전 스냅샷: 결측 시간으로 되돌린다(하루 48칸)
             gap = row.get(f"{i}_gap_min")
@@ -122,7 +130,7 @@ def _from_row(acc: dict, row: dict, keys: set[str] | None) -> None:
 def _from_agg(acc: dict, agg: dict[str, dict]) -> None:
     for key, rec in agg.items():
         acc.setdefault(key, {"stack_key": key, "subject": rec["subject"], "items": {}})
-        for i in ITEMS:
+        for i in ALL_ITEMS:
             m = _item_of(rec, i)
             _add(acc, key, rec["subject"], i, m["n_rows"], m["n_ok"], m["mean"], m["max"], m["max_at"], m["exceed"], m["limit"], m["last_ok"], m.get("near", 0),
                  (m.get("gap_max", 0), m.get("gap_from"), m.get("gap_to"), m.get("gap_count", 0)), (rec.get("site_name"), rec.get("stack_code")))
@@ -140,7 +148,7 @@ def merge(db: Db, scope: Scope, period: Period, now: datetime) -> tuple[dict[str
     def fill(a: datetime, b: datetime) -> None:  # 스냅샷이 없는 구간은 원자료로 한 번에
         b = min(b, period.end)
         if b > a:
-            _from_agg(acc, _aggregate(db, scope, Period("fill", "", a, b, _slots(a, b)), ITEMS))
+            _from_agg(acc, _aggregate(db, scope, Period("fill", "", a, b, _slots(a, b)), ALL_ITEMS))
 
     while day < period.end:
         snap = load(db, day) if day < today0 and day >= period.start and day + DAY <= period.end else None
@@ -171,7 +179,7 @@ def merge(db: Db, scope: Scope, period: Period, now: datetime) -> tuple[dict[str
     return out, expected, used, filled
 
 
-def merged_report(db: Db, scope: Scope, period: Period, now: datetime, as_of: datetime | None, limit: int | None = MAX_ROWS) -> ToolResult:
+def merged_report(db: Db, scope: Scope, period: Period, now: datetime, as_of: datetime | None, limit: int | None = MAX_ROWS, pollutants: list[str] | None = None) -> ToolResult:
     """큰 범위 리포트: 날짜별 결과를 합친다. 비교 기간도 같은 방식이다."""
     agg, expected, used, filled = merge(db, scope, period, now)
     prev = prior_period(period)
@@ -179,7 +187,8 @@ def merged_report(db: Db, scope: Scope, period: Period, now: datetime, as_of: da
     notes = [f"하루 단위 결과를 합친 값입니다(스냅샷 {used}일" + (f", 원자료로 바로 계산 {filled}일" if filled else "") + ")."]
     if filled and used == 0 and filled > 7:
         notes.append("일일 배치 결과가 아직 없어 원자료에서 바로 계산했습니다. 기간이 길면 느릴 수 있습니다.")
-    return assemble(db, scope, period, agg, expected, prev, agg_prev, exp_prev, peaks_from_agg(agg), as_of, limit, tuple(notes))
+    shown = pick_items(agg, agg_prev, pollutants)[0]
+    return assemble(db, scope, period, agg, expected, prev, agg_prev, exp_prev, peaks_from_agg(agg, shown), as_of, limit, tuple(notes), pollutants=pollutants)
 
 
 def is_big(scope: Scope) -> bool:

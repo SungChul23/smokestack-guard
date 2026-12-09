@@ -18,8 +18,9 @@ import time
 from datetime import datetime, timedelta
 from typing import Annotated, Any, TypedDict
 
-from app.orch.prompts import AGENTS, INTERMEDIATE, JUDGE_ALIASES, R_SUP, ROUTE, SPECS
-from app.orch.route import basis_ask, code_route, fixed_plan
+from app.orch.prompts import AGENTS, DATA_TOOLS, INTERMEDIATE, JUDGE_ALIASES, R_SUP, ROUTE, SPECS
+from app.orch.route import code_route, fixed_plan
+from app.tools import semantic
 from app.tools.llm_schema import tool_schema
 
 MAX_AGENTS = 3
@@ -37,7 +38,9 @@ def _allowed(tools: list[dict]) -> set[str]:
     return out
 
 
-ALLOWED = {a: _allowed(tools) | (set(JUDGE_ALIASES) if a in ("decision", "general") else set()) for a, (_, tools) in AGENTS.items()}  # 옛 판정 이름도 받는다
+_DATA_INNER = set(semantic.TARGETS) | set(DATA_TOOLS)  # data·why·info가 풀려 가는 내부 도구 + 옛 q 이름(기록·시험이 쓰는 이름, 12-09)
+ALLOWED = {a: _allowed(tools) | (set(JUDGE_ALIASES) if a in ("decision", "general") else set()) | (_DATA_INNER if a in ("data", "general") else set())
+           for a, (_, tools) in AGENTS.items()}  # 옛 판정 이름도 받는다
 _UNCLEAR = {"toolUse": {"toolUseId": "pass-all", "name": "cannot", "input": {"why": "unclear"}}}  # 맡을 Agent가 없을 때의 고정 안내
 
 
@@ -84,7 +87,8 @@ def normalize(call: dict, now: datetime) -> dict:
             rel = {now.date().isoformat(): "today", (now.date() - timedelta(days=1)).isoformat(): "yesterday"}.get(d)
             if rel:
                 a["period"] = rel
-    return {**call, "args": {k: v for k, v in a.items() if k in sch}}
+    keep = ({"detail"} if t == "cannot" else set()) | {"part", "from_step"}  # 코드가 넣는 칸(12-09: 못 하는 이유) + 질문 번호·앞 단계
+    return {**call, "args": {k: v for k, v in a.items() if k in sch or k in keep}}
 
 
 class Orchestrator:
@@ -175,6 +179,17 @@ class Orchestrator:
             if name == "q":
                 name = str(inp.pop("tool", "") or "")
                 inp = {k: v for k, v in inp.items() if v not in (None, "", {}, [])}
+            meta = {k: inp.pop(k) for k in ("part", "from_step") if k in inp}  # 질문 번호·앞 단계(12-09): 도구 칸이 아니라 실행 순서용
+            if name in semantic.RESOLVE:  # 측정 자료 칸 → 내부 조회(12-09, app/tools/semantic.py 한 곳)
+                asked = name
+                try:
+                    name, inp = semantic.resolve(name, {k: v for k, v in inp.items() if v not in (None, "", {}, [])})
+                except semantic.Unsupported as e:  # 못 하는 조합: 다른 도구로 바꾸지 않고 이유를 그대로(사용자에게 보인다)
+                    self.tr.add("code", "조회 칸", f"{asked} 칸 조합을 조회하지 못함: {e}")
+                    name, inp = "cannot", {"why": "unsupported", "detail": str(e)}
+                else:
+                    self.tr.add("code", "조회 칸", f"{asked} → {name}")
+            inp = {**inp, **meta}
             if name not in ALLOWED.get(agent, {name}):  # 자기 분야 밖 도구(이름 목록이 강제되지 않아 통과하던 것, 12-06): 빼고 '일부 처리 못 함'
                 with self._lock:
                     self.ignored.setdefault(agent, []).append(tu["toolUseId"])
@@ -277,10 +292,6 @@ class Orchestrator:
     def _first(self, user_msg: dict) -> tuple[list[dict], str, list[str]]:
         from app.orch import open_mode
 
-        if not open_mode() and self.has_history and basis_ask(self.q):  # '몇 시간 기준이야?': 직전 답의 기준 문장(모델 없이, 12-07)
-            self.by, self.domains = "fixed", ["fixed"]
-            self.tr.add("code", "고정 계획", "직전 답의 기준을 물음 → 기준 문장(모델 호출 없음)")
-            return [{"toolUse": {"toolUseId": "basis0", "name": "last_basis", "input": {}}}], "", []
         whole = None if open_mode() else fixed_plan(self.q)
         plan = whole or (None if open_mode() else self.name_plan)
         if plan:
