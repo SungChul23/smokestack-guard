@@ -36,7 +36,7 @@ Access 토큰에는 이메일이 없다. 화면은 ID 토큰의 `email`을 쓴�
 
 | 이름 | 종류 | 값 | 읽는 주체 |
 |---|---|---|---|
-| `/tms/app/secret/invite-code` | SecureString | 초대 코드(A가 정한 문구, 한글 가능) | 앱 서버(API) |
+| `/tms/app/secret/invite-code` | SecureString | 초대 코드(A가 정한 문구, 한글 가능). 한 줄에 하나씩 여러 개 가능, 하나만 맞으면 통과(12-09) | 앱 서버(API) |
 | `/tms/auth/google-oauth-client-id` | String | Google 클라이언트 ID | 사람(백업) |
 | `/tms/auth/google-oauth-client-secret` | SecureString | Google 클라이언트 시크릿 | 사람(백업). 서버는 못 읽음 |
 
