@@ -427,6 +427,14 @@ def _compose_lines(r: ToolResult) -> list[str]:
         return [n for n in r.notices]
     vcol = next((c for c in r.columns if c["key"] == "v"), None)
     heads = [c["label"] for c in r.columns if c["key"][:1] == "g" and c["key"][1:].isdigit()]  # 묶기 칸 g0·g1…(단계 칸 grade와 구분)
+    cmp_ = s.get("compare")
+    if cmp_ and cmp_.get("n_matched_a") is not None:  # 목록끼리 두 시점 비교(12-09): 개수 차이
+        d = int(cmp_["n_matched_a"]) - int(cmp_["n_matched_b"] or 0)
+        return [f"{cmp_['label_b']}에는 {cmp_['n_matched_b']}곳, 이번에는 {cmp_['n_matched_a']}곳입니다({'+' if d > 0 else ''}{d}곳).", *r.notices]
+    if cmp_ and rows and rows[0].get("dv") is not None and vcol is not None:  # 묶음별 두 시점: 첫 줄의 이번·비교·차이
+        x, u = rows[0], (vcol.get("unit") or "")
+        where = " · ".join(str(x[f"g{i}"]) for i in range(len(heads)))
+        return [f"{where}: 이번 {_n(x['v'], 1)}{u}, {cmp_['label_b']} {_n(x['v_b'], 1)}{u}(차이 {'+' if x['dv'] > 0 else ''}{_n(x['dv'], 1)}{u}). 묶음 {len(rows)}개는 표에 있습니다.", *r.notices]
     if "n_matched" in s:  # 단계 목록
         x = rows[0]
         return [f"모두 {s['n_matched']}곳입니다. 가장 높은 곳은 {x['who']}({x['item']} {_n(x['v'], 1)}%, {x['grade']})입니다.", *r.notices]
@@ -458,6 +466,20 @@ def render(r: ToolResult) -> str:
     lines: list[str] = [r.title] if r.title else []
     if r.tool == "data":  # 조립 조회(12-09, compose.py): 칸이 정한 값 칸(v)을 그대로 읽는다
         lines += _compose_lines(r)
+    elif r.tool == "decision_history" and r.status == "ok":  # 판정 흐름(12-09)
+        x, when = r.rows[0], r.meta.period_label or "기간"
+        changed = f" 마지막으로 바뀐 것은 {_t(x['changed_at'])} 판정({x['changed']}, {x['changed_rule']})입니다." if x.get("changed_at") else f" {when} 동안 단계가 바뀌지 않았습니다."
+        many = f" (굴뚝·물질 {s['n']}개는 표에)" if s["n"] > 1 else ""
+        lines.append(f"{x['subject']} {x['item']}는 지금 {x['stage']}이고 {_t(x['since'])} 판정부터 약 {_n(x['hours'], 1)}시간 이어졌습니다. "
+                     f"{when}에 주의 이상이 {x['n_alert_starts']}번, AI 사전 예측이 {x['n_ai_starts']}번 시작됐습니다.{changed}{many}")
+        lines += [n for n in r.notices if n not in lines]
+    elif r.tool == "decision_check" and r.status == "ok":  # 예측 대 그 뒤 실측(12-09)
+        parts = [f"{k} {s['n_' + k]}" for k in ("맞춤", "놓침", "헛예측", "맞음(진입 없음)", "결과 대기", "대상 아님", "판단 불가") if s.get("n_" + k)]
+        lines.append(f"{r.meta.period_label or '기간'}의 판정 {s['n']}건: " + " · ".join(parts) + ".")
+        x = r.rows[0]
+        if x["verdict"] in ("놓침", "헛예측", "맞춤"):
+            lines.append(f"예: {x['subject']} {x['item']} {_t(x['at'])} 판정은 '{x['said']}'였고, 그 뒤 60분 실측 최고는 {_n(x['max_after'], 1)}%({x['grade_after']})라 {x['verdict']}입니다.")
+        lines += [n for n in r.notices if n not in lines]
     elif r.tool in ("stack_value",):
         lines += _value_lines(r)
     elif r.tool == "margin":

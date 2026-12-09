@@ -73,3 +73,26 @@ def test_render_writes_something_for_every_shape(pgdb):
 def test_at_least_filters_on_the_aggregated_value(pgdb):
     r = data(pgdb, items=["nox"], metric="ratio", agg="latest", by="stack", period="latest", at_least=50)
     assert {x["g0"] for x in r.rows} == {"가나에너지(주) 굴뚝 2", "다라화학㈜ 굴뚝 1"}  # 92%·60%만(40%·20% 제외)
+
+
+def test_days_with_an_exceedance(pgdb):
+    r = data(pgdb, items=["nox"], metric="exceed", agg="count", by="day", date_from="2026-11-10", date_to="2026-11-12")
+    assert {x["g0"]: x["v"] for x in r.rows} == {"2026-11-11": 2, "2026-11-10": 1}  # 초과한 날 이틀(11-10 마바제철 300%), 초과 0인 11-12는 빠진다
+
+
+def test_limit_scale_is_a_what_if_on_the_same_data(pgdb):
+    now = data(pgdb, items=["nox"], metric="grade", agg="latest", grade="위험", or_above=True, period="latest")
+    lower = data(pgdb, items=["nox"], metric="grade", agg="latest", grade="위험", or_above=True, period="latest", limit_scale=0.6)
+    assert now.summary["n_matched"] == 1 and lower.summary["n_matched"] == 2  # 기준을 0.6배로 낮추면 60%였던 다라화학도 100%로 위험 이상
+    assert any("가정한 계산" in n for n in data(pgdb, items=["nox"], metric="ratio", agg="latest", by="stack", period="latest", limit_scale=0.9).notices)
+
+
+def test_two_moments_side_by_side(pgdb):
+    from app.tools.plan_call import Ctx, run_tool
+    from tests.conftest import NOW
+
+    r = run_tool("compose", {"scope": "national", "items": ["nox"], "metric": "grade", "agg": "latest", "grade": "주의", "or_above": True,
+                             "period": "latest", "period_b": "yesterday_same_time"}, Ctx(pgdb, NOW, []))
+    c = r.summary["compare"]
+    assert c["n_matched_a"] == 1 and c["n_matched_b"] is not None and "하루 전 같은 시각" in c["label_b"]
+    assert "이번에는 1곳" in render(r)

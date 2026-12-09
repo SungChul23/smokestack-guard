@@ -89,3 +89,13 @@ def test_a_region_trend_now_runs_through_the_composer(pgdb, monkeypatch):
     call = {"toolUse": {"toolUseId": "d0", "name": "data", "input": {"agg": "series", "scope": "region", "region": "경기", "by": "site", "period": "today"}}}
     out = run(pgdb, OrchBedrock(route=DATA_ROUTE, data=[[call]]), "경기도 사업장별 오늘 추이")
     assert out["status"] == "ok" and out["results"][0]["tool"] == "data", out["text"]
+
+
+def test_new_fields_from_real_questions():
+    assert resolve("data", {"name": "가나에너지", "vs": {"same_region": True}})[0] == "region_compare"  # '같은 지역 안에서 어느 정도야'
+    t, a = resolve("data", {"metric": "grade", "grade": "주의", "or_above": True, "vs": {"period_b": "yesterday_same_time"}})  # '어제 같은 시각보다 주의 대상이 늘었어?'
+    assert t == "compose" and a["period_b"] == "yesterday_same_time"
+    t, a = resolve("data", {"metric": "exceed", "agg": "count", "limit_scale": 0.9, "period": "month"})  # '기준이 10% 낮아지면'
+    assert t == "compose" and a["limit_scale"] == 0.9
+    t, a = resolve("data", {"metric": "exceed", "agg": "count", "by": "day", "period": "this_week"})  # '이번 주 초과한 날이 며칠'
+    assert t == "compose" and a["by"] == "day"

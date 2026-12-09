@@ -132,10 +132,10 @@ def test_decision_tools_are_listed_with_their_own_scopes_and_views():
     assert {"decision_status", "forecast"} <= set(spec)
     ds = spec["decision_status"]["inputSchema"]["json"]
     assert ds["properties"]["scope"]["enum"] == ["stack_named", "site_named"] and ds["required"] == ["scope"]  # 화면 선택 없음(spec 325)
-    assert ds["properties"]["view"]["enum"] == ["status", "cause"]
+    assert ds["properties"]["view"]["enum"] == ["status", "cause", "history", "check"]  # 12-09: 판정 이력·예측 대 실측
     assert validate_call("decision_status", {"scope": "stack_named", "name": "대왕페이퍼 1번 굴뚝", "view": "cause"}) == []
     assert validate_call("decision_status", {"scope": "national"})  # 판정 상태는 굴뚝·사업장 하나
-    assert validate_call("decision_status", {"scope": "stack_named", "period": "today"})  # 받지 않는 칸
+    assert validate_call("decision_status", {"scope": "stack_named", "measure": "max"})  # 받지 않는 칸(12-09: 기간은 history·check가 받는다)
     assert validate_call("forecast", {}) == [] and validate_call("forecast", {"scope": "region", "region": "경기", "top_n": 5}) == []
 
 

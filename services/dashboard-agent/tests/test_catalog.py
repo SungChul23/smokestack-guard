@@ -165,6 +165,7 @@ def test_llm_tool_list_unchanged():
     # 2026-12-07 갱신: rank metric 기본을 ratio(기준 대비 %)로, ppm 순은 'ppm·농도·측정값 크기'를 말할 때만(운영: 울산 1위가 81%, 128% 초과 굴뚝은 아래).
     # 2026-12-08 갱신: limit_status에 grade·or_above·at_least(지금 측정값 등급·초과 포함)를 모델 칸으로(낱말 보정 fixups를 지움).
     # 2026-12-08 갱신: trend 설명에 '사업장 하나면 굴뚝별'(튜토리얼 예시 '○○ 사업장 오늘 추세', C-1).
+    # 2026-12-09 갱신: decision_status view에 history(지난 판정 흐름)·check(예측 대 그 뒤 실측)와 설명(판정 이력은 이제 있다).
     # 도구 선택 정확도는 생성 문항으로 다시 재지 않는다 — 운영 질의 기록(spec 323)의 반응 신호로 본다.
     now = json.loads(json.dumps(build_tools(), ensure_ascii=False, sort_keys=True))
     before = json.loads((FIX / "llm_tools_snapshot.json").read_text(encoding="utf-8"))

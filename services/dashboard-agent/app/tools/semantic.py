@@ -13,7 +13,7 @@ from typing import Any
 
 METRICS = ("ratio", "value", "grade", "exceed", "empty", "change", "stacks")
 AGGS = ("latest", "mean", "max", "min", "median", "stddev", "peak_time", "series", "headroom", "count", "any", "longest", "new", "rate", "rise", "between", "streak")
-BY = ("stack", "site", "sido", "sigungu", "hour_of_day", "status")
+BY = ("stack", "site", "sido", "sigungu", "hour_of_day", "day", "status")
 PRESETS = ("top5", "alerts", "rising_notice")
 GRADES = ("주의", "경고", "위험", "초과")
 EMPTY_REASONS = ("stopped", "no_signal", "maintenance", "inspection", "checking", "not_monitored", "null_value", "no_row", "breaks")
@@ -21,7 +21,7 @@ COMMON = ("scope", "name", "region", "pollutant", "period", "date", "date_from",
 
 # 옮겨 갈 수 있는 내부 도구(ALLOWED 검사에 쓴다)
 TARGETS = frozenset({"value", "rank", "site_view", "trend", "limit_status", "empty_cells", "surge", "hour_pattern", "margin", "stack_summary",
-                     "signal", "compare", "screen", "why_now", "device_suspect", "site_info", "find", "last_ok", "compose"})
+                     "signal", "compare", "screen", "why_now", "device_suspect", "site_info", "find", "last_ok", "compose", "region_compare"})
 OLD_ITEMS = ("nox", "sox")  # 기존 조회 함수가 받는 물질(하나씩). 그 밖·여럿은 조립 조회
 CODE = {"dust": "tsp"}  # 모델 이름 → 관측 DB 코드
 
@@ -57,7 +57,12 @@ def resolve_data(a: dict) -> tuple[str, dict]:
         return "screen", {k: v for k, v in base.items() if k in ("scope", "name", "region")} | {"show": show}
     metric, agg, by = a.get("metric") or "", a.get("agg") or "", a.get("by") or ""
     vs = a.get("vs") or {}
-    if vs:
+    if vs.get("same_region") and a.get("name"):  # '같은 지역 안에서 어느 정도야'(12-09): 사업장의 지역 안 위치
+        return "region_compare", {k: v for k, v in base.items() if k in ("name", "pollutant", "period", "date")} | {"scope": "site_named"}
+    pb = vs.get("period_b") if vs and not _single(a) else None  # 여러 곳을 두 시점으로(묶음 비교)는 조립 조회
+    if pb or a.get("limit_scale") or by == "day":
+        old_ok = False
+    if vs and not pb:
         out = {**base, "measure": agg if agg in ("mean", "max", "min", "last") else "mean"}
         if vs.get("name_b"):
             return "compare", {**out, "compare_by": "target", "name_b": vs["name_b"]}
@@ -74,7 +79,8 @@ def resolve_data(a: dict) -> tuple[str, dict]:
     def comp(**over: Any) -> tuple[str, dict]:
         """조립 조회로(정의·계산은 app/tools/compose.py 한 곳)."""
         out = {**{k: v for k, v in base.items() if k != "pollutant"}, "items": items or ["nox"], "metric": metric, "agg": agg or "latest",
-               **({"by": by} if by else {}), **{k: a[k] for k in ("grade", "or_above", "at_least", "empty_reason", "sort", "top_n") if a.get(k) not in (None, "", False)}}
+               **({"by": by} if by else {}), **({"period_b": pb} if pb else {}),
+               **{k: a[k] for k in ("grade", "or_above", "at_least", "empty_reason", "sort", "top_n", "limit_scale") if a.get(k) not in (None, "", False)}}
         return "compose", {**out, **over}
 
     if not old_ok:

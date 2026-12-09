@@ -390,12 +390,40 @@ def _card_compose(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     agg = str(a.get("agg") or "latest")
     period = _period(ctx, a, "latest" if agg == "latest" else ("h24" if agg == "series" else "today"))
     by = a.get("by") or []
+    kw = {"metric": str(a.get("metric") or "ratio"), "agg": agg, "by": [by] if isinstance(by, str) else list(by), "grade": a.get("grade") or None,
+          "or_above": bool(a.get("or_above")), "at_least": a.get("at_least"), "empty_reason": a.get("empty_reason") or None,
+          "sort": str(a.get("sort") or "high"), "top_n": a.get("top_n"), "limit_scale": a.get("limit_scale")}
     try:
-        return compose(ctx.db, scope, items, period, _asof(ctx), metric=str(a.get("metric") or "ratio"), agg=agg, by=[by] if isinstance(by, str) else list(by),
-                       grade=a.get("grade") or None, or_above=bool(a.get("or_above")), at_least=a.get("at_least"), empty_reason=a.get("empty_reason") or None,
-                       sort=str(a.get("sort") or "high"), top_n=a.get("top_n"))
+        res = compose(ctx.db, scope, items, period, _asof(ctx), **kw)
+        pb = str(a.get("period_b") or "")
+        if not pb:
+            return res
+        if pb == "yesterday_same_time":  # '어제 같은 시각'(12-09): 같은 길이의 창을 하루 앞으로
+            period_b = Period("same_time_yesterday", f"하루 전 같은 시각({(period.start - timedelta(days=1)):%m-%d %H:%M})", period.start - timedelta(days=1),
+                              period.end - timedelta(days=1), period.slots)
+        else:
+            period_b = _period(ctx, {"period": pb}, pb)
+        return compare_results(res, compose(ctx.db, scope, items, period_b, _asof(ctx), **kw), period_b)
     except ComposeError as e:
         raise PlanError(str(e)) from e
+
+
+def compare_results(a: ToolResult, b: ToolResult, period_b: Period) -> ToolResult:
+    """같은 조립 조회를 두 기간으로(12-09 묶음 시점 비교): 묶음마다 이번 값·비교 기간 값·차이. 묶음이 없으면 행 수(목록 길이)를 견준다."""
+    keys = [c["key"] for c in a.columns if c["key"][:1] == "g" and c["key"][1:].isdigit()]
+    b_by = {tuple(r.get(k) for k in keys): r for r in b.rows}
+    rows = []
+    for r in a.rows:
+        o = b_by.get(tuple(r.get(k) for k in keys))
+        vb = None if o is None else o.get("v")
+        rows.append({**r, "v_b": vb, "dv": None if (vb is None or not isinstance(r.get("v"), (int, float))) else round(float(r["v"]) - float(vb), 2)})
+    s = {**a.summary, "compare": {"label_b": period_b.label, "n_a": len(a.rows), "n_b": len(b.rows), "n_matched_a": a.summary.get("n_matched"), "n_matched_b": b.summary.get("n_matched")}}
+    cols = list(a.columns)
+    if any("v" == c["key"] for c in cols):
+        vcol = next(c for c in cols if c["key"] == "v")
+        cols += [col("v_b", f"{vcol['label']} — {period_b.label}", vcol.get("unit")), col("dv", "차이", vcol.get("unit"))]
+    out = ToolResult(a.tool, a.status if a.rows or b.rows else "empty", f"{a.title} · {period_b.label}과 비교", cols, rows, s, a.meta, notices=list(a.notices))
+    return out
 
 
 def _card_screen(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -590,7 +618,13 @@ def _card_decision(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     item = str(a.get("pollutant") or "") or None
     if item and item not in ITEMS:
         return ToolResult("decision_status", "empty", notices=[f"AI 판정은 {', '.join(ITEM_LABEL[i] for i in ITEMS)}만 있습니다."])
-    view = "cause" if str(a.get("view") or "status") == "cause" else "status"
+    view = str(a.get("view") or "status")
+    if view in ("history", "check"):  # 판정 이력·예측 대 실측(12-09, queries_ml_history)
+        from app.tools import queries_ml_history as qh
+
+        period = _period(ctx, a, "today")
+        return qh.decision_history(ctx.db, scope, item, period) if view == "history" else qh.decision_check(ctx.db, scope, item, period, _asof(ctx))
+    view = "cause" if view == "cause" else "status"
     return qml.decision_status(ctx.db, scope, item, view, _asof(ctx), now=ctx.now)
 
 
@@ -628,7 +662,7 @@ HANDLERS: dict[str, Handler] = {
     "find": _h(_card_find, None, "query"),
     "status_help": _h(_card_status_help, None),
     # spec 324: AI 판정 결과(ml.decision). 실측 목록(attention)과 구분: 단계·진입 확률·판정 근거는 이 두 도구다
-    "decision_status": _h(_card_decision, "site", "pollutant", "view"),
+    "decision_status": _h(_card_decision, "site", "pollutant", "view", "period", "date", "date_from", "date_to"),
     "forecast": _h(_card_forecast, "any", "pollutant", "top_n"),
 }
 
@@ -650,7 +684,7 @@ CARD_ONLY: dict[str, Handler] = {
     "why_now": _h(_card_why_now, "stack", "pollutant"),  # 측정값 판단 근거(12-08: 데이터 Agent 도구, 정해진 말투 고정 계획은 지움)
     "screen": _h(_card_screen, "any", "show"),
     "compose": _h(_card_compose, "any", "items", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to", "metric", "agg", "by",
-                  "grade", "or_above", "at_least", "empty_reason", "sort", "top_n"),  # 조립 조회(12-09)  # 화면과 같은 묶음(12-08 C-2, 데이터 Agent 도구)
+                  "grade", "or_above", "at_least", "empty_reason", "sort", "top_n", "limit_scale", "period_b"),  # 조립 조회(12-09)  # 화면과 같은 묶음(12-08 C-2, 데이터 Agent 도구)
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}

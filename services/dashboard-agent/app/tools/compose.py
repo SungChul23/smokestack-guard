@@ -41,6 +41,7 @@ DIMS = {
     "sigungu": ("coalesce(st.region_sido, '') || ' ' || coalesce(st.region_sigungu, '')", "시·군·구"),
     "pollutant": ("m.item", "물질"),
     "hour_of_day": ("lpad(extract(hour FROM m.measured_at)::int::text, 2, '0') || '시'", "시간대"),
+    "day": ("to_char(m.measured_at, 'YYYY-MM-DD')", "날짜"),  # 날짜별('초과한 날이 며칠', 12-09)
 }
 METRIC_LABEL = {"ratio": "기준 대비(%)", "value": "측정값", "grade": "단계", "exceed": "초과", "empty": "빈 칸", "change": "변화(%p)", "stacks": "굴뚝 수"}
 AGG_LABEL = {"latest": "지금", "mean": "평균", "max": "최고", "min": "최저", "median": "중앙값", "stddev": "표준편차", "peak_time": "가장 높던 시각",
@@ -67,7 +68,8 @@ def _bucket(grain: str) -> str:
 
 def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datetime | None, *, metric: str = "ratio", agg: str = "latest",
             by: list[str] | None = None, grade: str | None = None, or_above: bool = False, at_least: float | None = None,
-            empty_reason: str | None = None, sort: str = "high", top_n: int | None = None) -> ToolResult:
+            empty_reason: str | None = None, sort: str = "high", top_n: int | None = None, limit_scale: float | None = None) -> ToolResult:
+    """limit_scale: 허용기준을 이 배율로 바꿨다고 가정(0.9 = 기준 10% 낮춤). 비율을 처음 읽을 때 한 번 나눠 초과·단계·순위가 모두 따른다."""
     by = [b for b in (by or []) if b]
     if len(items) > 1 and "pollutant" not in by:  # 물질 여럿: 합치지 않고 나란히
         by.append("pollutant")
@@ -93,9 +95,13 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     base = f"""
         WITH st AS (SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu
                     FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id WHERE {where}),
-        m AS (SELECT m.stack_key, m.item, m.measured_at, m.value, m.ratio_pct, m.status_code FROM obs.measurement_30m m
+        m AS (SELECT m.stack_key, m.item, m.measured_at, m.value, m.ratio_pct{{scaled}} AS ratio_pct, m.status_code FROM obs.measurement_30m m
               JOIN st ON st.stack_key = m.stack_key WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s)"""
     args: list = [*sp, items, period.start, period.end]
+    scale = None if limit_scale in (None, 1, 1.0) else float(limit_scale)
+    if scale is not None and not 0.2 <= scale <= 3:
+        raise ComposeError("기준 배율은 0.2~3 사이로 말해 주십시오(0.9 = 기준 10% 낮춤).")
+    base = base.replace("{scaled}", f" / {scale:.4f}" if scale else "")
     if metric == "grade":
         return _grades(db, base, args, by, dims_sql, heads, scope, items, period, as_of, grade, or_above)
     unit = unit_of(items[0]) if len(items) == 1 else "값"
@@ -155,7 +161,7 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
                "metric": metric, "agg": agg, "by": by, "sort": sort}
     if out and agg != "series":
         summary["top"] = {**{heads[i]: out[0][f"g{i}"] for i in range(len(by))}, "값": out[0]["v"]}
-    notices = []
+    notices = [f"허용기준을 {scale:g}배로 바꿨다고 가정한 계산입니다(실제 기준·판정이 아닙니다)."] if scale else []
     if total["n_bad"]:
         notices.append(f"값이 없는 칸(점검·미수신 등 상태 이상) {int(total['n_bad'])}칸은 0이 아니라 빼고 계산했습니다.")
     if agg == "latest":

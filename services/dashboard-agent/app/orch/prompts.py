@@ -40,7 +40,7 @@ DATA_TOOLS = {
     "screen": "대시보드 화면 묶음 그대로(show): 우선 확인 5곳 top5, 경고 목록·경고 배지 숫자 alerts, 상승 추세 알림 rising",
 }
 # 판정 도구 둘을 하나로 합친 것은 12-06 고정 31문항에서 '밤사이 새로 넘은 곳'이 곧 넘을 곳으로 새어 되돌렸다
-DECISION_TOOLS = {"decision_status": "굴뚝·사업장 AI 판정(view=status|cause)", "forecast": "곧 넘을 곳 목록"}
+DECISION_TOOLS = {"decision_status": "굴뚝·사업장 AI 판정(view: status 지금 · cause 왜 · history 지난 흐름 · check 예측 대 실측)", "forecast": "곧 넘을 곳 목록"}
 JUDGE_ALIASES = ("ai_judgment",)  # 받기만 한다(기록)
 INTERMEDIATE = ("find",)  # 결과를 보고 한 번 더 고르는 도구(research 11 R1)
 
@@ -89,7 +89,7 @@ DATA_ONLY = {"measure": _st(["last", "mean", "max", "min", "median", "stddev", "
                  "ratio_min": {"type": "number", "description": "기준% 이상(초과만 100,근접 90)"}, "ratio_max": {"type": "number"}, "rate_min": {"type": "number"}, "rate_max": {"type": "number"},
                  "region": _st(), "region_not": _st(), "no_data": _st(["exclude", "only"])}},
              "show": _st(["top5", "alerts", "rising"]), "compare_by": _st(["period", "target"]), "name_b": _st(), "period_a": _st(PER), "period_b": _st(PER), "since": _st(["evening", "midnight", "h6"])}
-DEC_ONLY = {"view": _st(["status", "cause"]), "top_n": {"type": "integer"}}
+DEC_ONLY = {"view": _st(["status", "cause", "history", "check"]), "top_n": {"type": "integer"}}
 STEPF = {"from_step": {"type": "integer", "description": "앞 호출(순번) 결과를 대상으로"}}  # 모아서 → 다음 도구(12-09, app/parts.py)
 
 # 측정 자료 도구 하나(12-09, tool-redesign-draft C절): 겹치는 도구 16개 대신 칸만 고른다. 칸 → 내부 조회는 app/tools/semantic.py 한 곳
@@ -106,12 +106,14 @@ DATA = _tool("data", "측정 자료 조회. 칸만 고른다(비우면 막연한
     "empty_reason": _st(semantic.EMPTY_REASONS, "말한 이유만"),
     "hours": {"type": "integer", "description": "change rise의 최근 N시간(말했을 때만)"},
     "sort": _st(["high", "low"]), "top_n": {"type": "integer"},
-    "vs": {"type": "object", "properties": {"period_b": _st(PER), "name_b": _st()}, "description": "비교: 다른 기간(period_b) 또는 다른 대상(name_b)"},
+    "vs": {"type": "object", "properties": {"period_b": _st([*PER, "yesterday_same_time"]), "name_b": _st(), "same_region": {"type": "boolean"}},
+           "description": "비교할 기간·대상·같은 지역 안 위치"},
+    "limit_scale": {"type": "number", "description": "기준 배율 가정(0.9=10% 낮춤)"},
     "preset": _st(semantic.PRESETS, "화면 묶음: top5 우선 확인 5곳 · alerts 경고 목록·배지 · rising_notice 상승 추세 알림"),
     "filter": DATA_ONLY["filter"], **STEPF,
 })
 WHY_TOOL = _tool("why", "굴뚝 하나가 지금 왜 그 상태인지 측정값 근거(about=device: 측정기 이상 단서). AI의 이유는 판정 분야", {"name": COMMON["name"], "pollutant": COMMON["pollutant"], "about": _st(["now", "device"])}, ["name"])
-INFO = _tool("info", "사업장·굴뚝 정보(주소·굴뚝 수·허용기준), 자료 시작(about=first_data), 이름 찾기(query)", {"name": COMMON["name"], "about": _st(["info", "first_data"]), "query": _st(d="이름을 모를 때 찾을 말")})
+INFO = _tool("info", "사업장·굴뚝 정보, 자료 시작(about=first_data), 이름 찾기(query)", {"name": COMMON["name"], "about": _st(["info", "first_data"]), "query": _st(d="이름을 모를 때 찾을 말")})
 REPORT = _tool("report", "운영 요약 리포트", {"scope": _st(SCOPES), "name": _st(), "region": _st(), "date": _st(), "date_from": _st(), "date_to": _st(),
                "kind": _st(["daily", "today", "weekly", "monthly", "last_month", "date", "range"]), "pollutants": {"type": "array", "items": _st()},
                **STEPF})
@@ -119,9 +121,9 @@ REPORT = _tool("report", "운영 요약 리포트", {"scope": _st(SCOPES), "name
 FORM = _tool("request_form", "대상 굴뚝을 모를 때 폼으로 묻는다. 도구에 없는 기능은 그 카드 폼을 연다", {"card": _st(FORM_CARDS), "known": {"type": "object"}}, ["card"])
 PASS = _tool("pass", "내 분야가 아닐 때", {"to": _st(["data", "decision", "law", "none"], "맞는 분야(decision AI 판정·예측, law 법령·조치), 모르면 none")})
 AGAIN = _tool("again", "직전 호출을 바뀐 칸만 넣어 다시(나머지는 시스템이 그대로 이어 받음)", {"set": {"type": "object", "description": "바뀐 칸만(filter는 더해짐)"}}, ["set"])
-WHY = ("out_of_scope", "unsupported", "unclear", "abuse", "sum", "future")
+WHY = ("out_of_scope", "unsupported", "unclear", "abuse", "sum", "future", "screen")
 BASIS = _tool("last_basis", "직전 답이 어떤 기준(물질·기간·자료 시각)이었는지만 묻는 말('이거 NOx야?'·'며칠 치야?'). 값·순위·목록을 새로 묻는 말에는 쓰지 않는다. 문장은 시스템이 기록으로 쓴다", {})
-CANNOT = _tool("cannot", "도구로 답할 수 없을 때(답 문장은 시스템이 쓴다)", {"why": _st(WHY, "future=아직 오지 않은 기간(내일·다음 주)"), "card": _st(d="가장 가까운 request_form card")}, ["why"])
+CANNOT = _tool("cannot", "도구로 답할 수 없을 때(답 문장은 시스템이 쓴다)", {"why": _st(WHY, "future=오지 않은 기간, screen=화면 사용법"), "card": _st(d="가장 가까운 request_form card")}, ["why"])
 LAW = _tool("search_law", "법령 문서 검색", {"query": _st(), "pollutant": _st(POLLUTANTS, "기준·농도를 물을 때만"),
                                           "situation": {"type": "array", "items": _st(list(law_situations.SITUATIONS)), "description": "상황을 물을 때 0~2개: " + law_situations.menu()},
                                           "docs": {"type": "array", "items": {"type": "string"}, "description": "[문서 목록]의 id 1~3개"}}, ["query"])
@@ -152,8 +154,8 @@ R_DATA = """- 측정 자료는 data 하나로 칸만 고른다. 범위 말 없�
 - 값이 비는 것(끊김·공백·미수신·가동중지·점검·보수·값 없음·왜 비었나·언제부터)은 metric=empty. 이유를 말했으면 empty_reason.
 - 직전 답을 조건만 바꿔 다시 보는 말('그중 80% 넘는 것만'·'경기도만'·'SOx로'·'어제로')은 again{set: 바뀐 칸}(거르기는 filter).
 - 농도 합계만 cannot(sum). 내일·다음 주처럼 아직 오지 않은 기간은 cannot(future)(AI 판정은 60분 안만). 'N일~M일'·'N시부터'처럼 세세한 범위만 date_from·date_to·time_from·time_to, 아니면 period."""
-R_DEC = """- AI 판정·AI 사전 예측(60분 안 기준 90% 진입 예측)·'곧 넘을'은 이 분야. 여러 곳 목록('곧 넘을 곳')은 forecast, 굴뚝·사업장 하나는 예측(60분 뒤 비율·진입 확률)도 decision_status.
-- '왜'는 view=cause. 내일·다음 주처럼 60분보다 먼 앞날은 cannot(future).
+R_DEC = """- AI 판정·예측·'곧 넘을'은 이 분야. 여러 곳 목록은 forecast, 굴뚝·사업장 하나는 decision_status.
+- 60분보다 먼 앞날(내일·다음 주)은 cannot(future).
 - '지금 주의·경고·위험 단계(인/이상) 몇 곳'·'N% 이상 몇 곳'처럼 지금 측정값을 묻는 말은 이 분야가 아니다(pass to=data)."""
 R_LAW = "질문 중 법·규정이 정해 둔 것을 묻는 부분(그러면 어떻게 되나·해야 할 일·처분·과태료·의무·대상인가·법의 기준·규정이 있나·조문 원문)은 search_law를 꼭 부른다(나머지는 다른 Agent). 글로 설명하지 않는다. 말 안 한 조항·수치는 넣지 않는다. 초과와 법적 위반이 같은 말인지·TMS란 같은 이 서비스 말의 뜻만 explain. 법·규정을 묻는 부분이 하나도 없을 때만 pass."
 # 법령 Agent만: 지식 기반 문서 목록에서 답할 문서를 고른다(12-06 검색 시험: 사용자 말과 법령 말이 달라 엉뚱한 문서가 오던 것. 문서 제목에 법령 말이 있다)

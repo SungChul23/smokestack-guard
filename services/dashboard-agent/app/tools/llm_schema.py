@@ -96,14 +96,15 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
 _ARG_OVERRIDES: dict[str, dict[str, dict[str, Any]]] = {
     # 조립 조회(12-09): 칸 이름이 다른 도구와 같아도 허용 값은 semantic.py 한 곳의 정의를 쓴다(순위 도구의 metric=value|ratio와 다르다)
     "compose": {"metric": {"type": "string", "enum": ["ratio", "value", "grade", "exceed", "empty", "change", "stacks"]},
-                "agg": {"type": "string"}, "by": {}, "items": {"type": "array"}, "sort": {"type": "string", "enum": ["high", "low"]}},
+                "agg": {"type": "string"}, "by": {}, "items": {"type": "array"}, "sort": {"type": "string", "enum": ["high", "low"]},
+                "limit_scale": {"type": "number"}, "period_b": {"type": "string"}},
     "last_ok": {"view": {"type": "string", "enum": ["last", "first"], "description": "last 마지막 정상 수신(기본), first 자료가 언제부터 있나."}},
     "value": {"measure": {"type": "string", "enum": ["last", "mean", "max", "min", "median", "stddev", "ratio", "peak_time"], "description": "last 최신 값, mean 평균, max 최댓값, min 최솟값, median 중앙값, stddev 표준편차, ratio 기준 대비 %, peak_time 가장 높았던 시각. 지금이 아닌 기간(어제·오늘·이번 달 등)을 말하고 집계를 말하지 않았으면 mean을 넣는다."}},
     "rank": {"measure": {"type": "string", "enum": ["max", "mean", "min"], "description": "순위를 매길 집계. max 최댓값, mean 평균, min 최솟값."},
              "metric": {"type": "string", "enum": ["value", "ratio"], "description": "ratio 기준 대비 % 순(기본, '가장 높은·위험한 곳'), value 측정값(ppm) 크기 순. 'ppm·농도·측정값 크기'를 말할 때만 value. 비우면 ratio."}},
     "site_view": {"measure": {"type": "string", "enum": ["max", "mean", "min"], "description": "굴뚝별로 보여 줄 집계."}},
     "decision_status": {
-        "view": {"type": "string", "enum": ["status", "cause"], "description": "status 판정 상태(단계·판정 이유·진입 확률), cause 판정 근거('왜 경고야': 판정 이유 + 모델이 본 근거 후보). [비우면 기본값 status]"},
+        "view": {"type": "string", "enum": ["status", "cause", "history", "check"], "description": "status 판정 상태(단계·판정 이유·진입 확률), cause 판정 근거('왜 경고야': 판정 이유 + 모델이 본 근거 후보), history 지난 판정 흐름('언제부터 경고였어'·'몇 번'), check 예측과 그 뒤 실측('맞았어'·'왜 틀렸어'). [비우면 기본값 status]"},
         "pollutant": {**ARG_SPECS["pollutant"], "description": "물질(AI 판정은 nox·sox만 있다). 말하지 않으면 비운다(NOx·SOx 둘 다 보인다)."},
     },
     "forecast": {"top_n": {"type": "integer", "minimum": 1, "maximum": 30, "description": "몇 곳."}},
@@ -144,7 +145,7 @@ TOOL_DOCS: dict[str, str] = {
     "hour_pattern": "시간대별 패턴: 기간 안 정상 값을 0~23시별로 평균('주로 몇 시에 높아', '시간대별 평균'). 굴뚝 하나·사업장·지역·전국.",
     "margin": "굴뚝 하나의 값이 허용기준까지 얼마나 여유가 있는지.",
     "stack_summary": "굴뚝 하나의 측정 상태를 한 장으로(현재값·오늘 최고·어제 평균·자료 상태). 기간 칸이 없다. 기간 말 없이 '상태 어때', '요약해줘', '괜찮아?'처럼 전반을 물을 때만 쓴다. 기간을 말했으면 value(숫자)나 trend(흐름)를 쓴다. '판정·단계·AI·경고야?'를 물으면 decision_status다.",
-    "decision_status": "굴뚝 하나(또는 사업장 하나)의 **AI 판정**: 단계(정상·주의·경고·위험·초과·판단 보류), 판정 이유(규칙), 60분 안 진입 확률(모델 추정), 판정 기준 시각. '판정 어때', '무슨 단계야', '경고야 주의야', 'AI는 어떻게 봐' → view=status. '왜 경고야', '경고 원인', '판정 근거' → view=cause. 굴뚝 하나의 '1시간 뒤 예측·곧 넘을까'도 이 도구다(진입 확률). 여러 곳 목록은 forecast. **최신 판정만** 있다: '어제 판정', '언제부터 경고였어' 같은 지난 판정 이력은 아직 없으니 부르지 말고 짧게 안내한다. 경고가 났을 때 **해야 할 일·처분**은 search_law다.",
+    "decision_status": "굴뚝 하나(또는 사업장 하나)의 **AI 판정**: 단계(정상·주의·경고·위험·초과·판단 보류), 판정 이유(규칙), 60분 안 진입 확률(모델 추정), 판정 기준 시각. '판정 어때', '무슨 단계야', '경고야 주의야', 'AI는 어떻게 봐' → view=status. '왜 경고야', '경고 원인', '판정 근거' → view=cause. 굴뚝 하나의 '1시간 뒤 예측·곧 넘을까'도 이 도구다(진입 확률). 여러 곳 목록은 forecast. 지난 판정 흐름('언제부터 경고였어'·'이번 달 몇 번')은 view=history, 예측이 맞았나('왜 틀렸어'·'넘는다더니 왜 정상')는 view=check(기간 칸). 경고가 났을 때 **해야 할 일·처분**은 search_law다.",
     "forecast": "범위(전국·지역·즐겨찾기·사업장) 안에서 **AI 판정** 단계가 높고 60분 안 기준 90% 진입 확률(모델 추정)이 높은 굴뚝 순위. '곧 넘을 곳', '위험해질 곳', '경고 단계인 곳', '주의 이상인 곳', '예측'. 지금 측정값이 이미 기준을 넘은 목록만 원하면 attention이다. 몇 ppm이 될지 같은 예측값은 회귀 모델이 있을 때만 함께 보인다. **60분 앞까지만** 본다: '내일·다음 주·오후에' 같은 더 먼 앞일은 이 도구를 부르지 말고 'AI 판정은 60분 앞까지만 본다'고 짧게 답한다. 모델 성능·정확도('AI 믿을 만해?')는 이 서비스에서 보지 않으니 부르지 말고 짧게 안내한다.",
     "find": "사용자가 사업장·굴뚝의 **이름·위치를 찾아 달라**(어디 있냐, 어떤 사업장이 있냐)고 할 때만 쓴다. 사업장 안의 굴뚝들을 보여 달라는 요청은 site_view다. 이름이 정해진 조회(값·추이·순위 등)는 이 도구 없이 해당 도구의 name 칸에 이름을 넣어 바로 부른다(이름 해석은 시스템이 한다).",
     "status_help": "측정 상태 코드(점검·교정·미수신 등)의 뜻을 설명한다('상태 코드 4가 뭐야'). 그 상태에서 해야 할 일·처분은 search_law다.",
