@@ -109,3 +109,20 @@ def test_rows_go_to_model_under_table_labels():
     d = {"columns": [{"key": "value", "label": "평균값", "unit": "ppm"}, {"key": "ratio_pct", "label": "기준 대비(그 안 최대)", "unit": "%"}],
          "rows": [{"value": 40.0, "ratio_pct": 120.0, "site_id": "S1"}]}
     assert loop_agent.labeled_rows(d) == [{"평균값(ppm)": 40.0, "기준 대비(그 안 최대)(%)": 120.0}]
+
+
+def test_earlier_prediction_warns_when_latest_actual_is_70_or_more():
+    from datetime import datetime
+
+    from app.tools.queries_ml import ai_facts
+
+    r = {"measured_at": datetime(2026, 11, 12, 11, 0), "stage": "정상", "entry_prob_60m": 0.1}
+    def obs(ratio, at=datetime(2026, 11, 12, 11, 30)):
+        return {"measured_at": at, "status_code": 0, "ratio_pct": ratio, "display_ko": "정상"}
+    assert "틀릴 수 있습니다" in ai_facts(r, obs(72.0), None)["recheck"]  # 30분 전 판정 + 지금 72%
+    assert "recheck" not in ai_facts(r, obs(65.0), None)  # 70% 미만
+    assert "recheck" not in ai_facts(r, obs(80.0, r["measured_at"]), None)  # 최신 판정(판정 시각 = 최신 실측)
+
+
+def test_results_carry_background_facts():
+    assert loop_agent.BACKGROUND["trend"] and loop_agent.BACKGROUND["decision_status"] != loop_agent.BACKGROUND["value"]

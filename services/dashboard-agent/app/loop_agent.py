@@ -19,8 +19,17 @@ MAX_TOOLS = 6  # 도구 실행
 SYSTEM = (
     "너는 굴뚝 자동측정(TMS) 운영 도우미다. 도구 결과에 있는 사실로만 한국어로 짧게 답한다. "
     "필요하면 도구를 여러 번 부르고, 결과를 보고 다음 도구를 고른다. "
-    "도구로 알 수 없는 것은 모른다고 말한다. 무엇을 물었는지 모르겠으면 되묻는다."
+    "도구로 알 수 없는 것은 모른다고 말한다. 무엇을 물었는지 모르겠으면 되묻는다. "
+    "'지금'은 가장 최근에 들어온 측정 칸이다(공개 자료는 보통 70분쯤 늦다). "
+    "배출량(유량 자료 없음), 여러 굴뚝 합계, 영상은 볼 수 없다."
 )
+
+# 결과와 함께 모델에게 주는 배경 사실(도구 종류마다 한 줄). 답 글이 아니라 결과를 읽는 법이다
+_MEASURE = ("기준 대비 %는 그 굴뚝의 허용기준에 댄 값이다(굴뚝마다 기준이 다르다, 100% 이상 초과·90% 이상 위험). "
+            "정상이 아닌 상태의 칸은 판정에서 뺀다. 값이 없는 칸은 0이 아니라 없음이다.")
+_AI = ("AI 예측은 NOx·SOx만, 판정 시각부터 60분 뒤까지 본다. 경고가 아니라 참고이며, 단계는 실측 규칙이 정한다.")
+BACKGROUND = {"value": _MEASURE, "rank": _MEASURE, "limit_status": _MEASURE, "trend": _MEASURE, "empty_cells": _MEASURE, "report": _MEASURE,
+              "decision_status": _AI, "forecast": _AI}
 
 _ITEM = {"type": "string", "enum": ["nox", "sox"]}
 _PERIOD = {"type": "string", "enum": ["latest", "today", "yesterday", "h24", "h72", "week", "month", "last_month", "date"]}
@@ -145,7 +154,7 @@ def labeled_rows(d: dict[str, Any], n: int = 15) -> list[dict[str, Any]]:
 
 def _for_model(res: Any, text: str) -> str:
     d = res.to_dict()
-    body = {"status": d["status"], "answer": text, "rows": labeled_rows(d), "n_rows": len(d.get("rows") or [])}
+    body = {"status": d["status"], "background": BACKGROUND.get(d.get("tool") or ""), "answer": text, "rows": labeled_rows(d), "n_rows": len(d.get("rows") or [])}
     return json.dumps(body, ensure_ascii=False, default=str)[:4000]
 
 
