@@ -213,7 +213,18 @@ def _cached(name: str, token, ttl: float, make, limit: int | None = None):
     return value
 
 
-STACK_SQL = "SELECT stack_key, site_id, stack_code FROM ref.v_stack WHERE site_id IS NOT NULL"
+# 화면 굴뚝 목록. 사업장 목록에서 온 굴뚝 + NOx·SOx 관측이 있는 굴뚝만(spec 023).
+# 7개 물질 적재 뒤 먼지·HCl만 재는 굴뚝이 ref.stack에 새로 들어오는데, 그대로 넣으면
+# 같은 사업장·번호의 -2 순서가 바뀌어 기존 굴뚝의 화면 키(즐겨찾기·AI 예측 연결)가 달라진다.
+# 12-08까지 관측으로 등록된 굴뚝은 모두 NOx·SOx 행으로 등록됐으므로 목록·키가 그 전과 같다.
+STACK_SQL = """
+SELECT v.stack_key, v.site_id, v.stack_code FROM ref.v_stack v
+WHERE v.site_id IS NOT NULL
+  AND (v.source = 'site_list' OR EXISTS (
+    SELECT 1 FROM obs.measurement_30m m
+    WHERE m.stack_key = v.stack_key AND m.item IN ('nox', 'sox')
+  ))
+"""
 SITE_SQL = """
 SELECT si.site_id, si.display_name, si.region_sido, si.region_sigungu,
        si.address, si.lat, si.lon, st.stack_key

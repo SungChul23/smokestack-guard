@@ -298,7 +298,7 @@ class FakeConn:
         self.sql.append(s)
         for mark, name in (
             ("SELECT max(d.measured_at) FROM ml.decision d", "latest"),
-            ("FROM ref.v_stack WHERE", "stacks"),
+            ("FROM ref.v_stack v WHERE", "stacks"),
             ("FROM ref.site si", "sites"),
             ("JOIN ml.v_decision_outcome o", "outcomes"),
             ("JOIN ml.decision d", "decisions"),
