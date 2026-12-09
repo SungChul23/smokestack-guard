@@ -337,6 +337,7 @@ class ReportAiRequest(BaseModel):
     target: str | None = None
     period_label: str | None = None
     as_of: str | None = None
+    in_progress: bool | None = None  # 진행 중인 기간인가(12-09): 끝난 기간이면 AI 예측을 넣지 않고 요약을 기준 시각과 상관없이 저장해 다시 쓴다
     period_start: str | None = None  # 리포트 기간 [시작, 끝) ISO(12-07): 있으면 서버가 흐름·끊김·직전 비교를 계산해 요약 재료에 넣는다
     period_end: str | None = None
     reception: dict = {}

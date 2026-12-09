@@ -36,13 +36,25 @@ SYSTEM = """당신은 굴뚝 TMS 운영 리포트 PDF의 'AI 요약' 상자를 �
 - 숫자·이름·시각은 [사실]에 적힌 그대로만 쓴다. 더하거나 빼거나 반올림하거나 비율을 새로 계산하지 않는다.
 - 첫 문장(110자 안, 본문 상자에는 첫 문장만 보인다): 기간 동안 값의 흐름(오름·내림·평탄·오르내림, 기준 대비 범위, 마지막 값). 초과·근접이 있으면 언제 몰렸는지.
 - 둘째 문장: 끊김·수신 변화(직전 기간과 비교)나 직전 기간 최고와의 차이 중 더 눈에 띄는 것.
-- 셋째 문장: AI 판정. 판정 시각을 함께 쓰고, 판단 보류면 그 이유와 예측을 참고하기 어렵다는 것만 쓴다.
+- 셋째 문장: [사실]에 AI 판정이 있을 때만. 판정 시각을 함께 쓰고, 판단 보류면 그 이유와 예측을 참고하기 어렵다는 것만 쓴다. AI 판정이 없으면 셋째 문장을 쓰지 않는다.
 - 굴뚝이 여럿이면 [흐름]이 있는 굴뚝 가운데 가장 주의할 곳의 이름을 들어 쓴다. [흐름]이 없으면 기간 전체의 초과·수신률을 짧게 쓴다.
 - 용어: 허용기준(한계값 아님), 수신률(수신율 아님), 기준 대비 %, AI 판정 단계(정상·주의·경고·위험·초과), 60분 안 위험 진입 점수(모델 참고, 확률이 아니다. 높다·낮다로 등급을 매기지 않고 숫자 그대로 쓴다).
 - 법적 위반을 단정하지 않는다. 원인(가동·설비)을 짐작하지 않는다. 마크다운·목록 기호를 쓰지 않는다."""
 
 PROMPT_VER = hashlib.sha256(SYSTEM.encode()).hexdigest()[:12]  # 지시문이 바뀌면 저장한 요약을 쓰지 않는다
 CACHE_DAYS = 30
+
+
+PAST_NOTE = "지난 기간 리포트라 AI 예측(다음 60분)은 넣지 않았습니다. 예측은 진행 중인 기간의 리포트에만 넣습니다."
+
+
+def is_past(payload: dict) -> bool:
+    """끝난 기간의 리포트인가(12-09 결정): AI 예측(다음 60분)은 최신 리포트에만 넣는다. 지난 자료를 보는 사람에게 최신 예측은 필요 없고,
+    끝난 기간은 숫자가 바뀌지 않으니 요약을 한 번 만들어 저장해 다시 쓴다. 화면이 in_progress를 보내면 그 값, 없으면 기간 끝 ≤ 마지막 칸 시각('오늘 현재까지'는 기간 끝이 마지막 칸 다음이라 진행 중)."""
+    if payload.get("in_progress") is not None:
+        return not bool(payload["in_progress"])
+    end, as_of = _dt(payload.get("period_end")), _dt(payload.get("as_of"))
+    return bool(end and as_of and end <= as_of)
 
 
 def cache_key(payload: dict, decisions: dict[str, dict], model_id: str) -> str:
@@ -268,11 +280,12 @@ def _flow_lines(lab: str, f: dict) -> list[str]:
     return lines
 
 
-def facts(payload: dict, decisions: dict[str, dict], flows: dict[tuple[str, str], dict] | None = None) -> str:
+def facts(payload: dict, decisions: dict[str, dict], flows: dict[tuple[str, str], dict] | None = None, past: bool = False) -> str:
     """모델에게 줄 사실 목록. 계산은 여기서 끝낸다(모델이 계산하지 않게). 비율·수신률은 카드처럼 내림."""
     flows = flows or {}
     end = _dt(payload.get("period_end"))
-    lines = [f"대상: {payload.get('target') or '-'} · 기간: {payload.get('period_label') or '-'} · 기준 시각: {payload.get('as_of') or '-'}"]
+    basis = "" if past else f" · 기준 시각: {payload.get('as_of') or '-'}"  # 끝난 기간은 기준 시각이 요약에 들어가지 않게(저장해 다시 쓴다)
+    lines = [f"대상: {payload.get('target') or '-'} · 기간: {payload.get('period_label') or '-'}{basis}"]
     rates = payload.get("reception") or {}
     for it, lab in ITEMS.items():
         if _rate(rates.get(it)) is not None:
@@ -342,9 +355,10 @@ def unknown_numbers(text: str, source: str) -> list[str]:
 def summarize(payload: dict, db: Any, bedrock: Any, model_id: str, now: datetime) -> dict:
     """PDF의 summary.ai 한 덩어리. 실패해도 예측(판정 표)은 채운다."""
     keys = [str(r.get("stack_key")) for r in (payload.get("rows") or []) if r.get("stack_key")]
-    dec = latest_decisions(db, keys)
+    past = is_past(payload)
+    dec = {} if past else latest_decisions(db, keys)  # 끝난 기간: 예측 칸은 비우고 판정을 읽지 않는다
     conn = getattr(db, "conn", None)
-    key = cache_key(payload, dec, model_id)
+    key = cache_key({k: v for k, v in payload.items() if k not in ("as_of", "in_progress")} if past else payload, dec, model_id)  # 끝난 기간은 기준 시각이 바뀌어도 같은 요약
     hit = cache_get(conn, key)
     if hit and hit.get("status") == "ok":  # 같은 리포트를 다시 뽑음: 저장한 요약(모델 호출 없음, 12-07)
         return {**hit, "cached": True, "_facts_chars": 0}
@@ -355,11 +369,13 @@ def summarize(payload: dict, db: Any, bedrock: Any, model_id: str, now: datetime
             flows = flow(db, _flow_keys(payload), start, end, _dt(payload.get("as_of")))
         except Exception:  # noqa: BLE001 흐름 계산 실패: 카드 숫자만으로 요약(지금까지와 같음)
             flows = {}
-    src = facts(payload, dec, flows)
+    src = facts(payload, dec, flows, past=past)
     basis = max((d["measured_at"] for d in dec.values() if d.get("measured_at")), default=None)
-    target = f"다음 60분({_md_hm(basis)} AI 판정 기준)" if basis else "다음 60분(AI 판정 기준)"
+    target = "" if past else (f"다음 60분({_md_hm(basis)} AI 판정 기준)" if basis else "다음 60분(AI 판정 기준)")
     base = {"forecasts": forecasts(dec), "model": model_id.split(".")[-1][:40] if model_id else "", "generated_at": now.isoformat(timespec="minutes"),
             "basis_at": basis.isoformat(timespec="minutes") if basis else None, "target": target, "_facts_chars": len(src), "_flows": len(flows)}
+    if past:
+        base["forecast_note"] = PAST_NOTE
 
     def call() -> dict:
         return bedrock.converse(modelId=model_id, system=[{"text": SYSTEM}], messages=[{"role": "user", "content": [{"text": "[사실]\n" + src}]}],

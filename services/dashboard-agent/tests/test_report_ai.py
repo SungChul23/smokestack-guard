@@ -24,8 +24,9 @@ def _clean_ml(request):
             c.execute(f"DELETE FROM {table}")
 
 
-def payload():
-    return {"target": "가나에너지(주)", "period_label": "2026-11-11(수) 하루", "as_of": "2026-11-12T11:30:00",
+def payload(past: bool = False):
+    """past=False: 진행 중인 기간으로 보낸다(예측을 넣는 최신 리포트). past=True: 끝난 기간(12-09: 예측 없이 요약만, 기준 시각과 상관없이 저장)."""
+    return {"target": "가나에너지(주)", "period_label": "2026-11-11(수) 하루", "as_of": "2026-11-12T11:30:00", "in_progress": not past,
             "period_start": "2026-11-11T00:00:00", "period_end": "2026-11-12T00:00:00",
             "reception": {"nox": 94.8, "sox": 100.0}, "change": {"nox": {"exceed_now": 2, "exceed_prev": 0}},
             "rows": [{"stack_key": stack_key("S1", "1"), "subject": "가나에너지(주) 굴뚝 1", "nox_max": 60.0, "nox_limit": 50.0, "nox_exceed": 2, "nox_rate": 89.6,
@@ -186,3 +187,28 @@ def test_already_in_risk_has_no_score_only_the_measured_ratio(pgdb):
     assert set(f) == {"prob", "peak_pct", "window", "reason"}  # 등급 칸 없음
     src = facts(payload(), __import__("app.report_ai", fromlist=["x"]).latest_decisions(pgdb, [k]))
     assert "이미 기준의 95%라 진입 예측 대상 아님" in src and "진입 점수" not in src
+
+
+def test_past_report_has_no_forecasts_and_reuses_the_summary_whenever_downloaded(pgdb):
+    """12-09 결정: AI 예측(다음 60분)은 최신 리포트에만. 끝난 기간은 예측 칸을 비우고(판정을 읽지 않음), 요약은 변하지 않으니
+    나중에 다시 뽑아도(기준 시각·판정이 바뀌어도) 저장한 것을 쓴다."""
+    _seed(pgdb, at=T)
+    m = Model(json.dumps({"summary": "가나에너지(주) 굴뚝 1은 NOx 초과 2칸이 낮 시간에 있었습니다."}, ensure_ascii=False))
+    first = summarize(payload(past=True), pgdb, m, "m", NOW)
+    assert first["status"] == "ok" and first["forecasts"] == {} and first["target"] == "" and "지난 기간 리포트라" in first["forecast_note"]
+    sent = m.calls[0]["messages"][0]["content"][0]["text"]
+    assert "AI 판정" not in sent and "기준 시각" not in sent  # 요약 재료에도 판정·기준 시각이 없다
+    later = payload(past=True)
+    later["as_of"] = "2026-11-13T09:00:00"  # 다음 날 다시 내려받음
+    pgdb.conn.execute("UPDATE ml.decision SET stage = '위험'")  # 판정도 새로 나옴
+    again = summarize(later, pgdb, m, "m", NOW)
+    assert len(m.calls) == 1 and again["cached"] is True and again["summary"] == first["summary"] and again["forecasts"] == {}
+
+
+def test_past_or_not_without_the_flag_comes_from_the_period_end():
+    from app.report_ai import is_past
+
+    p = {k: v for k, v in payload().items() if k != "in_progress"}
+    assert is_past(p) is True  # 기간 끝 11-12 00:00 ≤ 마지막 칸 11:30
+    p["period_end"] = "2026-11-12T12:00:00"
+    assert is_past(p) is False  # 오늘 현재까지(기간 끝이 마지막 칸 뒤)
