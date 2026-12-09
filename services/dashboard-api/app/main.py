@@ -125,7 +125,7 @@ def join(body: InviteRequest, user: LoggedInUser) -> dict:
     if is_member(user):
         return {"member": True}
     try:
-        ok = invite.checker.check(sub, body.code)
+        matched = invite.checker.check(sub, body.code)
     except invite.TooManyAttempts:
         log.info("invite sub=%s result=limited", sub)
         log_activity("invite_limited", sub)
@@ -133,11 +133,12 @@ def join(body: InviteRequest, user: LoggedInUser) -> dict:
     except invite.NotConfigured as e:
         log.warning("invite sub=%s result=not_configured reason=%s", sub, e)
         raise _error(503, "not_configured", "초대 코드 설정이 없다") from None
-    if not ok:
+    if matched is None:
         log.info("invite sub=%s result=invalid", sub)
         log_activity("invite_fail", sub)
         raise _error(400, "invalid_code", "초대 코드가 맞지 않는다")
     invite.checker.add_to_members(user.get("username"))
-    log.info("invite sub=%s result=ok", sub)
+    # 코드 값이 아니라 몇 번째 줄인지만 남긴다
+    log.info("invite sub=%s result=ok code_no=%d", sub, matched)
     log_activity("invite_ok", sub)
     return {"member": True}

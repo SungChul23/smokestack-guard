@@ -135,12 +135,12 @@ description: "Task list — 대시보드에 NOx·SOx 외 물질 5종 보여 주�
   - 값이 없는 칸은 value null + 상태 번호로 남는다. 0으로 채우지 않는다.
 - [X] T020 [US3] 일일 요약 시험을 추가한다. `tsp` 행이 있는 날 `refresh_daily_summaries` 뒤 `obs.daily_stack_summary`에 `item='tsp'` 행이 생기고, `nox` 행의 값이 바뀌지 않는다.
 - [X] T021 [US3] `services/dashboard-load` 시험 전체를 돌리고 `ruff check`를 돌린다.
-- [ ] T022 [US3] (사람) quickstart §3~§5 순서로 진행한다.
+- [X] T022 [US3] (사람) quickstart §3~§5 순서로 진행한다.
   - 마이그레이션 016 → `tms-dashboard-load` plan·apply(코드 해시만 바뀌어야 함)
   - 다음 회차 물질별 행 수 확인
   - backfill `--from 2026-10-30 --to <어제>`
   - Athena와 RDS 물질별 행 수 대조(SC-007)
-- [ ] T023 [US3] (사람이 측정, 에이전트가 기록) quickstart §1을 다시 돌려 전·후 크기, 전국 하루 실행 시간, 30분 적재 실행 시간(`run_dashboard_load.py status`)을 research R7 "넓힌 뒤" 표에 적는다. 전국 하루 실행 시간이 기준선의 1.5배를 넘으면 `(measured_at, item)` 인덱스 검토 작업을 추가한다.
+- [X] T023 [US3] (사람이 측정, 에이전트가 기록) quickstart §1을 다시 돌려 전·후 크기, 전국 하루 실행 시간, 30분 적재 실행 시간(`run_dashboard_load.py status`)을 research R7 "넓힌 뒤" 표에 적는다. 전국 하루 실행 시간이 기준선의 1.5배를 넘으면 `(measured_at, item)` 인덱스 검토 작업을 추가한다. → 12-09 기록. 전국 하루 실행 계획은 다시 재지 않음(R7).
 
 ---
 

@@ -57,11 +57,17 @@ WITH cur AS (
   FROM ml.decision
   WHERE measured_at = CAST(:as_of AS timestamp) AND stage <> '판단 보류'
 ), prev AS (
-  SELECT DISTINCT ON (d.stack_key, d.item) d.stack_key, d.item, d.stage
-  FROM ml.decision d
-  JOIN cur ON cur.stack_key = d.stack_key AND cur.item = d.item
-  WHERE d.measured_at < cur.measured_at AND d.stage <> '판단 보류'
-  ORDER BY d.stack_key, d.item, d.measured_at DESC
+  -- 굴뚝·항목마다 인덱스 decision_stack(stack_key, item, measured_at)를 거꾸로 따라가 한 행만 읽는다.
+  -- (12-09 전: 과거 판정 전체를 읽어 정렬하는 DISTINCT ON이라 표가 커질수록 느려짐, 회당 약 3.8초·임시 파일 66MB)
+  SELECT cur.stack_key, cur.item, p.stage
+  FROM cur
+  CROSS JOIN LATERAL (
+    SELECT d.stage FROM ml.decision d
+    WHERE d.stack_key = cur.stack_key AND d.item = cur.item
+      AND d.measured_at < cur.measured_at AND d.stage <> '판단 보류'
+    ORDER BY d.measured_at DESC
+    LIMIT 1
+  ) p
 ), up AS (
   SELECT cur.*, prev.stage AS prev_stage
   FROM cur JOIN prev ON prev.stack_key = cur.stack_key AND prev.item = cur.item
