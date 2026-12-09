@@ -107,7 +107,7 @@
 - [X] T028 `config.tf`: `smoke-live-channel-arn`·`smoke-live-playback-url` → `smoke-live-cameras`(카메라 순서대로 직접 이은 JSON), `outputs.tf`: `channels`·`stream_key_params` 지도
 - [X] T029 `fmt -recursive`·`validate`, spec·interface·quickstart §9·README 반영
 - [X] T030 🧑 quickstart §9 ①: plan(기존 채널 변경 없음 확인) → apply — 12-09 1차 apply에서 작업자 인라인 정책 2,048바이트 초과로 그 정책만 실패 → 카메라 자리 `*`로 바꿔 2차 apply 완료. 채널 3개·`smoke-live-cameras`(순서 kooks1·kooks2·hoogovens67)·예산 $150 확인
-- [ ] T031 🧑 quickstart §9 ②: 송출 키 3개 SSM, PR #130 머지 뒤 옛 자리 삭제
+- [ ] T031 🧑 quickstart §9 ②: 송출 키 3개 SSM, PR #130 머지 뒤 옛 자리 삭제 — 12-09 송출 키 3개 등록 완료(버전 1). 옛 자리 삭제만 남음
 - [ ] T032 🧑 quickstart §9 ③④: API 확인, B에게 송출 주소(세 카메라 같음)·송출 키 SSM 이름 3개 전달
 
 ---
