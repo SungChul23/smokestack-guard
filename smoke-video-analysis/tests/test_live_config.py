@@ -19,7 +19,7 @@ def test_defaults():
     assert cfg["rules"] == {"fps": 2, "n_on": 3, "m_off": 4, "thr_on": 0.01, "max_gap": 10}
     assert cfg["upload"]["enabled"] is False and cfg["upload"]["aws_profile"] == "smoke-worker"
     assert cfg["control"]["linger_seconds"] == 180 and cfg["spool"]["max_age_hours"] == 24
-    assert Path(cfg["spool"]["dir"]) == Path("C:/Users/me/AppData/Local/smoke-live/spool")
+    assert cfg["upload"]["prefix"] == "" and Path(cfg["spool"]["dir"]) == Path("C:/Users/me/AppData/Local/smoke-live/spool")
 
 # 적은 값은 기본값보다 우선, 기본값 dict는 바뀌지 않음
 def test_override():
@@ -36,7 +36,7 @@ def test_missing():
 # 켠 기능에 필요한 값: 업로드는 버킷, 송출은 수신 주소·SSM 이름
 def test_required_when_enabled():
     msg = errors_of({**BASE, "upload": {"enabled": True}, "broadcast": {"enabled": True}})
-    assert "upload.bucket: 빠짐" in msg
+    assert "upload.bucket: 빠짐" in msg and "upload.prefix: 빠짐" in msg
     assert "broadcast.ingest_endpoint: 빠짐" in msg and "broadcast.stream_key_param: 빠짐" in msg
 
 # 예시 값(<영상ID>)을 그대로 두면 거부
@@ -76,3 +76,16 @@ def test_load_config(tmp_path):
     p = tmp_path / "w.toml"
     p.write_text('worker = "lab-pc"\n[source]\nname = "k1"\nurl = "https://y"\n[rules]\nfps = 1\n', encoding = "utf-8")
     assert load_config(p, ENV)["rules"]["fps"] == 1
+
+# 대기열 기본 폴더는 카메라마다 따로
+def test_spool_per_camera():
+    dirs = [parse_config({**BASE, "upload": {"prefix": f"smoke-live/{c}/"}}, ENV)["spool"]["dir"] for c in ("kooks1", "kooks2")]
+    assert [Path(x) for x in dirs] == [Path("C:/Users/me/AppData/Local/smoke-live/spool/kooks1"),
+                                       Path("C:/Users/me/AppData/Local/smoke-live/spool/kooks2")]
+    cfg = parse_config({**BASE, "upload": {"prefix": "smoke-live/kooks1/"}, "spool": {"dir": "D:/spool"}}, ENV)
+    assert cfg["spool"]["dir"] == "D:/spool"  
+
+# 접두어는 "/"로 끝나야 함
+def test_prefix_shape():
+    assert "upload.prefix" in errors_of({**BASE, "upload": {"prefix": "smoke-live/kooks1"}})
+    assert "upload.prefix" in errors_of({**BASE, "upload": {"prefix": "/smoke-live/kooks1/"}})

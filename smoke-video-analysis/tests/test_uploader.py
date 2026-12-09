@@ -98,6 +98,19 @@ def test_spool_survives_restart(tmp_path):
     assert up2.pending() == ["events/a_1.json"] and up2.flush_spool() == 1
     assert list(s3b.store) == ["smoke-live/events/a_1.json"]
 
+# 카메라 접두어가 기록, 사진 모두에 붙고, 대기열에서 다시 올릴 때도 붙음
+def test_camera_prefix_on_all_keys(tmp_path):
+    s3 = FakeS3()
+    up = Uploader(s3.put, tmp_path / "spool", Clock(T0), prefix = "smoke-live/kooks2/")
+    up.put_json("status/latest.json", {"a": 1})
+    s3.online = False
+    up.put_json("events/a_1.json", {"n": 1})
+    up.put_bytes("snapshots/a_1.jpg", b"jpg", "image/jpeg")
+    s3.online = True
+    assert up.flush_spool() == 2
+    assert s3.calls == ["smoke-live/kooks2/status/latest.json", "smoke-live/kooks2/events/a_1.json",
+                        "smoke-live/kooks2/snapshots/a_1.jpg"]
+
 # 시계열 버퍼
 def test_series_buffer(tmp_path):
     buf = SeriesBuffer(RUN)

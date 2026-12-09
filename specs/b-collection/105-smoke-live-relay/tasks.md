@@ -184,9 +184,9 @@ description: "105 굴뚝 연기 실시간 탐지 시연 — 결과 릴레이 방
 
 **작업**
 - [x] T054 B: spec.md(Q13, FR-007·FR-017, SC-010, 입력 가정), plan(규모, A 추가 요청 표, API 설정), 계약(`s3-layout.md` 카메라 ID·경로, `streaming-control.md` 카메라 목록·카메라별 시청 신호·재생 토큰, `live-records.md` API 표)을 고친다.
-- [ ] T055 B: `services/dashboard-api/tests/test_smoke_live.py`에 테스트를 먼저 더한다: 카메라 목록, 모든 라우트의 `camera` 필수·모르는 카메라 404 `unknown_camera`, 카메라별 경로(`smoke-live/<camera>/status/latest.json` 등), 시청 신호 경로, 재생 토큰의 채널 ARN이 그 카메라 것, 응답에 `camera`.
-- [ ] T056 B: `app/smoke_live.py`를 T055에 맞게 고친다(`SMOKE_LIVE_CAMERAS` 읽기, `GET /cameras`, `camera` 파라미터·본문). ruff·pytest 통과.
-- [ ] T057 B: 작업자 확인·수정: (1) `upload.prefix`가 기록·사진·시청 신호 경로에 모두 붙는지 테스트, (2) `spool.dir`이 비면 기본 폴더를 카메라마다 다르게(`%LOCALAPPDATA%\smoke-live\spool\<camera>`, 같은 폴더를 쓰면 다른 카메라 경로로 올라갈 수 있음). 테스트 먼저.
+- [x] T055 B: `services/dashboard-api/tests/test_smoke_live.py`에 테스트를 먼저 더한다: 카메라 목록, 모든 라우트의 `camera` 필수·모르는 카메라 404 `unknown_camera`, 카메라별 경로(`smoke-live/<camera>/status/latest.json` 등), 시청 신호 경로, 재생 토큰의 채널 ARN이 그 카메라 것, 응답에 `camera`.
+- [x] T056 B: `app/smoke_live.py`를 T055에 맞게 고친다(`SMOKE_LIVE_CAMERAS` 읽기, `GET /cameras`, `camera` 파라미터·본문). ruff·pytest 통과. (12-09: dashboard-api 119 passed, 2 skipped)
+- [x] T057 B: 작업자 확인·수정: (1) `upload.prefix`가 기록·사진·시청 신호 경로에 모두 붙는지 테스트, (2) `spool.dir`이 비면 기본 폴더를 카메라마다 다르게(`%LOCALAPPDATA%\smoke-live\spool\<camera>`, 같은 폴더를 쓰면 다른 카메라 경로로 올라갈 수 있음). 테스트 먼저. (12-09: 업로드·시청 신호는 이미 접두어를 붙이고 있어 테스트만 추가. 설정은 `upload.prefix` 기본값을 비우고 업로드를 켜면 필수, `/`로 끝나는 모양 검사, 대기열 기본 폴더를 카메라마다. 작업자 테스트 273 passed)
 - [ ] T058 B: 설정 예시를 카메라 3대 기준으로 고친다(`config/live_worker.example.toml`의 `prefix = "smoke-live/kooks1/"` 등, 다른 두 카메라는 바꿀 값만 주석으로). 실제 설정 3개는 커밋하지 않는다.
 - [ ] T059 [A] 인프라: 카메라 목록으로 IVS 채널 3개, 송출 키 SSM 자리 3개, 카메라별 수명 주기, 작업자·API 권한 `smoke-live/*/...`, API 설정 `smoke-live-cameras`, 예산 월 $150(plan "A에 요청" 추가 표).
 - [ ] T060 [A] web-v3 CCTV 탭(T033)을 카메라 선택 기준으로: `GET /cameras`, 모든 호출에 `camera`, 카메라를 바꾸면 즉시 시청 신호.

@@ -1,6 +1,7 @@
 import pytest
-
-from src.stream_control import decide, iso_to_epoch, new_state, read_viewers
+import sys
+from types import SimpleNamespace
+from src.stream_control import decide, iso_to_epoch, new_state, read_viewers, s3_viewer_io
 
 CFG = {"poll_seconds": 10, "viewer_fresh_seconds": 90, "linger_seconds": 180, "max_broadcast_seconds": 14400}
 T = 1_765_100_000.0
@@ -66,3 +67,12 @@ def test_read_viewers():
     times = read_viewers(lambda: listing, get_json, now = at_a + 5, within = 180)
     assert times == [pytest.approx(at_a)]
     assert "v/c.json" not in read                                        # 오래된 파일은 읽지도 않음
+
+# 시청 신호는 그 카메라 접두어 아래 control/viewers/에서만 읽음
+def test_viewer_folder_has_camera_prefix(monkeypatch):
+    asked = []
+    pages = SimpleNamespace(paginate = lambda Bucket, Prefix: asked.append(Prefix) or [{"Contents": []}])
+    client = SimpleNamespace(get_paginator = lambda name: pages)
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(Session = lambda profile_name: SimpleNamespace(client = lambda name: client)))
+    list_keys, _ = s3_viewer_io("smoke-worker", "bucekt", "smoke-live/kooks2/")
+    assert list_keys() == [] and asked == ["smoke-live/kooks2/control/viewers/"]

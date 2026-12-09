@@ -17,7 +17,7 @@ DEFAULTS = {
               "conf": 0.15, "imgsz": 640},
     "rules": {"fps": 2, "n_on": 3, "m_off": 4, "thr_on": 0.01, "max_gap": 10},
     "video": {"width": 1280, "height": 720, "fps": 30, "bitrate_kbps": 2500},
-    "upload": {"enabled": False, "bucket": "", "prefix": "smoke-live/", "aws_profile": "smoke-worker",
+    "upload": {"enabled": False, "bucket": "", "prefix": "", "aws_profile": "smoke-worker",
                "heartbeat_seconds": 5, "series_seconds": 1},
     "broadcast": {"enabled": False, "ingest_endpoint": "", "stream_key_param": ""},
     "control": {"poll_seconds": 10, "viewer_fresh_seconds": 90, "linger_seconds": 180,
@@ -93,7 +93,7 @@ def _required(cfg):
     '''
     need = ["worker", "source.name", "source.url"]
     if cfg["upload"]["enabled"]:
-        need += ["upload.bucket", "upload.aws_profile"]
+        need += ["upload.bucket", "upload.prefix", "upload.aws_profile"]
     if cfg["broadcast"]["enabled"]:
         need += ["broadcast.ingest_endpoint", "broadcast.stream_key_param"]
     return need
@@ -116,11 +116,23 @@ def parse_config(data, env = None):
             errors.append(f"{name}: 빠짐")
         elif isinstance(value, str) and "<" in value:
             errors.append(f"{name}: 예시 값 (<...>)을 실제 값으로 바꿔야 함")
+    prefix = cfg["upload"]["prefix"]
+    if isinstance(prefix, str) and prefix and (not prefix.endswith("/") or prefix.startswith("/")):
+        errors.append("upload.prefix: smoke-live/<camera>/ 모양 (\"/\"로 끝나고 \"/\"로 시작하지 않음)")
     if errors:
         raise ConfigError("설정 오류\n- " + "\n- ".join(errors))
     if not cfg["spool"]["dir"]:
-        cfg["spool"]["dir"] = str(Path(env.get("LOCALAPPDATA", Path.home())) / "smoke-live" / "spool")
+        cfg["spool"]["dir"] = str(default_spool(env, prefix))
     return cfg
+
+def default_spool(env, prefix):
+    '''
+        기본 대기열 폴더 %LOCALAPPDATA%\\smoke-live\\spool\\<camera>
+        대기열에는 접두어 없는 경로만 남으므로 카메라마다 폴더를 나눔
+    '''
+    base = Path(env.get("LOCALAPPDATA", Path.home())) / "smoke-live" / "spool"
+    camera = prefix.rstrip("/").split("/")[-1]
+    return base / camera if camera else base
 
 def load_config(path, env = None):
     '''

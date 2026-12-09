@@ -1,6 +1,17 @@
 # 실시간 연기 분석 작업자 설정 예시
 # 복사해서 config/live_worker.toml로 쓰고, 실제 파일은 커밋하지 않는다
 # 비밀값(송출 키, AWS 키)은 여기에 쓰지 않는다 — SSM 이름과 AWS 프로필 이름만 적는다
+#
+# 카메라 3대 = 작업자 3개 = 설정 파일 3개 (예: config/live_worker_kooks1.toml, ..._kooks2.toml, ..._hoogovens67.toml)
+# 카메라마다 바꾸는 값은 아래 5개뿐이다 (contracts/s3-layout.md 카메라 ID 표)
+#   source.name                 frissewind-kooks1   / frissewind-kooks2   / frissewind-hoogovens67
+#   source.url                  각 카메라의 YouTube 라이브 주소
+#   upload.prefix               smoke-live/kooks1/  / smoke-live/kooks2/  / smoke-live/hoogovens67/
+#   broadcast.ingest_endpoint   채널마다 다름 (A가 apply 후 알려 줌)
+#   broadcast.stream_key_param  /tms/smoke-live/ivs-stream-key/<camera>
+# spool.dir은 비워 두면 카메라마다 따로 잡힌다
+
+
 
 # 작업자 이름 (run_id 앞부분)
 worker = "lab-pc"
@@ -36,7 +47,7 @@ bitrate_kbps = 2500
 [upload]
 enabled = false
 bucket = "smokestack-vision-live-952900391026"
-prefix = "smoke-live/"
+prefix = "smoke-live/kooks1/"
 # 작업자 PC의 AWS 프로필 이름 (키는 프로필에만)
 aws_profile = "smoke-worker"
 heartbeat_seconds = 5
@@ -44,10 +55,11 @@ series_seconds = 1
 
 [broadcast]
 enabled = false
-# IVS 수신 서버 주소 (A가 apply 후 알려 줌)
+# IVS 수신 서버 주소 (채널마다 다름, A가 apply 후 알려 줌)
 ingest_endpoint = ""
 # 송출 키가 들어 있는 SSM 파라미터 이름 (값 아님)
-stream_key_param = "/tms/smoke-live/ivs-stream-key"
+stream_key_param = "/tms/smoke-live/ivs-stream-key/kooks1"
+
 
 [control]
 # 시청 시에만 송출 (contracts/streaming-control.md)
