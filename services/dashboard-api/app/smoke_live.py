@@ -47,12 +47,42 @@ def _setting(*names: str) -> dict:
         raise HTTPException(status_code = 503, detail = detail)
     return values
 
-def _bucket() -> tuple[str, str]:
+CAMERA_FIELDS = ("name", "channel_arn", "playback_url")
+
+def _cameras() -> dict[str, dict]:
     '''
-        (버킷, 접두어). 접두어는 없으면 smoke-live/
+        SMOKE_LIVE_CAMERAS (JSON) -> (카메라 ID: 설정), 비었거나 모양이 틀리면 503
     '''
+    raw = _setting("SMOKE_LIVE_CAMERAS")["SMOKE_LIVE_CAMERAS"]
+    try:
+        cams = json.loads(raw)
+        ok = isinstance(cams, dict) and cams and all(
+            isinstance(c, dict) and all(c.get(f) for f in CAMERA_FIELDS) for c in cams.values()
+        )
+    except ValueError:
+        ok = False
+    if not ok:
+        detail = {"code": "not_configured", "message": "SMOKE_LIVE_CAMERAS 모양이 틀림"}
+        raise HTTPException(status_code = 503, detail = detail)
+    return cams
+
+def _camera(camera: str) -> dict:
+    '''
+        카메라 하나의 설정. 목록에 없으면 404
+    '''
+    cams = _cameras()
+    if camera not in cams:
+        detail = {"code": "unknown_camera", "message": f"모르는 카메라 ({camera})"}
+        raise HTTPException(status_code = 404, detail = detail)
+    return cams[camera]
+
+def _bucket(camera: str) -> tuple[str, str]:
+    '''
+        (버킷, 그 카메라의 접두어 smoke-live/<camera>/). 모르는 카메라면 404
+    '''
+    _camera(camera)
     bucket = _setting("SMOKE_LIVE_BUCKET")["SMOKE_LIVE_BUCKET"]
-    return bucket, os.environ.get("SMOKE_LIVE_PREFIX", "smoke-live/")
+    return bucket, os.environ.get("SMOKE_LIVE_PREFIX", "smoke-live/") + camera + "/"
 
 @lru_cache(maxsize = 1)
 def _s3():
@@ -161,17 +191,28 @@ def series_window(texts: list[str], minutes: int, shapes: bool) -> list[dict]:
 
 # ---------- 라우트 ----------
 
+CameraQuery = Query(..., description = "카메라 ID (GET /cameras)")
+
+@router.get("/cameras")
+def cameras(user: CurrentUser) -> dict:
+    '''
+        카메라 목록. 채널 ARN, 재생 주소는 넣지 않음
+    '''
+    return {"cameras": [{"id": k, "name": v["name"]} for k, v in _cameras().items()]}
+
 @router.get("/status")
-def status(user: CurrentUser) -> dict:
+def status(user: CurrentUser, camera: str = CameraQuery) -> dict:
     """작업자 상태. 화면 표시 규칙(streaming-control.md): paused면 "분석 일시 중지" """
-    bucket, prefix = _bucket()
-    return with_paused(_read_json(bucket, prefix + "status/latest.json"), _now())
+    bucket, prefix = _bucket(camera)
+    hb = _read_json(bucket, prefix + "status/latest.json")
+    return {"camera": camera} | with_paused(hb, _now())
 
 
 @router.get("/events")
-def events(user: CurrentUser, limit: int = Query(20, ge=1, le=50)) -> dict:
+def events(
+    user: CurrentUser, camera: str = CameraQuery, limit: int = Query(20, ge=1, le=50)) -> dict:
     """최근 이벤트 (확정·종료). 경보 사진이 있으면 snapshot_url(10분 서명 URL)을 더한다"""
-    bucket, prefix = _bucket()
+    bucket, prefix = _bucket(camera)
     objs = sorted(_list(bucket, prefix + "events/"), key=lambda o: event_order(o["Key"]))
     out = []
     for o in reversed(objs[-limit:]):  # 최신순
@@ -183,39 +224,42 @@ def events(user: CurrentUser, limit: int = Query(20, ge=1, le=50)) -> dict:
                 ExpiresIn=SNAPSHOT_URL_TTL_S,
             )
         out.append(ev)
-    return {"events": out}
+    return {"camera": camera, "events": out}
 
 
 @router.get("/series")
 def series(
     user: CurrentUser,
+    camera: str = CameraQuery,
     minutes: int = Query(5, ge=1, le=30),
     shapes: bool = False,
 ) -> dict:
     """지금 run(heartbeat의 run_id)의 최근 시계열. 작업자를 켠 적이 없으면 빈 목록"""
-    bucket, prefix = _bucket()
+    bucket, prefix = _bucket(camera)
     hb = _read_json(bucket, prefix + "status/latest.json")
     if hb is None:
-        return {"run_id": None, "lines": []}
+        return {"camera": camera, "run_id": None, "lines": []}
     folder = f"{prefix}runs/{hb['run_id']}/series/"
-    files = sorted(_list(bucket, folder), key=lambda o: o["Key"])[-(minutes + 1) :]  # 분 파일
+    files = sorted(_list(bucket, folder), key=lambda o: o["Key"])[-(minutes + 1) :]
     texts = [_body(bucket, o["Key"], o["ETag"]).decode("utf-8") for o in files]
-    return {"run_id": hb["run_id"], "lines": series_window(texts, minutes, shapes)}
+    lines = series_window(texts, minutes, shapes)
+    return {"camera": camera, "run_id": hb["run_id"], "lines": lines}
 
 
 class ViewerSignal(BaseModel):
     view_session_id: str
+    camera: str
 
 
 @router.post("/viewer")
 def viewer(body: ViewerSignal, user: CurrentUser) -> dict:
     """시청 신호. 사용자 정보는 넣지 않고 페이지가 만든 무작위 UUID와 서버 시각만 쓴다"""
+    bucket, prefix = _bucket(body.camera)
     try:
-        vid = str(uuid.UUID(body.view_session_id))  # 표준 모양으로 (경로에 쓰므로 엄격하게)
+        vid = str(uuid.UUID(body.view_session_id))
     except ValueError:
         detail = {"code": "bad_view_session_id", "message": "UUID가 아니다"}
         raise HTTPException(status_code=400, detail=detail) from None
-    bucket, prefix = _bucket()
     record = {"view_session_id": vid, "at": iso(_now())}
     _s3().put_object(
         Bucket=bucket,
@@ -225,21 +269,19 @@ def viewer(body: ViewerSignal, user: CurrentUser) -> dict:
     )
     return record
 
-
 @router.get("/playback-token")
-def playback_token(user: CurrentUser) -> dict:
-    """IVS 비공개 채널 재생 주소. 토큰은 재생 시작 때만 검사하므로 10분 뒤에도 보던 영상은 계속"""
+def playback_token(user: CurrentUser, camera: str = CameraQuery) -> dict:
+    """그 카메라 채널의 재생 주소. 토큰은 재생 시작 때만 검사하므로 10분 뒤에도 보던 영상은 계속"""
     import jwt
 
-    cfg = _setting(
-        "SMOKE_LIVE_CHANNEL_ARN", "SMOKE_LIVE_PLAYBACK_URL", "SMOKE_LIVE_PLAYBACK_KEY_PARAM"
-    )
+    cam = _camera(camera)
+    param = _setting("SMOKE_LIVE_PLAYBACK_KEY_PARAM")["SMOKE_LIVE_PLAYBACK_KEY_PARAM"]
     exp = int(_now()) + TOKEN_TTL_S
     claims = {
-        "aws:channel-arn": cfg["SMOKE_LIVE_CHANNEL_ARN"],
+        "aws:channel-arn": cam["channel_arn"],  # 세 채널이 같은 키 쌍, 채널은 이 ARN으로 정해짐
         "aws:access-control-allow-origin": os.environ.get("APP_ORIGIN", "http://localhost:5173"),
         "exp": exp,
     }
-    key = _private_key(cfg["SMOKE_LIVE_PLAYBACK_KEY_PARAM"])
-    token = jwt.encode(claims, key, algorithm="ES384")  # 로그에 남기지 않음
-    return {"url": f"{cfg['SMOKE_LIVE_PLAYBACK_URL']}?token={token}", "expires_at": iso(exp)}
+    token = jwt.encode(claims, _private_key(param), algorithm="ES384")  # 로그에 남기지 않음
+    url = f"{cam['playback_url']}?token={token}"
+    return {"camera": camera, "url": url, "expires_at": iso(exp)}

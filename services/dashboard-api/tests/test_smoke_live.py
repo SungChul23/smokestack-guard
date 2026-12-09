@@ -21,6 +21,14 @@ OLD_RUN = "lab-pc-20261206T120000Z"
 VID = "3f2b8c1e-9d4a-4b6e-8f10-2a7c5e9b1d34"
 ARN = "arn:aws:ivs:ap-northeast-2:952900391026:channel/test"
 PLAY = "https://abc.us-west-2.playback.live-video.net/api/video/v1/test.m3u8"
+ARN2 = "arn:aws:ivs:ap-northeast-2:952900391026:channel/test2"
+PLAY2 = "https://abc.us-west-2.playback.live-video.net/api/video/v1/test2.m3u8"
+CAMERAS = {
+    "kooks1": {"name": "Tata - Kooksfabriek 1", "channel_arn": ARN, "playback_url": PLAY},
+    "kooks2": {"name": "Tata - Kooksfabriek 2", "channel_arn": ARN2, "playback_url": PLAY2},
+}
+P = "smoke-live/kooks1/"  # 첫 카메라의 경로 앞부분
+CAM = {"camera": "kooks1"}
 EC_KEY = ec.generate_private_key(ec.SECP384R1())  # 테스트용 키 쌍
 EC_PEM = EC_KEY.private_bytes(
     serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
@@ -88,8 +96,7 @@ def aws(monkeypatch):
     for k, v in {
         "SMOKE_LIVE_BUCKET": "smokestack-vision-live-952900391026",
         "SMOKE_LIVE_PREFIX": "smoke-live/",
-        "SMOKE_LIVE_CHANNEL_ARN": ARN,
-        "SMOKE_LIVE_PLAYBACK_URL": PLAY,
+        "SMOKE_LIVE_CAMERAS": json.dumps(CAMERAS),
         "SMOKE_LIVE_PLAYBACK_KEY_PARAM": "/tms/smoke-live/playback-private-key",
         "APP_ORIGIN": "https://tms.example.com",
     }.items():
@@ -143,64 +150,109 @@ def test_iso_round_trip():
 # ── 회원만 ───────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    "method,path",
-    [
-        ("get", "/status"),
-        ("get", "/events"),
-        ("get", "/series"),
-        ("post", "/viewer"),
-        ("get", "/playback-token"),
-    ],
-)
-def test_routes_need_login_and_membership(aws, method, path):
+ROUTES = [
+    ("get", "/status"),
+    ("get", "/events"),
+    ("get", "/series"),
+    ("post", "/viewer"),
+    ("get", "/playback-token"),
+]
+
+def call(method, path, camera="kooks1", **kw):
+    '''
+        카메라를 붙여 부름: GET은 ?camera=, POST는 본문에
+    '''
     url = "/api/smoke-live" + path
-    body = {"json": {"view_session_id": VID}} if method == "post" else {}
-    assert getattr(client, method)(url, **body).status_code == 401
-    r = getattr(client, method)(url, headers={"Authorization": f"Bearer {token()}"}, **body)
+    if method == "post":
+        return client.post(url, json={"view_session_id": VID, "camera": camera}, **kw)
+    return client.get(url, params = {"camera": camera}, **kw)
+
+@pytest.mark.parametrize("method,path", [*ROUTES, ("get", "/cameras")])
+def test_routes_need_login_and_membership(aws, method, path):
+    assert call(method, path).status_code == 401
+    r = call(method, path, headers = {"Authorization": f"Bearer {token()}"})
     assert r.status_code == 403 and r.json()["detail"]["code"] == "not_member"
+
+# ── 카메라 (T055) ────────────────────────────────────────────────────
+
+# ── 카메라 (T055) ────────────────────────────────────────────────────
+
+
+def test_cameras_list_in_setting_order(aws):
+    d = client.get("/api/smoke-live/cameras", headers=member()).json()
+    assert d == {
+        "cameras": [
+            {"id": "kooks1", "name": "Tata - Kooksfabriek 1"},
+            {"id": "kooks2", "name": "Tata - Kooksfabriek 2"},
+        ]
+    }  # 채널 ARN·재생 주소는 목록에 넣지 않음
+
+
+@pytest.mark.parametrize("method,path", ROUTES)
+@pytest.mark.parametrize("bad", ["hoogovens67", "../kooks1", "KOOKS1"])
+def test_unknown_camera_is_404(aws, method, path, bad):
+    r = call(method, path, camera=bad, headers=member())
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "unknown_camera"
+    assert not aws.s3.puts and aws.s3.calls == {"list": 0, "get": 0}  # S3를 건드리지 않음
+
+
+@pytest.mark.parametrize("path", ["/status", "/events", "/series", "/playback-token"])
+def test_camera_is_required(aws, path):
+    assert client.get("/api/smoke-live" + path, headers=member()).status_code == 422
+
+
+def test_cameras_do_not_mix(aws):
+    aws.s3.put(P + "status/latest.json", heartbeat())  # kooks1만 작업자가 돎
+    d1 = call("get", "/status", headers=member()).json()
+    d2 = call("get", "/status", camera="kooks2", headers=member()).json()
+    assert d1["camera"] == "kooks1" and d1["paused"] is False
+    assert d2 == {"camera": "kooks2", "paused": True}
+    call("post", "/viewer", camera="kooks2", headers=member())
+    assert aws.s3.puts[0]["Key"] == f"smoke-live/kooks2/control/viewers/{VID}.json"
 
 
 # ── 상태 (T037) ──────────────────────────────────────────────────────
 
 
 def test_status_paused_rule(aws):
-    r = client.get("/api/smoke-live/status", headers=member())
-    assert r.json() == {"paused": True}  # 작업자를 한 번도 켜지 않음
-    aws.s3.put("smoke-live/status/latest.json", heartbeat())
-    d = client.get("/api/smoke-live/status", headers=member()).json()
-    assert d["paused"] is False and d["run_id"] == RUN  # 10초 전 heartbeat
-    aws.s3.put("smoke-live/status/latest.json", heartbeat(at="2026-12-07T01:39:39.000Z"))
-    assert client.get("/api/smoke-live/status", headers=member()).json()["paused"] is True  # 31초
+    r = call("get", "/status", headers = member())
+    assert r.json() == {"camera": "kooks1", "paused": True}
+    aws.s3.put(P + "status/latest.json", heartbeat())
+    d = call("get", "/status", headers = member()).json()
+    assert d["paused"] is False and d["run_id"] == RUN
+    aws.s3.put(P + "status/latest.json", heartbeat(at="2026-12-07T01:39:39.000Z"))
+    assert call("get", "/status", headers=member()).json()["paused"] is True
 
 
 # ── 이벤트 ───────────────────────────────────────────────────────────
 
 
 def test_events_newest_run_first_with_snapshot_url(aws):
-    aws.s3.put(f"smoke-live/events/{OLD_RUN}_5.json", event(OLD_RUN, 5))
+    aws.s3.put(P + f"events/{OLD_RUN}_5.json", event(OLD_RUN, 5))
     for n in (1, 2, 10):
-        aws.s3.put(f"smoke-live/events/{RUN}_{n}.json", event(RUN, n, snapshot=n != 2))
-    d = client.get("/api/smoke-live/events", params={"limit": 3}, headers=member()).json()
+        aws.s3.put(P + f"events/{RUN}_{n}.json", event(RUN, n, snapshot=n != 2))
+    url = "/api/smoke-live/events"
+    d = client.get(url, params=CAM | {"limit": 3}, headers=member()).json()
+    assert d["camera"] == "kooks1"
     assert [e["event_id"] for e in d["events"]] == [f"{RUN}#10", f"{RUN}#2", f"{RUN}#1"]
     assert d["events"][0]["snapshot_url"].startswith(
-        f"https://signed.example/smoke-live/snapshots/{RUN}_10.jpg"
+        f"https://signed.example/{P}snapshots/{RUN}_10.jpg"
     )
-    assert "snapshot_url" not in d["events"][1]  # 사진이 없는 이벤트
-    r = client.get("/api/smoke-live/events", params={"limit": 0}, headers=member())
-    assert r.status_code == 422  # 1~50
+    assert "snapshot_url" not in d["events"][1]
+    r = client.get(url, params=CAM | {"limit": 0}, headers=member())
+    assert r.status_code == 422
 
 
 def test_events_are_cached_and_only_changed_files_are_read(aws):
     for n in (1, 2):
-        aws.s3.put(f"smoke-live/events/{RUN}_{n}.json", event(RUN, n))
-    client.get("/api/smoke-live/events", headers=member())
-    client.get("/api/smoke-live/events", headers=member())
-    assert aws.s3.calls == {"list": 1, "get": 2}  # 2초 안에는 목록·본문 모두 다시 받지 않음
-    aws.s3.put(f"smoke-live/events/{RUN}_2.json", event(RUN, 2, state="confirmed"))
-    smoke_live._lists.clear()  # 2초가 지남
-    d = client.get("/api/smoke-live/events", headers=member()).json()
-    assert aws.s3.calls == {"list": 2, "get": 3}  # 바뀐 파일 하나만 다시
+        aws.s3.put(P + f"events/{RUN}_{n}.json", event(RUN, n))
+    call("get", "/events", headers=member())
+    call("get", "/events", headers=member())
+    assert aws.s3.calls == {"list": 1, "get": 2}
+    aws.s3.put(P + f"events/{RUN}_2.json", event(RUN, 2, state="confirmed"))
+    smoke_live._lists.clear()
+    d = call("get", "/events", headers=member()).json()
+    assert aws.s3.calls == {"list": 2, "get": 3}
     assert d["events"][0]["state"] == "confirmed"
 
 
@@ -208,31 +260,30 @@ def test_events_are_cached_and_only_changed_files_are_read(aws):
 
 
 def test_series_last_minutes_of_current_run_without_shapes(aws):
-    aws.s3.put("smoke-live/status/latest.json", heartbeat())
-    folder = f"smoke-live/runs/{RUN}/series/"
+    aws.s3.put(P + "status/latest.json", heartbeat())
+    folder = f"{P}runs/{RUN}/series/"
     aws.s3.put(folder + "20261207T0133.jsonl", line("2026-12-07T01:33:59.000Z") + "\n")
     aws.s3.put(folder + "20261207T0138.jsonl", line("2026-12-07T01:38:30.000Z") + "\n")
     aws.s3.put(
         folder + "20261207T0139.jsonl",
         "\n".join(line(f"2026-12-07T01:39:{s:02d}.000Z") for s in (0, 30)) + "\n",
     )
-    d = client.get("/api/smoke-live/series", params={"minutes": 1}, headers=member()).json()
-    assert d["run_id"] == RUN
+    url = "/api/smoke-live/series"
+    d = client.get(url, params=CAM | {"minutes": 1}, headers=member()).json()
+    assert d["camera"] == "kooks1" and d["run_id"] == RUN
     assert [x["at"] for x in d["lines"]] == [
         "2026-12-07T01:38:30.000Z",
         "2026-12-07T01:39:00.000Z",
         "2026-12-07T01:39:30.000Z",
-    ]  # 마지막 줄 기준 1분
+    ]
     assert "polys" not in d["lines"][0] and d["lines"][0]["area"] == 1.0
-    full = client.get(
-        "/api/smoke-live/series", params={"minutes": 1, "shapes": True}, headers=member()
-    ).json()
+    full = client.get(url, params=CAM | {"minutes": 1, "shapes": True}, headers=member()).json()
     assert full["lines"][0]["polys"]
 
 
 def test_series_before_any_run_is_empty(aws):
-    d = client.get("/api/smoke-live/series", headers=member()).json()
-    assert d == {"run_id": None, "lines": []}
+    d = call("get", "/series", headers=member()).json()
+    assert d == {"camera": "kooks1", "run_id": None, "lines": []}
 
 
 # ── 시청 신호 ────────────────────────────────────────────────────────
@@ -240,18 +291,21 @@ def test_series_before_any_run_is_empty(aws):
 
 def test_viewer_writes_signal_with_server_time(aws):
     r = client.post(
-        "/api/smoke-live/viewer", json={"view_session_id": VID.upper()}, headers=member()
+        "/api/smoke-live/viewer",
+        json={"view_session_id": VID.upper(), "camera": "kooks1"},
+        headers=member(),
     )
     assert r.status_code == 200
     put = aws.s3.puts[0]
-    assert put["Key"] == f"smoke-live/control/viewers/{VID}.json"  # 소문자 표준 모양
+    assert put["Key"] == f"{P}control/viewers/{VID}.json"
     assert json.loads(put["Body"]) == {"view_session_id": VID, "at": "2026-12-07T01:40:10.000Z"}
-    assert "user-1" not in put["Body"].decode()  # 사용자 정보를 쓰지 않음
+    assert "user-1" not in put["Body"].decode()
 
 
 @pytest.mark.parametrize("bad", ["not-a-uuid", "../../status/latest", ""])
 def test_viewer_rejects_non_uuid(aws, bad):
-    r = client.post("/api/smoke-live/viewer", json={"view_session_id": bad}, headers=member())
+    body = {"view_session_id": bad, "camera": "kooks1"}
+    r = client.post("/api/smoke-live/viewer", json=body, headers=member())
     assert r.status_code == 400 and not aws.s3.puts
 
 
@@ -259,18 +313,18 @@ def test_viewer_rejects_non_uuid(aws, bad):
 
 
 def test_playback_token_is_es384_signed(aws):
-    d = client.get("/api/smoke-live/playback-token", headers=member()).json()
+    d = call("get", "/playback-token", headers=member()).json()
     assert d["url"].startswith(PLAY + "?token=")
     tok = d["url"].split("?token=", 1)[1]
     claims = jwt.decode(
         tok, EC_KEY.public_key(), algorithms=["ES384"], options={"verify_exp": False}
-    )  # 가짜 시계 기준이라 만료 검사는 따로
+    )
     assert claims["aws:channel-arn"] == ARN
     assert claims["aws:access-control-allow-origin"] == "https://tms.example.com"
     assert claims["exp"] == int(NOW) + 600 and d["expires_at"] == "2026-12-07T01:50:10.000Z"
     assert jwt.get_unverified_header(tok)["alg"] == "ES384"
-    client.get("/api/smoke-live/playback-token", headers=member())
-    assert aws.ssm.calls == 1  # 비밀키는 처음 한 번만 읽음
+    call("get", "/playback-token", headers=member())
+    assert aws.ssm.calls == 1
 
 
 # ── 설정 없음 ────────────────────────────────────────────────────────
@@ -278,8 +332,28 @@ def test_playback_token_is_es384_signed(aws):
 
 def test_missing_settings_are_503(aws, monkeypatch):
     monkeypatch.delenv("SMOKE_LIVE_BUCKET")
-    r = client.get("/api/smoke-live/status", headers=member())
+    r = call("get", "/status", headers=member())
     assert r.status_code == 503 and r.json()["detail"]["code"] == "not_configured"
     monkeypatch.delenv("SMOKE_LIVE_PLAYBACK_KEY_PARAM")
-    r = client.get("/api/smoke-live/playback-token", headers=member())
+    r = call("get", "/playback-token", headers=member())
     assert r.status_code == 503 and "SMOKE_LIVE_PLAYBACK_KEY_PARAM" in r.json()["detail"]["message"]
+
+def test_playback_token_uses_that_cameras_channel(aws):
+    d = call("get", "/playback-token", camera="kooks2", headers=member()).json()
+    assert d["camera"] == "kooks2" and d["url"].startswith(PLAY2 + "?token=")
+    claims = jwt.decode(
+        d["url"].split("?token=", 1)[1],
+        EC_KEY.public_key(),
+        algorithms=["ES384"],
+        options={"verify_exp": False},
+    )
+    assert claims["aws:channel-arn"] == ARN2
+
+@pytest.mark.parametrize("value", [None, "not json", "[]", '{"kooks1": {"name": "x"}}'])
+def test_bad_camera_setting_is_503(aws, monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("SMOKE_LIVE_CAMERAS")
+    else:
+        monkeypatch.setenv("SMOKE_LIVE_CAMERAS", value)
+    r = client.get("/api/smoke-live/cameras", headers=member())
+    assert r.status_code == 503 and r.json()["detail"]["code"] == "not_configured"
