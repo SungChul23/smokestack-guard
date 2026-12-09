@@ -295,7 +295,8 @@ def test_tool_descriptions_carry_the_examples_instead():
 
     rules, tools = AGENTS["data"]
     text = rules + json.dumps(tools, ensure_ascii=False)
-    for must in ("empty_cells", "가동중지", "group_by=sido", "sites_named", "초과만 100", "region_not", "\"exclude\", \"only\"", "first_seen", "초과 횟수 합계는 limit_status", "'최근 N일'의 N", "again"):
+    # 12-09: 도구 이름 대신 data 칸(metric·agg·by·empty_reason)과 거르기·기간 칸이 모델 설명에 있다
+    for must in ("metric=empty", "가동중지", "sigungu", "sites_named", "초과만 100", "region_not", "\"exclude\", \"only\"", "first_data", "cannot(sum)", "'최근 N일'의 N", "again"):
         assert must in text, must
 
 

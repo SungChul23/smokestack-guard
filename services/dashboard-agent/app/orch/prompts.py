@@ -11,6 +11,7 @@ from typing import Any
 
 from app import law_docs, law_situations
 from app.glossary import TERM_HINTS
+from app.tools import semantic
 from app.tools.catalog import load as _load_catalog
 from app.tools.catalog import waiting_titles
 from app.tools.core import PERIOD_IDS, WEEK_PERIODS
@@ -90,6 +91,26 @@ DATA_ONLY = {"measure": _st(["last", "mean", "max", "min", "median", "stddev", "
              "show": _st(["top5", "alerts", "rising"]), "compare_by": _st(["period", "target"]), "name_b": _st(), "period_a": _st(PER), "period_b": _st(PER), "since": _st(["evening", "midnight", "h6"])}
 DEC_ONLY = {"view": _st(["status", "cause"]), "top_n": {"type": "integer"}}
 
+# 측정 자료 도구 하나(12-09, tool-redesign-draft C절): 겹치는 도구 16개 대신 칸만 고른다. 칸 → 내부 조회는 app/tools/semantic.py 한 곳
+DATA = _tool("data", "측정 자료 조회. 칸만 고른다(비우면 막연한 상태)", {
+    **COMMON,
+    "metric": _st(semantic.METRICS, "ratio 기준 대비 %(기본) · value ppm(말할 때만) · grade 단계 · exceed 초과 · empty 빈 칸 · change 급등 · stacks 굴뚝 수"),
+    "agg": _st(semantic.AGGS, "latest 지금 · peak_time 가장 높던 시각 · series 추이 · headroom 기준까지 여유 · count 횟수·개수 · any 한 번이라도 · longest 가장 오래 · new 새로 · rise 최근 급등"),
+    "by": _st(semantic.BY, "stack 사업장 굴뚝들 · site·sido·sigungu 별 · hour_of_day 시간대별 · status 상태별"),
+    "grade": _st(semantic.GRADES, "그 단계만(or_above면 그 이상)"), "or_above": {"type": "boolean"},
+    "at_least": {"type": "number", "description": "'N% 이상' 숫자로 물을 때 N"},
+    "near": {"type": "boolean", "description": "exceed에서 '근접(90% 이상)'을 물을 때"},
+    "since": _st(["evening", "midnight", "h6"], "exceed new: 밤사이 기준"),
+    "empty_reason": _st(semantic.EMPTY_REASONS, "말한 이유만"),
+    "hours": {"type": "integer", "description": "change rise의 최근 N시간(말했을 때만)"},
+    "sort": _st(["high", "low"]), "top_n": {"type": "integer"},
+    "vs": {"type": "object", "properties": {"period_b": _st(PER), "name_b": _st()}, "description": "비교: 다른 기간(period_b) 또는 다른 대상(name_b)"},
+    "preset": _st(semantic.PRESETS, "화면 묶음: top5 우선 확인 5곳 · alerts 경고 목록·배지 · rising_notice 상승 추세 알림"),
+    "filter": DATA_ONLY["filter"],
+})
+WHY_TOOL = _tool("why", "굴뚝 하나가 지금 왜 그 상태(초과·근접·정상)인지 측정값 근거. about=device면 측정기 이상 단서. AI가 그렇게 본 이유는 판정 분야", {"name": COMMON["name"], "pollutant": COMMON["pollutant"], "about": _st(["now", "device"])}, ["name"])
+INFO = _tool("info", "기준 정보: 사업장·굴뚝 정보(지역·주소·굴뚝 수·허용기준), 자료가 언제부터(about=first_data), 이름·위치 찾기(query)", {"name": COMMON["name"], "about": _st(["info", "first_data"]), "query": _st(d="이름을 모를 때 찾을 말")})
+
 FORM = _tool("request_form", "대상 굴뚝을 모를 때 폼으로 묻는다. 도구에 없는 기능은 그 카드 폼을 연다", {"card": _st(FORM_CARDS), "known": {"type": "object"}}, ["card"])
 PASS = _tool("pass", "내 분야가 아닐 때", {"to": _st(["data", "decision", "law", "none"], "맞는 분야(decision AI 판정·예측, law 법령·조치), 모르면 none")})
 AGAIN = _tool("again", "직전 호출을 바뀐 칸만 넣어 다시(나머지는 시스템이 그대로 이어 받음)", {"set": {"type": "object", "description": "바뀐 칸만(filter는 더해짐)"}}, ["set"])
@@ -120,16 +141,12 @@ R_COMMON = """도구만 고른다. 글은 쓰지 않는다(사용자에게 보�
 - 날짜는 [날짜표]에서 고른다. '지금'은 period=latest.
 - 단계·등급·AI 사전 예측·판단 보류·근접·기준 대비 %·'지금'·초과와 위반의 차이 같은 말의 뜻만 물으면(자료 조회 아님) explain(term).
 - 질문 중 내 분야 부분만 도구로 한다(나머지는 다른 Agent). 내 분야가 하나도 없으면 pass."""
-R_DATA = """- 범위 말 없는 목록은 전국. 목록·개수·순위에 [직전 대상]을 넣는 것은 '그·이·여기·그 사업장'처럼 가리키거나 이어 물을 때만. 막연하면 stack_summary. 기간 말 있으면 value+mean.
-- 묻는 것이 둘이면 함께 부른다.
-- 'N위·첫 번째 굴뚝의 X'는 목록 도구 + then{tool: X, pick: N, period·measure: 그 말대로}. 직전 목록이 둘 이상이면 첫 목록의 N위.
-- 이름을 말했으면 find 없이 그 도구 name에. 사업장 굴뚝들(비교·전부)은 site_view.
-- 값이 비는 것(끊김·공백·미수신·가동중지·점검·보수·값 없음·왜 비었나·언제부터)은 모두 empty_cells. 이유를 말했으면 focus만. 값 순위로 대신하지 않는다.
-- '끊긴·자주 끊긴·끊김이 잦은·들어오다 끊긴'은 empty_cells focus=breaks(값이 있다가 없어진 횟수). 'top N'·'N곳'은 top_n.
-- 초과·근접한(기준을 넘은) 굴뚝은 목록이라도 limit_status(지역이면 사업장별로 묶어 나온다). 굴뚝 목록·나열(상태 조건 없음)은 signal group_by=stack.
-- 몇 개·현황은 signal로 센다(전국이면 group_by=sido, 지역이면 sigungu, '사업장별'이면 site). '모든 ○○'처럼 이름이 여러 곳이면 scope=sites_named.
-- 직전 답을 조건만 바꿔 다시 보는 말('그중 80% 넘는 것만'·'경기도만'·'SOx로'·'어제로'·'중앙값은?')은 again{set: 바뀐 칸}(거르기는 filter).
-- 농도 합계만 cannot(sum). 초과 횟수 합계는 limit_status(look=count). 내일·다음 주처럼 아직 오지 않은 기간의 값·예측은 cannot(future)(AI 판정은 60분 안만). 'N일~M일'·'오전만·N시부터'처럼 세세한 범위만 date_from·date_to·time_from·time_to, 아니면 period."""
+R_DATA = """- 측정 자료는 data 하나로 칸만 고른다. 범위 말 없는 목록은 전국. 목록·개수·순위에 [직전 대상]을 넣는 것은 '그·이·여기·그 사업장'처럼 가리키거나 이어 물을 때만.
+- 묻는 것이 둘이면 data를 둘 부른다. 'N위·첫 번째 굴뚝의 X'는 data + then{tool, pick: N}.
+- 이름을 말했으면 name에. 사업장 굴뚝들(비교·전부)은 name=사업장 + by=stack.
+- 값이 비는 것(끊김·공백·미수신·가동중지·점검·보수·값 없음·왜 비었나·언제부터)은 metric=empty. 이유를 말했으면 empty_reason.
+- 직전 답을 조건만 바꿔 다시 보는 말('그중 80% 넘는 것만'·'경기도만'·'SOx로'·'어제로')은 again{set: 바뀐 칸}(거르기는 filter).
+- 농도 합계만 cannot(sum). 내일·다음 주처럼 아직 오지 않은 기간은 cannot(future)(AI 판정은 60분 안만). 'N일~M일'·'N시부터'처럼 세세한 범위만 date_from·date_to·time_from·time_to, 아니면 period."""
 R_DEC = """- AI 판정·AI 사전 예측(60분 안 기준 90% 진입 예측)·'곧 넘을'은 이 분야. 여러 곳 목록('곧 넘을 곳')은 forecast, 굴뚝·사업장 하나는 예측(60분 뒤 비율·진입 확률)도 decision_status.
 - '왜'는 view=cause. 내일·다음 주처럼 60분보다 먼 앞날은 cannot(future).
 - '지금 주의·경고·위험 단계(인/이상) 몇 곳'·'N% 이상 몇 곳'처럼 지금 측정값을 묻는 말은 이 분야가 아니다(pass to=data)."""
@@ -158,10 +175,10 @@ def _general_rules() -> str:
 
 
 AGENTS: dict[str, tuple[str, list[dict]]] = {
-    "data": (R_COMMON + "\n" + R_DATA, [_dispatcher(DATA_TOOLS, DATA_ONLY), AGAIN, FORM, CANNOT, BASIS, EXPLAIN, PASS]),
+    "data": (R_COMMON + "\n" + R_DATA, [DATA, WHY_TOOL, INFO, AGAIN, FORM, CANNOT, BASIS, EXPLAIN, PASS]),
     "decision": (R_COMMON + "\n" + R_DEC, [_dispatcher(DECISION_TOOLS, DEC_ONLY), AGAIN, FORM, CANNOT, BASIS, EXPLAIN, PASS]),
     "law": (R_LAW + _LAW_DOCS, [LAW, EXPLAIN_LAW, PASS]),
-    "general": (_general_rules() + _LAW_DOCS, [_dispatcher({**DATA_TOOLS, **DECISION_TOOLS}, {**DATA_ONLY, "view": _st(["status", "cause"])}), AGAIN, LAW, FORM, CANNOT, BASIS, EXPLAIN]),
+    "general": (_general_rules() + _LAW_DOCS, [DATA, WHY_TOOL, INFO, _tool("q", "; ".join(f"{k}={v}" for k, v in DECISION_TOOLS.items()), {"tool": _st(list(DECISION_TOOLS)), **{k: COMMON[k] for k in ("scope", "name", "region", "pollutant")}, **DEC_ONLY}, ["tool"]), AGAIN, LAW, FORM, CANNOT, BASIS, EXPLAIN]),
 }
 TOOL_DOMAIN = {**{k: "data" for k in DATA_TOOLS}, **{k: "decision" for k in (*DECISION_TOOLS, *JUDGE_ALIASES)}, "search_law": "law",
                **{k: "data" for k in ("status_help", "month_card", "region_compare", "complaint")}}

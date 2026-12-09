@@ -838,7 +838,7 @@ def test_the_model_facing_descriptions_carry_the_grade_rule():
     from app.orch.prompts import AGENTS, DATA_TOOLS, R_DEC
 
     assert "grade" in DATA_TOOLS["limit_status"] and "at_least" in DATA_TOOLS["limit_status"]
-    q = next(t for t in AGENTS["data"][1] if t["toolSpec"]["name"] == "q")
+    q = next(t for t in AGENTS["data"][1] if t["toolSpec"]["name"] == "data")  # 12-09: 측정 자료 도구 하나
     props = q["toolSpec"]["inputSchema"]["json"]["properties"]
     assert {"grade", "or_above", "at_least"} <= set(props) and "pass to=data" in R_DEC
 

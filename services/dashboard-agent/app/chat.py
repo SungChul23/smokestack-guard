@@ -605,9 +605,9 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
                 calls = [c for c in calls if c["tool"] != "cannot"]
                 cannot = cannot or made
                 if not calls:
-                    out["cannot"] = {k: v for k, v in (cannot.get("args") or {}).items() if k in ("why", "card")}
+                    out["cannot"] = {k: v for k, v in (cannot.get("args") or {}).items() if k in ("why", "card", "detail")}
         elif cannot:
-            out["cannot"] = {k: v for k, v in (cannot.get("args") or {}).items() if k in ("why", "card")}
+            out["cannot"] = {k: v for k, v in (cannot.get("args") or {}).items() if k in ("why", "card", "detail")}
         if cannot and calls:  # 다른 부분은 조회하고 이 부분은 답할 수 없다(12-06): 된 부분 + 그 부분 사과
             part_notes.append("일부 질문: " + CANNOT_TEXT.get(str((cannot.get("args") or {}).get("why") or "unclear"), CANNOT_TEXT["unclear"]))
         public = [{"tool": c["tool"], "args": c["args"]} for c in calls]
@@ -753,7 +753,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         out["status"], out["meta_answer"], texts = "ok", True, [out["basis"]]
     elif not done and out.get("cannot"):  # 답할 수 없음: 문장은 코드가(모델 글은 보이지 않는다, 12-04 운영 분석)
         why = str(out["cannot"].get("why") or "unclear")
-        out["status"], texts = "refused", [CANNOT_TEXT.get(why, CANNOT_TEXT["unclear"])]
+        out["status"], texts = "refused", [str(out["cannot"].get("detail") or "") or CANNOT_TEXT.get(why, CANNOT_TEXT["unclear"])]  # 조회 칸을 못 하는 이유는 코드가 쓴 그대로(12-09)
         card = str(out["cannot"].get("card") or "")
         if why in ("unsupported", "unclear") and card:
             out["next"] = _cannot_card(card)
