@@ -784,6 +784,12 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         out["status"] = "form" if out.get("forms") else ("refused" if st_all == {"failed"} else ("partial" if "failed" in st_all or "waiting" in st_all else "ok"))
         if out["status"] == "refused":
             done = {}
+        if out.get("forms"):  # 번호 폼을 모르는 화면도 첫 폼은 보이게(예전 칸 form·pick에도 담는다)
+            first = out["forms"][0]
+            if first.get("pick"):
+                out["status"], out["pick"] = "needs_input", first["pick"]
+            else:
+                out["form"] = {k: first[k] for k in ("card", "args", "missing", "message") if k in first}
     elif out["form"]:
         out["status"] = "form"
         texts = [out["form"]["message"], *texts]

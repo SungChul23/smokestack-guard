@@ -78,3 +78,10 @@ def test_failed_parts_say_which_and_why_and_same_reasons_are_grouped(pgdb):
 
     out = run1(pgdb, FakeBedrock(use(("attention", ATT), ("cannot", {"why": "sum"}), ("cannot", {"why": "sum"}))), "어제 초과한 곳이랑 농도 합계 두 개")
     assert out["status"] == "partial" and "②③ 못 했습니다: 합계는" in out["text"] and [p["status"] for p in out["parts"]] == ["ok", "failed", "failed"]
+
+
+def test_a_screen_that_knows_only_one_form_still_gets_the_first_one(pgdb, orch_on):
+    """운영 화면(web-v3)은 form·pick 칸 하나만 읽는다(12-09 배포 점검): 번호 폼이 있어도 첫 폼은 예전 칸에."""
+    steps = [call("data", 1, metric="exceed", agg="any", date_from="2026-11-11", date_to="2026-11-11"), call("request_form", 2, card="value", known={"pollutant": "nox"})]
+    out = run(pgdb, OrchBedrock(route=ROUTE, data=[steps]), "어제 초과한 곳이랑 그 굴뚝 지금 값")
+    assert out["status"] == "form" and out["form"]["card"] == "value" and len(out["forms"]) == 1
