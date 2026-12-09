@@ -258,10 +258,12 @@ def assemble(db: Db, scope: Scope, period: Period, agg: dict[str, dict], expecte
     def worst_gap(s: dict) -> int:
         return max((_item_of(s, i)["gap_min"] or 0) for i in ITEMS)
 
-    ordered = sorted(stacks, key=lambda s: (-total_exceed(s), -worst_gap(s), s["subject"]))
-    limited = limit is not None and len(ordered) > limit
-    all_rows = [_row(s) for s in ordered]
-    rows = all_rows if limit is None else all_rows[:limit]
+    all_rows = order_rows([_row(s) for s in stacks])  # 굴뚝마다 한 줄(합계·CSV·스냅샷용)
+    rows, limited = all_rows, False
+    if limit is not None:
+        rows, limited = shown_rows(all_rows, limit)
+    by_key = {st["stack_key"]: st for st in stacks}
+    ordered = [by_key[r["stack_key"]] for r in all_rows if _row_has_value(r)]  # 값이 있는 굴뚝, 표와 같은 순서(그래프 10곳·초과 목록)
 
     per_item = {i: _totals(agg, i, expected) for i in ITEMS}
     prev_item = {i: _totals(agg_prev, i, exp_prev) for i in ITEMS}
@@ -289,7 +291,7 @@ def assemble(db: Db, scope: Scope, period: Period, agg: dict[str, dict], expecte
     sections["kpi"] = {"now": kpi_totals(all_rows, expected, len(stacks)), "prev": kpi_totals(prev_rows, exp_prev, len(agg_prev)) if agg_prev else None}
     sections["change"]["cols"] = [range_label(period.start, period.end), range_label(prev.start, prev.end)]
     multi = not is_one_day(period)
-    summary: dict = {"sections": sections, "limited": limited, "expected_slots": expected, "csv_columns": csv_columns(multi), "csv_rows": csv_rows(rows, period, expected), "csv_guide": csv_guide(multi)}
+    summary: dict = {"sections": sections, "limited": limited, "expected_slots": expected, "csv_columns": csv_columns(multi), "csv_rows": csv_rows(all_rows if limit is None else all_rows[:limit], period, expected), "csv_guide": csv_guide(multi)}
     top_keys, subjects = [s["stack_key"] for s in ordered[:SERIES_STACKS]], {s["stack_key"]: s["subject"] for s in stacks}
     unit = granularity(period)
     summary["chart"] = {"granularity": unit}
@@ -305,8 +307,41 @@ def assemble(db: Db, scope: Scope, period: Period, agg: dict[str, dict], expecte
     if since is not None and since > period.start:
         res.notices.append(f"운영 DB는 {since.date()}부터 쌓여 있어 이 기간 중 {since.date()} 이후만 자료가 있습니다. 수신률은 기간 전체 칸을 기준으로 해서 낮게 보일 수 있습니다.")
     if limited:
-        res.notices.append(f"굴뚝이 많아 초과가 많은 순서로 {limit}곳만 표에 보여 드립니다. 위 요약은 모든 굴뚝({len(stacks)}곳)을 기준으로 한 값입니다.")
+        res.notices.append(f"굴뚝이 많아 초과가 많은 순, 같으면 기준 대비 최고가 높은 순으로 {limit}곳만 표에 보여 드립니다. 위 요약은 모든 굴뚝({len(stacks)}곳)을 기준으로 한 값입니다.")
     return res
+
+
+def _row_top_pct(r: dict) -> float:
+    return max((float(r[f"{i}_max"]) / float(r[f"{i}_limit"]) * 100 for i in ITEMS if r.get(f"{i}_max") is not None and r.get(f"{i}_limit")), default=-1.0)
+
+
+def _row_has_value(r: dict) -> bool:
+    return any(r.get(f"{i}_n_ok") for i in ITEMS)
+
+
+def order_rows(rows: list[dict]) -> list[dict]:
+    """굴뚝 줄 순서(12-09 결정): 초과 칸 많은 순 → 기간 최고 기준 대비 % 높은 순 → 이름. 정상 값이 하나도 없는 굴뚝은 맨 뒤(수신 기록이 많은 = 덜 빈 곳부터).
+    전에는 초과 다음이 '값 없는 시간' 순이라 굴뚝 많은 사업장(포스코)은 미수신 굴뚝이 위 40곳·그래프 10곳을 채웠다."""
+    def exceed(r: dict) -> int:
+        return sum(int(r.get(f"{i}_exceed") or 0) for i in ITEMS)
+
+    has = sorted((r for r in rows if _row_has_value(r)), key=lambda r: (-exceed(r), -_row_top_pct(r), str(r.get("subject"))))
+    empty = sorted((r for r in rows if not _row_has_value(r)), key=lambda r: (-sum(int(r.get(f"{i}_n_rows") or 0) for i in ITEMS), str(r.get("subject"))))
+    return [*has, *empty]
+
+
+def shown_rows(rows: list[dict], limit: int) -> tuple[list[dict], bool]:
+    """표에 보일 줄: order_rows 순서에서 값 없는 굴뚝은 한 줄로 묶고(대표 = 가장 덜 빈 곳), 앞 limit줄. 묶은 줄은 잘리지 않게 늘 남긴다. → (줄, 잘렸나)"""
+    rows = order_rows(rows)
+    has = [r for r in rows if _row_has_value(r)]
+    empty = [r for r in rows if not _row_has_value(r)]
+    tail = []
+    if len(empty) == 1:
+        tail = [{**empty[0], "no_data": 1}]
+    elif empty:
+        tail = [{**empty[0], "subject": f"값 없는 굴뚝 {len(empty)}곳(대표 {empty[0]['subject']})", "no_data": len(empty), "no_data_members": [str(r["subject"]) for r in empty]}]
+    limited = len(has) + len(tail) > limit
+    return [*has[: limit - len(tail)], *tail], limited
 
 
 def _row(s: dict) -> dict:

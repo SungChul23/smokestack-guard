@@ -249,7 +249,9 @@ def _report_short(r: ToolResult) -> list[str]:
             "· 값이 가장 오래 빈 곳 " + (f"{gp[0]['subject']} {_dur(gp[0]['minutes'])}" if gp else "없음"),
         ]
         n_rows = int(r.summary.get("n_rows_full") or len(r.rows))
-    cut = f"(표에는 초과가 많은 순 {len(r.rows)}곳)" if len(r.rows) < n_rows else ""
+    grouped = int((r.rows[-1].get("no_data") or 0) if r.rows else 0)  # 12-09: 값 없는 굴뚝은 표에서 한 줄
+    cut = (f"(표에는 초과·기준 대비 최고 순 {len(r.rows)}줄)" if r.summary.get("limited")
+           else f"(표에는 값 없는 굴뚝 {grouped}곳을 한 줄로)" if grouped > 1 else "")
     receive = (f"받을 내용: CSV 굴뚝 {n_rows}곳 × {len(r.columns)}열{cut} · PDF {_pdf_pages(n_rows)} · "
                "기준 허용기준 100% · 자료 약 70분 지연 · 참고용(법적 효력 없음) — 자세한 섹션은 '자세히 보기'")
     return [head, *checks, receive]

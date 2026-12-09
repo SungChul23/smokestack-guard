@@ -88,7 +88,7 @@ def test_range_labels():
 
 def test_chart_granularity_slot_day_week(pgdb):
     day = run(pgdb, {"scope": "national", "kind": "date", "date": "2026-11-11"}).summary
-    assert day["chart"] == {"granularity": "slot"} and len(day["series"]) == 5
+    assert day["chart"] == {"granularity": "slot"} and len(day["series"]) == 3  # 값이 있는 굴뚝만 그래프(12-09: 값 없는 2곳은 빈 그래프였다)
     week = run(pgdb, {"scope": "national", "kind": "weekly"}).summary  # 지난 7일: 날짜별 점
     assert week["chart"]["granularity"] == "day" and week["series_omitted"]
     s1 = next(s for s in week["chart"]["stacks"] if s["stack_key"] == "S1지역|S1사업장|1")
