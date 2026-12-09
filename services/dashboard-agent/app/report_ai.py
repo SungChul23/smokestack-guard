@@ -29,17 +29,25 @@ FLOW_STACKS = 5  # 흐름을 계산해 넣는 굴뚝 수(기준 대비 최고가
 HOLD = "판단 보류"
 RISK_PCT = 90.0  # 이미 이 이상이면 진입 예측 대상이 아니다
 KST = timezone(timedelta(hours=9))
-ITEMS = {"nox": "NOx", "sox": "SOx"}
+ITEMS = {"nox": "NOx", "sox": "SOx"}  # AI 판정(예측)이 있는 물질
+
+
+def _shown(payload: dict) -> dict[str, tuple[str, str]]:
+    """리포트 표에 넣은 물질 → (이름, 단위)(12-09: 7종 중 2종). 화면이 보내지 않으면(예전 화면) NOx·SOx·ppm."""
+    its = payload.get("items") or [{"id": k, "label": v, "unit": "ppm"} for k, v in ITEMS.items()]
+    return {str(x["id"]): (str(x.get("label") or x["id"]), str(x.get("unit") or "ppm")) for x in its if isinstance(x, dict) and x.get("id")}
 SYSTEM = """당신은 굴뚝 TMS 운영 리포트 PDF의 'AI 요약' 상자를 쓴다. 아래 [사실]만 근거로 쓴다.
-이 상자 둘레의 카드·표에는 초과 시간, 최고값과 기준 대비 %, 수신률, 직전 기간 대비가 이미 숫자로 있다. 그 숫자를 다시 읽어 주지 말고, 카드만 보고는 알기 어려운 흐름·변화·볼 점을 쓴다.
+이 상자 둘레의 카드·표·그래프와 [기본 요약](코드가 쓴 줄)에 초과 시간, 최고값과 기준 대비 %, 수신률, 직전 기간 대비, 표에 넣지 않은 물질의 초과가 이미 숫자로 있다. 그것을 되풀이하지 않는다.
+코드 규칙으로는 쓸 수 없는 것, 곧 여러 사실을 엮어 읽은 의견을 쓴다: 값이 어떤 모양으로 움직였는지, 여러 사실이 함께 가리키는 것, 무엇을 먼저 확인하면 좋을지와 그 까닭.
 - 출력은 JSON 한 개만: {"summary": "3문장 이내, 260자 이내, 합쇼체"}
 - 숫자·이름·시각은 [사실]에 적힌 그대로만 쓴다. 더하거나 빼거나 반올림하거나 비율을 새로 계산하지 않는다.
-- 첫 문장(110자 안, 본문 상자에는 첫 문장만 보인다): 기간 동안 값의 흐름(오름·내림·평탄·오르내림, 기준 대비 범위, 마지막 값). 초과·근접이 있으면 언제 몰렸는지.
-- 둘째 문장: 끊김·수신 변화(직전 기간과 비교)나 직전 기간 최고와의 차이 중 더 눈에 띄는 것.
+- 첫 문장(110자 안, 본문 상자에는 첫 문장만 보인다): 이 기간에서 가장 눈여겨볼 점에 대한 의견. 흐름·몰린 때·변화를 엮어서 쓴다.
+- 둘째 문장: 첫 문장과 다른 볼 점(끊김·수신 변화, 직전 기간과의 차이, 표에 넣지 않은 물질). 표에 넣지 않은 물질에 초과·근접이 있으면 표의 물질과 함께 확인할 필요가 있는지 의견을 쓴다.
 - 셋째 문장: [사실]에 AI 판정이 있을 때만. 판정 시각을 함께 쓰고, 판단 보류면 그 이유와 예측을 참고하기 어렵다는 것만 쓴다. AI 판정이 없으면 셋째 문장을 쓰지 않는다.
-- 굴뚝이 여럿이면 [흐름]이 있는 굴뚝 가운데 가장 주의할 곳의 이름을 들어 쓴다. [흐름]이 없으면 기간 전체의 초과·수신률을 짧게 쓴다.
+- 의견은 단정하지 않는다('…로 보입니다', '…부터 확인하는 것이 좋겠습니다'). 원인(가동·설비·기상)은 가능성으로도 지어내지 않는다. 법적 위반을 단정하지 않는다.
+- 굴뚝이 여럿이면 [흐름]이 있는 굴뚝 가운데 가장 주의할 곳의 이름을 들어 쓴다.
 - 용어: 허용기준(한계값 아님), 수신률(수신율 아님), 기준 대비 %, AI 판정 단계(정상·주의·경고·위험·초과), 60분 안 위험 진입 점수(모델 참고, 확률이 아니다. 높다·낮다로 등급을 매기지 않고 숫자 그대로 쓴다).
-- 법적 위반을 단정하지 않는다. 원인(가동·설비)을 짐작하지 않는다. 마크다운·목록 기호를 쓰지 않는다."""
+- 마크다운·목록 기호를 쓰지 않는다."""
 
 PROMPT_VER = hashlib.sha256(SYSTEM.encode()).hexdigest()[:12]  # 지시문이 바뀌면 저장한 요약을 쓰지 않는다
 CACHE_DAYS = 30
@@ -197,7 +205,7 @@ def _gaps(ok: set[datetime], start: datetime, cap: datetime) -> tuple[int, int, 
     return empty, runs, longest
 
 
-def flow(db: Any, keys: list[str], start: datetime, end: datetime, as_of: datetime | None) -> dict[tuple[str, str], dict]:
+def flow(db: Any, keys: list[str], start: datetime, end: datetime, as_of: datetime | None, items: Any = ITEMS) -> dict[tuple[str, str], dict]:
     """굴뚝·물질별 흐름 사실(코드 계산). 기간 [start, end), 끝은 최신 칸 다음을 넘지 않는다. 직전 기간은 바로 앞의 같은 길이."""
     if not keys or end <= start:
         return {}
@@ -212,7 +220,7 @@ def flow(db: Any, keys: list[str], start: datetime, end: datetime, as_of: dateti
     step, fmt = _blocks(start, end)
     out: dict[tuple[str, str], dict] = {}
     for key in keys:
-        for it in ITEMS:
+        for it in items:
             cur = [r for r in rows if r["stack_key"] == key and r["item"] == it and r["measured_at"] >= start]
             prev = [r for r in rows if r["stack_key"] == key and r["item"] == it and r["measured_at"] < start]
             if not cur:
@@ -286,11 +294,13 @@ def facts(payload: dict, decisions: dict[str, dict], flows: dict[tuple[str, str]
     end = _dt(payload.get("period_end"))
     basis = "" if past else f" · 기준 시각: {payload.get('as_of') or '-'}"  # 끝난 기간은 기준 시각이 요약에 들어가지 않게(저장해 다시 쓴다)
     lines = [f"대상: {payload.get('target') or '-'} · 기간: {payload.get('period_label') or '-'}{basis}"]
+    shown = {k: v[0] for k, v in _shown(payload).items()}
+    unit = {k: v[1] for k, v in _shown(payload).items()}
     rates = payload.get("reception") or {}
-    for it, lab in ITEMS.items():
+    for it, lab in shown.items():
         if _rate(rates.get(it)) is not None:
             lines.append(f"{lab} 수신률 {_rate(rates.get(it))}%")
-    for it, lab in ITEMS.items():
+    for it, lab in shown.items():
         c = (payload.get("change") or {}).get(it) or {}
         now, prev = c.get("exceed_now"), c.get("exceed_prev")
         if now is not None and prev is not None:
@@ -301,13 +311,13 @@ def facts(payload: dict, decisions: dict[str, dict], flows: dict[tuple[str, str]
         key = str(r.get("stack_key"))
         name = str(r.get("subject") or r.get("stack_key") or "")[:60]
         parts = []
-        for it, lab in ITEMS.items():
+        for it, lab in shown.items():
             mx, lim = r.get(f"{it}_max"), r.get(f"{it}_limit")
             if mx is None:
                 parts.append(f"{lab} 기간 안 정상 값 없음")
                 continue
             pct = f"(허용기준의 {_pct(float(mx) / float(lim) * 100)}%)" if lim else ""
-            parts.append(f"{lab} 최고 {_n(mx)} ppm{pct}, 초과 {int(r.get(f'{it}_exceed') or 0)}칸, 수신률 {_rate(r.get(f'{it}_rate'))}%")
+            parts.append(f"{lab} 최고 {_n(mx)} {unit[it]}{pct}, 초과 {int(r.get(f'{it}_exceed') or 0)}칸, 수신률 {_rate(r.get(f'{it}_rate'))}%")
         d = decisions.get(key)
         if d:
             at = d.get("measured_at")
@@ -321,16 +331,35 @@ def facts(payload: dict, decisions: dict[str, dict], flows: dict[tuple[str, str]
                 else:
                     parts.append(f"AI 판정 {d.get('stage')}({when})" + (f", 60분 안 위험 진입 점수 {round(prob * 100)}%(모델 참고)" if prob is not None else ""))
         lines.append(f"- {name}: " + " / ".join(parts))
-        for it, lab in ITEMS.items():
+        for it, lab in shown.items():
             if (key, it) in flows:
                 lines.extend(_flow_lines(lab, flows[(key, it)]))
+    other = payload.get("other_items") or {}
+    if other:  # 표에 넣지 않은 물질(12-09): 기본 요약 줄과 같은 사실 + 최고 기준 대비·수신률
+        lines.append("[표에 넣지 않은 물질]")
+        for o in other.values():
+            top = f", 가장 많은 곳 {o['exceed_top'][0]['subject']} {o['exceed_top'][0]['slots']}칸" if o.get("exceed_top") else ""
+            peak = f", 최고 기준 대비 {_pct(o['top_pct'])}%({o.get('top_subject')})" if o.get("top_pct") is not None else ""
+            rate = f", 수신률 {_rate(o['rate'])}%" if _rate(o.get("rate")) is not None else ""
+            lines.append(f"- {o['label']}: 잰 굴뚝 {o.get('n_stacks')}곳, 초과 {o.get('exceed_slots', 0)}칸(굴뚝 {o.get('exceed_stacks', 0)}곳{top}), 근접 {o.get('near_slots', 0)}칸{peak}{rate}")
+    basic = basic_lines(payload)
+    if basic:
+        lines.append("[기본 요약] " + " ".join(basic))
     return "\n".join(lines)
+
+
+def basic_lines(payload: dict) -> list[str]:
+    """코드가 쓰는 기본 요약 줄(12-09 결정 가): AI가 없거나 실패해도 PDF에 늘 나간다. 지금은 표에 넣지 않은 물질 한 줄."""
+    from app.tools.report import other_items_line
+
+    line = other_items_line(payload.get("other_items") or {})
+    return [line] if line else []
 
 
 def _flow_keys(payload: dict) -> list[str]:
     """흐름을 계산할 굴뚝: 기준 대비 최고가 높은 순 FLOW_STACKS개."""
     def worst(r: dict) -> float:
-        return max((float(r[f"{i}_max"]) / float(r[f"{i}_limit"]) for i in ITEMS if r.get(f"{i}_max") is not None and r.get(f"{i}_limit")), default=-1.0)
+        return max((float(r[f"{i}_max"]) / float(r[f"{i}_limit"]) for i in _shown(payload) if r.get(f"{i}_max") is not None and r.get(f"{i}_limit")), default=-1.0)
 
     rows = [r for r in (payload.get("rows") or [])[:MAX_STACKS] if r.get("stack_key")]
     return [str(r["stack_key"]) for r in sorted(rows, key=worst, reverse=True)[:FLOW_STACKS]]
@@ -366,14 +395,14 @@ def summarize(payload: dict, db: Any, bedrock: Any, model_id: str, now: datetime
     flows: dict = {}
     if start and end:
         try:
-            flows = flow(db, _flow_keys(payload), start, end, _dt(payload.get("as_of")))
+            flows = flow(db, _flow_keys(payload), start, end, _dt(payload.get("as_of")), list(_shown(payload)))
         except Exception:  # noqa: BLE001 흐름 계산 실패: 카드 숫자만으로 요약(지금까지와 같음)
             flows = {}
     src = facts(payload, dec, flows, past=past)
     basis = max((d["measured_at"] for d in dec.values() if d.get("measured_at")), default=None)
     target = "" if past else (f"다음 60분({_md_hm(basis)} AI 판정 기준)" if basis else "다음 60분(AI 판정 기준)")
     base = {"forecasts": forecasts(dec), "model": model_id.split(".")[-1][:40] if model_id else "", "generated_at": now.isoformat(timespec="minutes"),
-            "basis_at": basis.isoformat(timespec="minutes") if basis else None, "target": target, "_facts_chars": len(src), "_flows": len(flows)}
+            "basis_at": basis.isoformat(timespec="minutes") if basis else None, "target": target, "basic": basic_lines(payload), "_facts_chars": len(src), "_flows": len(flows)}
     if past:
         base["forecast_note"] = PAST_NOTE
 

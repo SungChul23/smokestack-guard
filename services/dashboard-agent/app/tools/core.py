@@ -13,8 +13,15 @@ from datetime import date, datetime, timedelta
 from typing import Any, Protocol
 
 SLOT = timedelta(minutes=30)
-ITEMS = ("nox", "sox")  # DB 제약과 같다. 물질이 늘면 여기와 DB 제약을 함께 바꾼다
-ITEM_LABEL = {"nox": "NOx", "sox": "SOx"}
+ITEMS = ("nox", "sox")  # 조회 도구·AI 판정이 보는 물질(AI 예측은 이 2종뿐). 다른 도구를 7종으로 넓힐 때 ALL_ITEMS로 옮긴다
+# 관측 DB에 있는 물질 7종(12-09 확인: obs.measurement_30m CHECK, A 적재·백필). 리포트는 7종을 계산하고 표시는 2종을 고른다
+ALL_ITEMS = ("nox", "sox", "tsp", "hcl", "co", "nh3", "hf")
+ITEM_LABEL = {"nox": "NOx", "sox": "SOx", "tsp": "먼지(TSP)", "hcl": "HCl", "co": "CO", "nh3": "NH3", "hf": "HF"}
+ITEM_UNIT = {"tsp": "mg/Sm³"}  # 먼지만 다르다(허용기준 3.5~52, 12-09 조회). 나머지는 ppm
+
+
+def unit_of(item: str) -> str:
+    return ITEM_UNIT.get(item, "ppm")
 
 
 # ── DB ────────────────────────────────────────────────────────

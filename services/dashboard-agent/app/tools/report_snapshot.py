@@ -20,7 +20,7 @@ from app.tools.queries import MAX_ROWS
 from app.tools.report import period_report, shown_rows
 
 log = logging.getLogger("agent")
-KIND, SCOPE_KEY = "daily", "national"
+KIND, SCOPE_KEY = "daily7", "national"  # 12-09: 물질 7종 판(예전 'daily'는 NOx·SOx만 담아 다시 만든다. 지난 스냅샷은 표에 남고 읽지 않는다)
 NATIONAL = Scope("national", "전국")
 _ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$")
 
@@ -86,7 +86,8 @@ def save(db: Db, result: ToolResult, period: Period) -> bool:
 def for_screen(full: ToolResult, stored: bool) -> ToolResult:
     """화면용: 행은 40곳까지만 보내고, 전체 행 수와 저장 여부를 요약에 적는다."""
     r = copy.copy(full)
-    shown, limited = shown_rows(full.rows, MAX_ROWS)  # 12-09: 초과 → 최고 기준 대비 % 순, 값 없는 굴뚝은 한 줄로(예전 스냅샷도 여기서 다시 줄 세운다)
+    its = [x["id"] for x in (full.summary.get("items") or [])] or None
+    shown, limited = shown_rows(full.rows, MAX_ROWS, its) if its else shown_rows(full.rows, MAX_ROWS)  # 12-09: 초과 → 최고 기준 대비 % 순, 값 없는 굴뚝은 한 줄로(예전 스냅샷도 여기서 다시 줄 세운다)
     r.rows, r.summary, r.notices = shown, {**full.summary, "n_rows_full": len(full.rows), "snapshot": {"stored": stored}}, list(full.notices)
     if "csv_rows" in full.summary:  # 화면에는 40곳의 CSV 행만 보낸다(전체는 /agent/report/daily)
         r.summary["csv_rows"] = full.summary["csv_rows"][:MAX_ROWS]

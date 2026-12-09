@@ -343,6 +343,8 @@ class ReportAiRequest(BaseModel):
     reception: dict = {}
     change: dict = {}
     rows: list[dict] = []
+    items: list[dict] = []  # 표에 넣은 물질 [{id, label, unit}](12-09: 7종 중 2종). 비우면 NOx·SOx
+    other_items: dict = {}  # 표에 넣지 않은 물질 요약(sections.other_items). 기본 요약 줄과 AI 요약 재료
 
 
 def _model_id() -> str:

@@ -23,15 +23,15 @@ def _csv(r: ToolResult) -> dict[str, dict[str, str]]:
     return {row[labels.index("굴뚝 키")]: dict(zip(labels, row, strict=True)) for row in r.summary["csv_rows"]}
 
 
-def test_csv_has_33_columns_for_one_day_and_34_with_a_period():
+def test_csv_has_78_columns_for_one_day_and_79_with_a_period():  # 12-09: 공통 15 + 물질 7종 × 9(예전 2종일 때 33)
     one, many = csv_columns(False), csv_columns(True)
-    assert len(one) == 33 and len(many) == 34
+    assert len(one) == 78 and len(many) == 79
     assert [c["label"] for c in one[:5]] == ["기준일", "사업장", "굴뚝", "굴뚝 키", "상태"] and [c["label"] for c in many[:2]] == ["기간 시작", "기간 끝"]
     labels = [c["label"] for c in one]
     for n in ("NOx", "SOx"):  # 개선안 29열 + 물질별 수신률·마지막 정상 수신
         assert {f"{n} 허용기준(ppm)", f"{n} 최고 시각", f"{n} 근접 칸", f"{n} 수신률(%)", f"{n} 마지막 정상 수신"} <= set(labels)
     guide = csv_guide(False)
-    assert guide[0] == ["열 이름", "단위", "설명"] and len(guide) == 1 + 33 + 2 and guide[-1][0] == "※"
+    assert guide[0] == ["열 이름", "단위", "설명"] and len(guide) == 1 + 78 + 2 and guide[-1][0] == "※"
 
 
 def test_floor_never_rounds_up_to_the_limit():
@@ -59,7 +59,7 @@ def test_csv_for_a_period_has_start_and_end_columns(pgdb):
     r = run(pgdb, {"scope": "national", "kind": "range", "date_from": "2026-11-10", "date_to": "2026-11-11"})
     labels = [c["label"] for c in r.summary["csv_columns"]]
     row = dict(zip(labels, r.summary["csv_rows"][0], strict=True))
-    assert len(labels) == 34 and (row["기간 시작"], row["기간 끝"]) == ("2026-11-10", "2026-11-11")
+    assert len(labels) == 79 and (row["기간 시작"], row["기간 끝"]) == ("2026-11-10", "2026-11-11")
     night = run(pgdb, {"scope": "stack_named", "name": "가나에너지 1번", "kind": "range", "date_from": "2026-11-11", "date_to": "2026-11-12", "time_from": "22:00", "time_to": "06:00"})
     nrow = dict(zip([c["label"] for c in night.summary["csv_columns"]], night.summary["csv_rows"][0], strict=True))
     assert (nrow["기간 시작"], nrow["기간 끝"], nrow["수신률(%)"]) == ("2026-11-11 22:00", "2026-11-12 06:00", "100.0")
@@ -117,6 +117,6 @@ def test_daily_endpoint_serves_the_full_csv(pgdb, monkeypatch):
             body = TestClient(app).get("/agent/report/daily", params={"day": "2026-11-11"}).json()
         finally:
             app.dependency_overrides.clear()
-        assert len(body["csv_columns"]) == 33 and len(body["csv_rows"]) == 5 and body["csv_guide"][0] == ["열 이름", "단위", "설명"]
+        assert len(body["csv_columns"]) == 78 and len(body["csv_rows"]) == 5 and body["csv_guide"][0] == ["열 이름", "단위", "설명"]
     finally:
         pgdb.conn.execute("DROP TABLE IF EXISTS app.report_snapshot")

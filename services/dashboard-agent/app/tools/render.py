@@ -129,22 +129,37 @@ def _dur(minutes: int | None) -> str:
 _NAMES = {"nox": "NOx", "sox": "SOx"}
 
 
-def _peak_line(name: str, p: dict, single: bool) -> str:
+def other_items_line(other: dict) -> str:
+    from app.tools.report import (
+        other_items_line as line,  # 리포트 모듈이 render를 쓰지 않아도 순환을 피한다
+    )
+
+    return line(other)
+
+
+def _report_items(r: ToolResult) -> tuple[dict[str, str], dict[str, str]]:
+    """리포트에 표시한 물질의 (이름, 단위)(12-09: 7종 중 고른 2종). 예전 결과(칸 없음)는 NOx·SOx·ppm."""
+    its = r.summary.get("items") or [{"id": k, "label": v, "unit": "ppm"} for k, v in _NAMES.items()]
+    return {x["id"]: x["label"] for x in its}, {x["id"]: x.get("unit") or "ppm" for x in its}
+
+
+def _peak_line(name: str, p: dict, single: bool, unit: str = "ppm") -> str:
     if p["value"] is None:
         return f"{name}는 정상 값이 없어 최고값을 계산하지 못했습니다."
     where = "" if single else f" {p['subject']}에서"
     same = f" 같은 값이 {p['n_same']}칸이라 가장 이른 시각을 적었습니다." if (p.get("n_same") or 1) > 1 else ""
-    return f"{name} 최고값은 {_n(p['value'])} ppm이고{where} {_t(p['at'])}에 나왔습니다.{same}"
+    return f"{name} 최고값은 {_n(p['value'])} {unit}이고{where} {_t(p['at'])}에 나왔습니다.{same}"
 
 
-def _change_line(ch: dict) -> str:
+def _change_line(ch: dict, names: dict[str, str] = _NAMES, units: dict[str, str] | None = None) -> str:
     parts = []
-    for i, name in _NAMES.items():
+    for i, name in names.items():
         c = ch["items"][i]
+        u = (units or {}).get(i, "ppm")
         if c["n_ok_prev"] == 0:
             parts.append(f"{name}는 비교할 자료가 없습니다")
         else:
-            parts.append(f"{name} 수신률 {_fr(c.get('rate_prev_raw', c['rate_prev']))}%→{_fr(c.get('rate_now_raw', c['rate_now']))}%, 최고값 {_n(c['max_prev'])}→{_n(c['max_now'])} ppm, 초과 칸 {c['exceed_prev']}→{c['exceed_now']}")
+            parts.append(f"{name} 수신률 {_fr(c.get('rate_prev_raw', c['rate_prev']))}%→{_fr(c.get('rate_now_raw', c['rate_now']))}%, 최고값 {_n(c['max_prev'])}→{_n(c['max_now'])} {u}, 초과 칸 {c['exceed_prev']}→{c['exceed_now']}")
     return f"직전 기간({ch['prior_label']})과 비교하면 " + "; ".join(parts) + "."
 
 
@@ -161,27 +176,29 @@ def _report_lines(r: ToolResult) -> list[str]:
     굴뚝 하나(single)일 때는 '몇 곳'·'가장 많은 곳' 같은 여러 굴뚝용 말을 쓰지 않는다."""
     sec = r.summary["sections"]
     ov, rc, pk, ex, gp, ch = sec["overview"], sec["reception"], sec["peaks"], sec["exceed"], sec["gaps_top"], sec["change"]
+    names, units = _report_items(r)
+    other = other_items_line(sec.get("other_items") or {})
     prog = " (진행 중)" if ov["in_progress"] else ""
     head = f"대상 {ov['target']} · 기간 {r.meta.period_label}{prog} · 자료 기준 {_t(r.meta.as_of)}."
     if ov.get("single"):
         exp = ov["expected_slots"]
-        rate = ", ".join(f"{n} {_fr(rc.get('rate_raw', rc['rate'])[i])}%({ov['used_slots'][i]}/{exp}칸)" for i, n in _NAMES.items())
+        rate = ", ".join(f"{n} {_fr(rc.get('rate_raw', rc['rate'])[i])}%({ov['used_slots'][i]}/{exp}칸)" for i, n in names.items())
         row = r.rows[0] if r.rows else {}
         out = [head, f"정상 수신률은 {rate}입니다."]
-        out += [_peak_line(n, pk[i], True) for i, n in _NAMES.items()]
-        out.append(_some_or_none("허용기준 100% 이상인 30분 칸은", [f"{n} {ex[i]['slots']}칸({_n(ex[i]['hours'], 1)}시간)" for i, n in _NAMES.items() if ex[i]["slots"]],
-                                 [n for i, n in _NAMES.items() if not ex[i]["slots"]]))
-        out.append(_some_or_none("값이 비어 있던 시간은", [f"{n} {_dur(row.get(f'{i}_gap_min'))}" for i, n in _NAMES.items() if row.get(f"{i}_gap_min")],
-                                 [n for i, n in _NAMES.items() if not row.get(f"{i}_gap_min")]))
-        out.append(_change_line(ch))
-        return out
+        out += [_peak_line(n, pk[i], True, units[i]) for i, n in names.items()]
+        out.append(_some_or_none("허용기준 100% 이상인 30분 칸은", [f"{n} {ex[i]['slots']}칸({_n(ex[i]['hours'], 1)}시간)" for i, n in names.items() if ex[i]["slots"]],
+                                 [n for i, n in names.items() if not ex[i]["slots"]]))
+        out.append(_some_or_none("값이 비어 있던 시간은", [f"{n} {_dur(row.get(f'{i}_gap_min'))}" for i, n in names.items() if row.get(f"{i}_gap_min")],
+                                 [n for i, n in names.items() if not row.get(f"{i}_gap_min")]))
+        out.append(_change_line(ch, names, units))
+        return [*out, other] if other else out
     shown = f" 중 {ov['n_listed']}곳을 표에 보여 드립니다" if ov["n_listed"] < ov["n_stacks"] else ""
-    used = ", ".join(f"{n} {ov['used_slots'][i]}칸" for i, n in _NAMES.items())
+    used = ", ".join(f"{n} {ov['used_slots'][i]}칸" for i, n in names.items())
     out = [f"{head} 굴뚝 {ov['n_stacks']}곳{shown}입니다. 집계에 쓴 정상 수신 칸은 {used}입니다."]
-    rate = ", ".join(f"{n} {_fr(rc.get('rate_raw', rc['rate'])[i])}%" for i, n in _NAMES.items())
+    rate = ", ".join(f"{n} {_fr(rc.get('rate_raw', rc['rate'])[i])}%" for i, n in names.items())
     out.append(f"정상 수신률은 {rate}이고, 정상 값이 한 번도 없던 굴뚝은 {rc['n_no_valid']}곳입니다.")
-    out += [_peak_line(n, pk[i], False) for i, n in _NAMES.items()]
-    for i, n in _NAMES.items():
+    out += [_peak_line(n, pk[i], False, units[i]) for i, n in names.items()]
+    for i, n in names.items():
         e = ex[i]
         if not e["slots"]:
             out.append(f"허용기준 100% 이상인 {n} 30분 칸은 없습니다.")
@@ -190,8 +207,8 @@ def _report_lines(r: ToolResult) -> list[str]:
         out.append(f"허용기준 100% 이상인 {n} 30분 칸은 {e['slots']}칸({_n(e['hours'], 1)}시간), 해당 굴뚝 {e['stacks']}곳입니다.{top}")
     if gp:
         out.append(f"값이 비어 있는 시간이 가장 긴 굴뚝은 {gp[0]['subject']}{_ro(gp[0]['subject'])} {_dur(gp[0]['minutes'])}입니다.")
-    out.append(_change_line(ch))
-    return out
+    out.append(_change_line(ch, names, units))
+    return [*out, other] if other else out
 
 
 def _names(items: list[str], total: int, limit: int = 3) -> str:
@@ -212,28 +229,30 @@ def _report_short(r: ToolResult) -> list[str]:
     sec = r.summary["sections"]
     ov, rc, pk, ex, gp, ch = sec["overview"], sec["reception"], sec["peaks"], sec["exceed"], sec["gaps_top"], sec["change"]
     when = f"{r.meta.period_label}{' (진행 중)' if ov['in_progress'] else ''}"
+    names, units = _report_items(r)
+    other = other_items_line(sec.get("other_items") or {})
 
     def peak(i: str, with_subject: bool) -> str:
         p = pk[i]
         if p["value"] is None:
-            return f"{_NAMES[i]} 값 없음"
+            return f"{names[i]} 값 없음"
         where = f"{p['subject']}, " if with_subject else ""
         same = f", 같은 값 {p['n_same']}칸" if (p.get("n_same") or 1) > 1 else ""
-        return f"{_NAMES[i]} {_n(p['value'])} ppm({where}{_t(p['at'])}{same})"
+        return f"{names[i]} {_n(p['value'])} {units[i]}({where}{_t(p['at'])}{same})"
 
     def prev_rate() -> str:
-        if all(ch["items"][i]["n_ok_prev"] == 0 for i in _NAMES):
+        if all(ch["items"][i]["n_ok_prev"] == 0 for i in names):
             return f"직전 기간({ch['prior_label']}) 자료 없음"
-        return f"직전 기간({ch['prior_label']}) " + " / ".join(f"{_fr(ch['items'][i].get('rate_prev_raw', ch['items'][i]['rate_prev']))}%" if ch["items"][i]["n_ok_prev"] else "자료 없음" for i in _NAMES)
+        return f"직전 기간({ch['prior_label']}) " + " / ".join(f"{_fr(ch['items'][i].get('rate_prev_raw', ch['items'][i]['rate_prev']))}%" if ch["items"][i]["n_ok_prev"] else "자료 없음" for i in names)
 
     if ov.get("single"):
-        exc = [f"{_NAMES[i]} {ex[i]['slots']}칸({_n(ex[i]['hours'], 1)}시간)" for i in _NAMES if ex[i]["slots"]]
+        exc = [f"{names[i]} {ex[i]['slots']}칸({_n(ex[i]['hours'], 1)}시간)" for i in names if ex[i]["slots"]]
         row = r.rows[0] if r.rows else {}
-        gaps = [f"{_NAMES[i]} {_dur(row.get(f'{i}_gap_min'))}" for i in _NAMES if row.get(f"{i}_gap_min")]
-        head = f"{when} {ov['target']}: " + (f"기준 초과 {', '.join(exc)}" if exc else "기준 초과 없음") + f", 최고 {peak('nox', False)}."
+        gaps = [f"{names[i]} {_dur(row.get(f'{i}_gap_min'))}" for i in names if row.get(f"{i}_gap_min")]
+        head = f"{when} {ov['target']}: " + (f"기준 초과 {', '.join(exc)}" if exc else "기준 초과 없음") + f", 최고 {peak(next(iter(names)), False)}."
         checks = [
-            "· 수신률 " + " / ".join(f"{_NAMES[i]} {_fr(rc.get('rate_raw', rc['rate'])[i])}%({ov['used_slots'][i]}/{ov['expected_slots']}칸)" for i in _NAMES) + f" · {prev_rate()}",
-            "· 최고값 " + " / ".join(peak(i, False) for i in _NAMES),
+            "· 수신률 " + " / ".join(f"{names[i]} {_fr(rc.get('rate_raw', rc['rate'])[i])}%({ov['used_slots'][i]}/{ov['expected_slots']}칸)" for i in names) + f" · {prev_rate()}",
+            "· 최고값 " + " / ".join(peak(i, False) for i in names),
             "· 값이 빈 시간 " + (", ".join(gaps) if gaps else "없음"),
         ]
         n_rows = 1
@@ -244,17 +263,17 @@ def _report_short(r: ToolResult) -> list[str]:
         none_part = f", 정상 값이 없던 곳 {rc['n_no_valid']}곳({_names(rc['no_valid'], rc['n_no_valid'])})" if rc["n_no_valid"] else ""
         head = f"{when} {ov['target']} 굴뚝 {ov['n_stacks']}곳: {exc_part}{none_part}."
         checks = [
-            "· 수신률 " + " / ".join(f"{_NAMES[i]} {_fr(rc.get('rate_raw', rc['rate'])[i])}%" for i in _NAMES) + f" · {prev_rate()}",
-            "· 최고값 " + " / ".join(peak(i, True) for i in _NAMES),
+            "· 수신률 " + " / ".join(f"{names[i]} {_fr(rc.get('rate_raw', rc['rate'])[i])}%" for i in names) + f" · {prev_rate()}",
+            "· 최고값 " + " / ".join(peak(i, True) for i in names),
             "· 값이 가장 오래 빈 곳 " + (f"{gp[0]['subject']} {_dur(gp[0]['minutes'])}" if gp else "없음"),
         ]
         n_rows = int(r.summary.get("n_rows_full") or len(r.rows))
     grouped = int((r.rows[-1].get("no_data") or 0) if r.rows else 0)  # 12-09: 값 없는 굴뚝은 표에서 한 줄
     cut = (f"(표에는 초과·기준 대비 최고 순 {len(r.rows)}줄)" if r.summary.get("limited")
            else f"(표에는 값 없는 굴뚝 {grouped}곳을 한 줄로)" if grouped > 1 else "")
-    receive = (f"받을 내용: CSV 굴뚝 {n_rows}곳 × {len(r.columns)}열{cut} · PDF {_pdf_pages(n_rows)} · "
+    receive = (f"받을 내용: CSV 굴뚝 {n_rows}곳 × {len(r.summary.get('csv_columns') or r.columns)}열{cut} · PDF {_pdf_pages(n_rows)} · "
                "기준 허용기준 100% · 자료 약 70분 지연 · 참고용(법적 효력 없음) — 자세한 섹션은 '자세히 보기'")
-    return [head, *checks, receive]
+    return [head, *checks, *([other] if other else []), receive]
 
 
 def _pct(v: float | None) -> str:

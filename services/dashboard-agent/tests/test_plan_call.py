@@ -568,7 +568,7 @@ def test_short_report_is_a_conclusion_three_checks_and_what_you_will_get(pgdb):
     assert len(lines) == 6 and lines[0] == "전국 운영 요약 리포트"
     assert lines[1] == "2026-11-11(수) 하루 전국 굴뚝 5곳: 기준 초과 1곳(가나에너지(주) 굴뚝 1), 정상 값이 없던 곳 2곳(다라화학㈜ 굴뚝 1, 사아정유 굴뚝 1)."
     assert lines[2].startswith("· 수신률") and lines[3].startswith("· 최고값") and lines[4] == "· 값이 가장 오래 빈 곳 다라화학㈜ 굴뚝 1 24시간"
-    assert lines[5].startswith("받을 내용: CSV 굴뚝 5곳 × 15열(표에는 값 없는 굴뚝 2곳을 한 줄로) · PDF 2장") and "참고용(법적 효력 없음)" in lines[5] and "약 70분 지연" in lines[5]
+    assert lines[5].startswith("받을 내용: CSV 굴뚝 5곳 × 78열(표에는 값 없는 굴뚝 2곳을 한 줄로) · PDF 2장") and "참고용(법적 효력 없음)" in lines[5] and "약 70분 지연" in lines[5]
     assert "가나에너지(주) 굴뚝 1" in render(r)[:300]  # 직전 대화로 넘어가는 앞 300자 안에 초과 굴뚝 이름이 있다
     details = render_details(r)
     assert any("정상 수신률은 NOx 57.9%, SOx 60.0%" in x for x in details) and "참고용이며 법적 효력이 없습니다." in details

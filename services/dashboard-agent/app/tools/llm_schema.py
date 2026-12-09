@@ -48,6 +48,8 @@ _SCOPE_HELP = (
 )
 
 ARG_SPECS: dict[str, dict[str, Any]] = {
+    "pollutants": {"type": "array", "items": {"type": "string", "enum": ["nox", "sox", "dust", "tsp", "hcl", "co", "nh3", "hf"]}, "maxItems": 2,
+                   "description": "리포트 표·그래프에 넣을 물질 최대 2개(말했을 때만). 다른 물질은 요약과 CSV에 들어간다. dust=먼지(TSP)."},
     "show": {"type": "string", "enum": ["top5", "alerts", "rising"], "description": "화면 묶음: top5 우선 확인 상위 5곳, alerts 경고 목록·경고 배지 숫자, rising 상승 추세 알림."},
     "hours": {"type": "integer", "minimum": 1, "maximum": 24, "description": "최근 N시간(급등을 볼 창). 말하지 않았으면 비운다(기본 3, 최대 24)."},
     "scope": {"type": "string", "enum": list(SCOPES), "description": _SCOPE_HELP},
