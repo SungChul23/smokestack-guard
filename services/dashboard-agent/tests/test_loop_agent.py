@@ -103,3 +103,9 @@ def test_numbers_compared_by_value():
     facts = '{"max": 46.0, "ratio": 120.0, "at": "2026-11-05 11:30", "limit": 50.0}'
     assert loop_agent.unsupported("46.00 ppm, 120%, 11.05, 11:30, 50, 2026-11-05", facts) == []
     assert loop_agent.unsupported("987개, 46.5", facts) == ["987", "46.5"]
+
+
+def test_rows_go_to_model_under_table_labels():
+    d = {"columns": [{"key": "value", "label": "평균값", "unit": "ppm"}, {"key": "ratio_pct", "label": "기준 대비(그 안 최대)", "unit": "%"}],
+         "rows": [{"value": 40.0, "ratio_pct": 120.0, "site_id": "S1"}]}
+    assert loop_agent.labeled_rows(d) == [{"평균값(ppm)": 40.0, "기준 대비(그 안 최대)(%)": 120.0}]

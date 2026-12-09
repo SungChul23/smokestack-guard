@@ -132,9 +132,20 @@ def unsupported(answer: str, facts: str) -> list[str]:
     return bad
 
 
+def labeled_rows(d: dict[str, Any], n: int = 15) -> list[dict[str, Any]]:
+    """행을 화면 표의 열 이름(단위 포함)으로. 표에 없는 칸(숨은 id 등)은 뺀다.
+    날것의 키(value·ratio_pct)는 뜻이 도구마다 달라(1시간 평균 옆의 '그 안 최대 %') 모델이 다른 값과 짝지었다(12-09 실측)."""
+    cols = d.get("columns") or []
+    rows = (d.get("rows") or [])[:n]
+    if not cols:
+        return rows
+    name = {c["key"]: c["label"] + (f"({c['unit']})" if c.get("unit") else "") for c in cols}
+    return [{name[k]: v for k, v in r.items() if k in name} for r in rows]
+
+
 def _for_model(res: Any, text: str) -> str:
     d = res.to_dict()
-    body = {"status": d["status"], "answer": text, "rows": (d.get("rows") or [])[:15], "n_rows": len(d.get("rows") or [])}
+    body = {"status": d["status"], "answer": text, "rows": labeled_rows(d), "n_rows": len(d.get("rows") or [])}
     return json.dumps(body, ensure_ascii=False, default=str)[:4000]
 
 
