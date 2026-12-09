@@ -90,6 +90,22 @@ DATASETS: dict[str, tuple[str, dict[str, str]]] = {
         "run_date": "DATETIME", "state_machine": "STRING", "execution_name": "STRING", "status": "STRING",
         "started_at": "STRING", "stopped_at": "STRING", "duration_s": "DECIMAL", "error": "STRING", "dt": "STRING",
     }),
+    # 연기 라이브(B, spec 105·022, R16). 수집 Lambda가 기록 버킷 + IVS 지표로 매일 만든다
+    "smoke": ("ops-smoke", {
+        "live_date": "DATETIME", "camera": "STRING", "camera_name": "STRING", "analysis_minutes": "INTEGER",
+        "runs": "INTEGER", "events_confirmed": "INTEGER", "max_area": "DECIMAL", "broadcast_s": "DECIMAL",
+        "watched_broadcast_s": "DECIMAL", "delivered_s": "DECIMAL", "peak_views": "INTEGER", "dt": "STRING",
+    }),
+    "smokeev": ("ops-smoke-ev", {
+        "event_date": "DATETIME", "camera": "STRING", "event_id": "STRING", "run_id": "STRING", "state": "STRING",
+        "start_at": "DATETIME", "confirmed_at": "DATETIME", "end_at": "DATETIME", "duration_s": "DECIMAL",
+        "area_at_confirm": "DECIMAL", "max_area": "DECIMAL", "mean_area": "DECIMAL", "ended_by": "STRING",
+        "has_snapshot": "INTEGER", "dt": "STRING",
+    }),
+    "smoke5m": ("ops-smoke-5m", {
+        "view_date": "DATETIME", "camera": "STRING", "bucket_at": "DATETIME", "views_max": "INTEGER",
+        "views_avg": "DECIMAL", "input_s": "DECIMAL", "delivered_s": "DECIMAL", "dt": "STRING",
+    }),
 }
 
 # 계산 필드: (데이터셋, 이름, 식). 집계 식(sum 등)은 차트에서 다시 집계하지 않는다(AGGREGATED_CALCS).
@@ -165,6 +181,11 @@ CALCS: list[tuple[str, str, str]] = [
         for m, label in OPERATING_MODELS.items() if m.endswith("-R"))
         + f", right({{slot}}, 4) = '_reg', '{PAST_REG}', '')"),
     # 014 보조: 분류 라벨(+30 또는 +60분 ≥ 90) 기준 회귀 진입 재현율. 분류와 나란히 볼 때만
+    # B 연기 라이브: 송출 효율 = 송출한 시간 중 그 1분에 시청자가 있던 시간 (보는 사람이 있을 때만 송출, R16)
+    ("smoke", "broadcast_eff", "sum({watched_broadcast_s}) / nullIf(sum({broadcast_s}), 0)"),
+    ("smoke", "broadcast_h", "sum({broadcast_s}) / 3600"),
+    ("smoke", "analysis_h", "sum({analysis_minutes}) / 60"),
+    ("smoke", "viewer_h", "sum({delivered_s}) / 3600"),
     ("score", "reg_lbl_recall", "sum({reg_lbl_tp}) / nullIf(sum({reg_lbl_tp}) + sum({reg_lbl_fn}), 0)"),
     *[c for it in ITEMS for c in (
         ("score", f"recall_{it}",
@@ -738,6 +759,49 @@ def e_model() -> dict:
     return out
 
 
+def b_smoke_live() -> dict:
+    s, e = "smoke", "smokeev"
+    k_eff = kpi("bs-k-eff", "송출 효율", num("bs-k-eff-v", s, "broadcast_eff", fmt="pct", places=1),
+                sub="송출 시간 중 시청자가 있던 비율 · 목표 (안) ≥ 80%")
+    per_cam = table(
+        "bs-cam", "카메라별 (기간 합계)",
+        [dim("bs-c-cam", s, "camera_name")],
+        [num("bs-c-an", s, "analysis_h", places=1), num("bs-c-ev", s, "events_confirmed"),
+         num("bs-c-area", s, "max_area", agg="MAX", places=2), num("bs-c-bh", s, "broadcast_h", places=1),
+         num("bs-c-eff", s, "broadcast_eff", fmt="pct", places=1), num("bs-c-vh", s, "viewer_h", places=1),
+         num("bs-c-peak", s, "peak_views", agg="MAX")],
+        {"bs-c-cam": "카메라", "bs-c-an": "분석(시간)", "bs-c-ev": "경보", "bs-c-area": "최대 면적(%)",
+         "bs-c-bh": "송출(시간)", "bs-c-eff": "송출 효율", "bs-c-vh": "시청(시간)", "bs-c-peak": "최대 동시 시청"},
+        sub="면적은 화면 대비 %라 배출 농도·법정 기준과 무관하다(연구 시연, 수증기에도 반응)",
+    )
+    ev_day = bar("bs-ev", "날짜별 경보 수", dim("bs-ev-d", s, "live_date", date="DAY"),
+                 [num("bs-ev-n", s, "events_confirmed")], color=dim("bs-ev-c", s, "camera_name"))
+    eff_day = line("bs-eff", "날짜별 송출 효율", dim("bs-eff-d", s, "live_date", date="DAY"),
+                   [num("bs-eff-v", s, "broadcast_eff", fmt="pct", places=1)], target=(0.8, "목표 (안) 80%"))
+    views = line("bs-views", "동시 시청 (5분 최대)", dim("bs-v-t", "smoke5m", "bucket_at", date="MINUTE"),
+                 [num("bs-v-max", "smoke5m", "views_max", agg="MAX")], color=dim("bs-v-c", "smoke5m", "camera"),
+                 sub="IVS 지표(사람별 기록 없음). 0이면 그 칸엔 보는 사람이 없었다")
+    recent = rows(
+        "bs-recent", "경보 목록",
+        [raw("bs-r-at", e, "confirmed_at"), raw("bs-r-cam", e, "camera"), raw("bs-r-dur", e, "duration_s"),
+         raw("bs-r-a0", e, "area_at_confirm"), raw("bs-r-max", e, "max_area"), raw("bs-r-by", e, "ended_by")],
+        {"bs-r-at": "확정 시각", "bs-r-cam": "카메라", "bs-r-dur": "지속(초)", "bs-r-a0": "확정 때 면적(%)",
+         "bs-r-max": "최대 면적(%)", "bs-r-by": "끝난 이유"},
+        sort=("bs-r-at", "DESC"), sub="끝난 이유: off 연기 사라짐 · gap 영상 끊김 · stopped 작업자 멈춤",
+    )
+    head = header(
+        "B", "연기 라이브 (CCTV)",
+        "네덜란드 IJmuiden Tata Steel 제철소를 비추는 FrisseWind 공개 라이브를 카메라 3대로 받아 YOLO로 연기 영역을 찾고, "
+        "보는 사람이 있을 때만 IVS로 송출한다(spec 105·022)",
+        "놓친 데이터는 다시 못 받는다 — 실시간 영상에서도 연기를 놓치지 않고, 필요한 만큼만 송출한다",
+        [("송출 효율", "IVS로 송출한 시간 중 그 1분에 시청자가 1명 이상이던 시간의 비율", "(안) ≥ 80%")],
+        note="매일 10시에 어제까지 들어온다. 1분 지표는 15일 보관이라 그보다 오래된 날은 다시 만들 수 없다(경보는 가능).",
+    )
+    return sheet("bs", "B · 연기 라이브", head,
+                 [[(k_eff, 9), (per_cam, 27)], [(ev_day, 18), (eff_day, 18)], [(views, 36)], [(recent, 36)]],
+                 [6, 8, 8, 10])
+
+
 E_FILTER_GROUPS: list[dict] = []  # e_model()이 채운다
 # 추론 슬롯 이름(services/tms-inference/common.py SLOTS와 같다). 분류 = *_clf, 회귀 = *_reg
 SLOT_NAMES = ("nox_clf", "sox_clf", "nox_reg", "sox_reg", "nox_delta_reg", "sox_delta_reg")
@@ -769,7 +833,7 @@ def definition() -> dict:
             {"Identifier": ident, "DataSetArn": f"arn:aws:quicksight:{REGION}:{ACCOUNT}:dataset/{ds_id}"}
             for ident, (ds_id, _) in DATASETS.items()
         ],
-        "Sheets": [a_platform(), b_collect(), c_contract(), d_agent(), e_model()],
+        "Sheets": [a_platform(), b_collect(), b_smoke_live(), c_contract(), d_agent(), e_model()],
         "FilterGroups": E_FILTER_GROUPS,
         "CalculatedFields": [{"DataSetIdentifier": ds, "Name": name, "Expression": expr} for ds, name, expr in CALCS],
         "AnalysisDefaults": {"DefaultNewSheetConfiguration": {

@@ -20,7 +20,7 @@
 
 ```
 RDS ml.* ──(뷰 5개, 011)──▶ tms_ops_reader(읽기 전용) ──VPC 연결──▶ Quick 데이터셋 5개 ─┐
-원본 S3 실행 기록·서버 로그·비용 ──▶ tms-ops-collect(매일 10:00) ──▶ 현황판 버킷 JSONL      ├─▶ 현황판
+원본 S3 실행 기록·서버 로그·비용·연기 라이브(기록 버킷·IVS 지표) ──▶ tms-ops-collect(매일 10:00) ──▶ 현황판 버킷 JSONL      ├─▶ 현황판
                                          Glue tms_ops ──Athena tms-ops──▶ Quick 데이터셋 4개 ─┘
 ```
 
@@ -65,7 +65,7 @@ python run_dashboard_load.py ops-reader-password
 2. **분석·대시보드 "팀 운영 현황판"은 콘솔에서 만들지 않는다.** `definition/`에서 배포한다(research R13):
    ```bash
    cd services/ops-dashboard/definition
-   ../../dashboard-load/.venv/bin/python deploy.py --dry-run   # out/definition.json, 시트 5 · 시각화 28
+   ../../dashboard-load/.venv/bin/python deploy.py --dry-run   # out/definition.json, 시트 6(B는 수집·연기 라이브 두 탭, R16)
    ../../dashboard-load/.venv/bin/python deploy.py             # 분석 → 대시보드 새 버전 → 게시
    ```
    콘솔에서 고친 내용은 다음 배포에서 덮어써진다. 아래는 탭별 내용(build.py에 있음)

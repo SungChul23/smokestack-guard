@@ -70,7 +70,16 @@ def test_aggregated_calcs_are_not_reaggregated():
 
 
 def test_sheets_are_in_role_order_a_to_e():
-    assert [s["SheetId"] for s in DEF["Sheets"]] == ["a", "b", "c", "d", "e"]
+    # B는 수집 + 연기 라이브(R16) 두 탭
+    assert [s["SheetId"] for s in DEF["Sheets"]] == ["a", "b", "bs", "c", "d", "e"]
+    assert [s["Name"] for s in DEF["Sheets"]][1:3] == ["B · 수집", "B · 연기 라이브"]
+
+
+def test_smoke_live_tab_has_one_kpi_broadcast_efficiency():
+    bs = next(s for s in DEF["Sheets"] if s["SheetId"] == "bs")
+    kpis = [v["KPIVisual"] for v in bs["Visuals"] if "KPIVisual" in v]
+    assert len(kpis) == 1 and kpis[0]["Title"]["FormatText"]["PlainText"] == "송출 효율"
+    assert build.CALC_EXPR["broadcast_eff"] == "sum({watched_broadcast_s}) / nullIf(sum({broadcast_s}), 0)"
 
 
 def test_no_kpi_conditional_formatting():
