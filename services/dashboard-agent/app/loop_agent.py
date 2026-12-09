@@ -16,7 +16,8 @@ from typing import Any
 MAX_TURNS = 4  # 모델 호출
 MAX_TOOLS = 6  # 도구 실행
 SHOW_ROWS = 40  # 화면 표와 모델이 보는 행 수(같게 둔다)
-HISTORY = 30  # 모델에게 넘기는 직전 대화 턴
+HISTORY = 30  # 모델에게 넘기는 직전 대화 턴(최대)
+HISTORY_STEP = 20  # 30턴을 넘으면 앞을 20턴씩 한꺼번에 뺀다: 앞부분이 그대로라 연속 질문이 캐시를 읽는다
 BODY_MAX = 24000  # 결과 한 건을 넘기는 글자 상한. 넘으면 글자가 아니라 행을 줄인다
 
 SYSTEM = (
@@ -190,8 +191,16 @@ def history_lines(history: list[dict[str, Any]], n: int = HISTORY, db: Any = Non
     """직전 대화는 사실만: 사용자가 물은 말, 본 조건(대상·물질·기간), 답의 사실. 도구 이름·칸은 넘기지 않는다."""
     from app.guard import mask_pii
 
+    hs = [h for h in history if isinstance(h, dict)]
+    turns = [h["turn"] for h in hs if isinstance(h.get("turn"), int)]
+    if turns and len(turns) == len(hs):  # 대화 안 턴 번호가 있으면 창의 시작을 20턴 단위로 맞춘다(한 턴씩 밀면 매번 캐시가 빗나간다)
+        total = max(turns) + 1
+        start = 0 if total <= n else -(-(total - n) // HISTORY_STEP) * HISTORY_STEP
+        hs = [h for h in hs if h["turn"] >= start]
+    else:
+        hs = hs[-n:]
     msgs: list[dict[str, Any]] = []
-    for h in [h for h in history if isinstance(h, dict)][-n:]:
+    for h in hs:
         q, r = mask_pii(str(h.get("q") or ""))[:300], mask_pii(str(h.get("result") or ""))[:600]
         if q and r:
             msgs += [{"role": "user", "content": [{"text": q}]}, {"role": "assistant", "content": [{"text": _condition(h, db) + r}]}]
@@ -219,7 +228,10 @@ def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: An
 
     ctx = Ctx(db, now, favorites, recent=list(dict.fromkeys(str(t).split(":", 1)[0] for _r, t, _l in targets.refs(db, _turns(inp), inp.prev_target, inp.shown_targets))))
     when = f"지금: {now:%Y-%m-%d %H:%M}({'월화수목금토일'[now.weekday()]})"
-    messages = [*history_lines(inp.history, db=db), {"role": "user", "content": [{"text": f"{when}\n{g_text}"}]}]
+    past = history_lines(inp.history, db=db)
+    if past:  # 직전 대화 끝까지 캐시(같은 질문의 다음 호출, 5분 안의 다음 질문이 읽는다)
+        past[-1] = {**past[-1], "content": [*past[-1]["content"], {"cachePoint": {"type": "default"}}]}
+    messages = [*past, {"role": "user", "content": [{"text": f"{when}\n{g_text}"}]}]
     if len(messages) > 1 and messages[0]["role"] != "user":
         messages = messages[1:]
     tools = tool_specs()
@@ -233,7 +245,13 @@ def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: An
         last = turn == MAX_TURNS - 1
         t1 = time.perf_counter()
         try:
-            resp = _converse(bedrock, model_id, SYSTEM, messages, tools)
+            try:
+                resp = _converse(bedrock, model_id, SYSTEM, messages, tools)
+            except Exception as e:  # noqa: BLE001 대화 캐시 지점이 거부되면 빼고 한 번 더
+                if "cache" not in str(e).lower():
+                    raise
+                messages = [{**m, "content": [c for c in m["content"] if "cachePoint" not in c]} for m in messages]
+                resp = _converse(bedrock, model_id, SYSTEM, messages, tools)
         except Exception as e:  # noqa: BLE001
             out["model_down"] = type(e).__name__
             tr.add("bedrock", f"모델 {turn + 1}", f"실패({type(e).__name__})")

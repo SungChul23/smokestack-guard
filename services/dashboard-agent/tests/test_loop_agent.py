@@ -143,3 +143,14 @@ def test_body_cuts_rows_not_characters():
     import json
     body = json.loads(loop_agent._for_model(R(), "답"))  # JSON이 깨지지 않는다
     assert len(body["rows"]) < 40 and "전체 40행 중" in body["rows_note"]
+
+
+def test_history_window_moves_20_turns_at_once():
+    def conv(n):
+        return [{"turn": i, "q": f"q{i}", "result": "r"} for i in range(max(0, n - 30), n)]  # RDS는 최근 30턴을 준다
+    def first(n):
+        return loop_agent.history_lines(conv(n))[0]["content"][0]["text"]
+    assert first(30) == "q0"
+    assert first(31) == first(40) == first(50) == "q20"  # 31~50턴 동안 앞이 같다(캐시 적중)
+    assert first(51) == "q40"
+    assert len(loop_agent.history_lines(conv(31))) == 22  # 11턴

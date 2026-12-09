@@ -218,7 +218,7 @@ def load_context(conn: Any, conversation_id: str, state: dict, today: Any = None
             continue
         ev, shown_targets = _canonical_shown(conn, t["assistant"]["evidence"] or {})
         plan = ev.get("plan") or {}
-        h = {"q": t["user"]["body_masked"], "tool": plan.get("card") or "", "args": plan.get("args") or {}, "result": _result_text(ev), "shown_targets": shown_targets,
+        h = {"turn": k, "q": t["user"]["body_masked"], "tool": plan.get("card") or "", "args": plan.get("args") or {}, "result": _result_text(ev), "shown_targets": shown_targets,
              "period_label": (ev.get("result") or {}).get("period"), "as_of": (ev.get("result") or {}).get("as_of"),
              "calc": (ev.get("result") or {}).get("basis"), "bases": ev.get("bases")}
         day = t["assistant"]["created_at"].astimezone(ZoneInfo("Asia/Seoul")).date()
