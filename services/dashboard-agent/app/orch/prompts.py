@@ -94,6 +94,7 @@ DEC_ONLY = {"view": _st(["status", "cause"]), "top_n": {"type": "integer"}}
 # 측정 자료 도구 하나(12-09, tool-redesign-draft C절): 겹치는 도구 16개 대신 칸만 고른다. 칸 → 내부 조회는 app/tools/semantic.py 한 곳
 DATA = _tool("data", "측정 자료 조회. 칸만 고른다(비우면 막연한 상태)", {
     **COMMON,
+    "pollutant": _st([*POLLUTANTS, "both"], "말하거나 이어 받을 때만. both=NOx·SOx 같이(물질별로 나란히)"),
     "metric": _st(semantic.METRICS, "ratio 기준 대비 %(기본) · value ppm(말할 때만) · grade 단계 · exceed 초과 · empty 빈 칸 · change 급등 · stacks 굴뚝 수"),
     "agg": _st(semantic.AGGS, "latest 지금 · peak_time 가장 높던 시각 · series 추이 · headroom 기준까지 여유 · count 횟수·개수 · any 한 번이라도 · longest 가장 오래 · new 새로 · rise 최근 급등"),
     "by": _st(semantic.BY, "stack 사업장 굴뚝들 · site·sido·sigungu 별 · hour_of_day 시간대별 · status 상태별"),

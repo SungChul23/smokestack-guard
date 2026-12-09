@@ -420,6 +420,31 @@ def render_details(r: ToolResult) -> list[str]:
     return _report_lines(r) + [n for n in r.notices]
 
 
+def _compose_lines(r: ToolResult) -> list[str]:
+    """조립 조회 문장 한 줄: 무엇이 가장 높은지(또는 단계 목록·묶음 수). 값이 없으면 notices가 이유를 말한다."""
+    s, rows = r.summary, r.rows
+    if r.status != "ok" or not rows:
+        return [n for n in r.notices]
+    vcol = next((c for c in r.columns if c["key"] == "v"), None)
+    heads = [c["label"] for c in r.columns if c["key"][:1] == "g" and c["key"][1:].isdigit()]  # 묶기 칸 g0·g1…(단계 칸 grade와 구분)
+    if "n_matched" in s:  # 단계 목록
+        x = rows[0]
+        return [f"모두 {s['n_matched']}곳입니다. 가장 높은 곳은 {x['who']}({x['item']} {_n(x['v'], 1)}%, {x['grade']})입니다.", *r.notices]
+    if vcol is None:  # 단계별 굴뚝 수
+        return [f"{'·'.join(heads)} {len(rows)}개 묶음의 단계별 굴뚝 수입니다(굴뚝 {s.get('n_stacks')}곳).", *r.notices]
+    if s.get("agg") == "series":
+        return [f"{'·'.join(heads[1:]) or '대상'}의 {vcol['label']} 추이입니다(시각 {len({x['g0'] for x in rows})}개).", *r.notices]
+    x = rows[0]
+    unit = vcol.get("unit") or ""
+    val = _t(x["v"]) if isinstance(x["v"], datetime) else f"{_n(x['v'], 1)}{unit if unit in ('%', '%p') else (' ' + unit if unit else '')}"
+    where = " · ".join(str(x[f"g{i}"]) for i in range(len(heads)))
+    who = f", {x['who']}" if x.get("who") and x["who"] != where else ""
+    many = f" ({len(rows)}개 묶음, 굴뚝 {s.get('n_stacks')}곳)" if len(rows) > 1 else ""
+    top = "가장 낮은" if s.get("sort") == "low" else "가장 높은"
+    lead = f"{top} 곳은 {where}({vcol['label']} {val}{who})입니다." if where else f"{vcol['label']}: {val}{who}."
+    return [lead + many, *r.notices]
+
+
 def render(r: ToolResult) -> str:
     s = r.summary
     if r.tool == "explain" and s.get("text"):  # 용어 뜻(12-08): 정해 둔 문장 그대로(app/glossary.py)
@@ -431,7 +456,9 @@ def render(r: ToolResult) -> str:
     if r.status in ("error", "unsupported"):
         return " ".join(r.notices) or "처리하지 못했습니다."
     lines: list[str] = [r.title] if r.title else []
-    if r.tool in ("stack_value",):
+    if r.tool == "data":  # 조립 조회(12-09, compose.py): 칸이 정한 값 칸(v)을 그대로 읽는다
+        lines += _compose_lines(r)
+    elif r.tool in ("stack_value",):
         lines += _value_lines(r)
     elif r.tool == "margin":
         if r.status == "ok" and "margin_pct" in s:

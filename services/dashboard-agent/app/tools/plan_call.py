@@ -374,6 +374,24 @@ def _card_surge(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     return surge(ctx.db, scope, _item(a), a.get("hours"), ctx.now, _asof(ctx))
 
 
+def _card_compose(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    """조립 조회(12-09, app/tools/compose.py): 기존 함수가 없는 조합(지역·사업장별 묶기, 지역 추이, 물질 여럿, 변화 등)."""
+    from app.tools.compose import ComposeError, compose
+
+    items = [i for i in (a.get("items") or []) if i in ALL_ITEMS] or [POLLUTANT_CODE.get(str(a.get("pollutant") or "nox"), str(a.get("pollutant") or "nox"))]
+    if any(i not in ALL_ITEMS for i in items):
+        raise PlanError(f"지금 조회할 수 있는 물질은 {', '.join(ITEM_LABEL[i] for i in ALL_ITEMS)}입니다.")
+    agg = str(a.get("agg") or "latest")
+    period = _period(ctx, a, "latest" if agg == "latest" else ("h24" if agg == "series" else "today"))
+    by = a.get("by") or []
+    try:
+        return compose(ctx.db, scope, items, period, _asof(ctx), metric=str(a.get("metric") or "ratio"), agg=agg, by=[by] if isinstance(by, str) else list(by),
+                       grade=a.get("grade") or None, or_above=bool(a.get("or_above")), at_least=a.get("at_least"), empty_reason=a.get("empty_reason") or None,
+                       sort=str(a.get("sort") or "high"), top_n=a.get("top_n"))
+    except ComposeError as e:
+        raise PlanError(str(e)) from e
+
+
 def _card_screen(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     """화면과 같은 묶음(12-08 C-2): 우선 확인 5곳·경고 목록·상승 추세 알림. 물질은 화면처럼 NOx·SOx 중 큰 값."""
     from app.tools.queries_screen import screen
@@ -624,11 +642,13 @@ CARD_ONLY: dict[str, Handler] = {
     "month_card": _h(_card_month_card, "any", "pollutant", "period"),
     "complaint": _h(_card_complaint, "site", "pollutant", "period", "date"),
     "why_now": _h(_card_why_now, "stack", "pollutant"),  # 측정값 판단 근거(12-08: 데이터 Agent 도구, 정해진 말투 고정 계획은 지움)
-    "screen": _h(_card_screen, "any", "show"),  # 화면과 같은 묶음(12-08 C-2, 데이터 Agent 도구)
+    "screen": _h(_card_screen, "any", "show"),
+    "compose": _h(_card_compose, "any", "items", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to", "metric", "agg", "by",
+                  "grade", "or_above", "at_least", "empty_reason", "sort", "top_n"),  # 조립 조회(12-09)  # 화면과 같은 묶음(12-08 C-2, 데이터 Agent 도구)
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}
-AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status", "surge", "why_now", "screen"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
+AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status", "surge", "why_now", "screen", "compose"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
 
 
 FILTERABLE = frozenset({"attention", "rank", "reception", "site_view", "signal", "exceed_history"})

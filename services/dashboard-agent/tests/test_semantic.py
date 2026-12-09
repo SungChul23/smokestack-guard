@@ -47,16 +47,23 @@ def test_questions_map_to_one_inner_tool(question, args, tool, want):
     assert {k: a.get(k) for k in want} == want, question
 
 
-@pytest.mark.parametrize("args", [
-    {"agg": "series", "scope": "region", "region": "경기"},  # 지역 추이(D-1)
-    {"metric": "ratio", "agg": "mean", "by": "sido"},  # 지역별 값 집계
-    {"metric": "exceed", "by": "sido"},
-    {"metric": "change", "agg": "between"},
-    {"vs": {}} | {"vs": {"x": 1}},
+@pytest.mark.parametrize(("args", "want"), [
+    ({"agg": "series", "scope": "region", "region": "경기"}, {"agg": "series"}),  # 지역 추이(D-1)
+    ({"metric": "ratio", "agg": "mean", "by": "sido"}, {"by": "sido"}),  # 지역별 값 집계
+    ({"metric": "exceed", "by": "sido"}, {"metric": "exceed", "agg": "count"}),
+    ({"metric": "change", "agg": "between"}, {"agg": "between"}),
+    ({"pollutant": "both", "agg": "series", "name": "가나에너지 1번"}, {"items": ["nox", "sox"]}),  # NOx·SOx 같이
+    ({"pollutant": "dust", "agg": "max", "period": "today"}, {"items": ["tsp"]}),  # 다른 물질(먼지=tsp)
+    ({"metric": "empty", "agg": "rate", "by": "site"}, {"metric": "empty", "agg": "rate"}),
 ])
-def test_combinations_we_cannot_query_say_so_instead_of_switching(args):
+def test_combinations_old_tools_cannot_do_go_to_the_composer(args, want):
+    tool, a = resolve("data", args)
+    assert tool == "compose" and {k: a.get(k) for k in want} == want
+
+
+def test_only_a_missing_comparison_target_is_unsupported():
     with pytest.raises(Unsupported):
-        resolve("data", args)
+        resolve("data", {"vs": {"x": 1}})
 
 
 def test_why_and_info():
@@ -76,9 +83,9 @@ def test_a_data_call_runs_through_to_an_answer(pgdb, monkeypatch):
     assert any(s["stage"] == "조회 칸" and "data → value" in s["detail"] for s in out["trace"]["steps"])
 
 
-def test_an_unsupported_combination_tells_why(pgdb, monkeypatch):
+def test_a_region_trend_now_runs_through_the_composer(pgdb, monkeypatch):
     monkeypatch.setenv("AGENT_ORCH", "1")
     monkeypatch.setenv("AGENT_SPLIT", "1")
-    call = {"toolUse": {"toolUseId": "d0", "name": "data", "input": {"agg": "series", "scope": "region", "region": "경기"}}}
-    out = run(pgdb, OrchBedrock(route=DATA_ROUTE, data=[[call]]), "경기도 추이")
-    assert out["status"] == "refused" and out["text"].startswith("추이는 굴뚝 하나 또는 사업장 하나만 볼 수 있습니다.")
+    call = {"toolUse": {"toolUseId": "d0", "name": "data", "input": {"agg": "series", "scope": "region", "region": "경기", "by": "site", "period": "today"}}}
+    out = run(pgdb, OrchBedrock(route=DATA_ROUTE, data=[[call]]), "경기도 사업장별 오늘 추이")
+    assert out["status"] == "ok" and out["results"][0]["tool"] == "data", out["text"]
