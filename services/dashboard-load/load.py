@@ -1,7 +1,7 @@
 """K-TMS 원본 → C의 Silver 규칙 → RDS 적재용 행 (spec 012, research R2).
 
 C의 `read_bronze`·`to_silver`는 수정 없이 부른다. 이 모듈이 더하는 일은
-(1) 읽을 원본 범위를 정하고, (2) 굴뚝 키·상태 번호를 붙이고, (3) NOx·SOx만 남기는 것뿐이다.
+(1) 읽을 원본 범위를 정하고, (2) 굴뚝 키·상태 번호를 붙이고, (3) 대시보드 물질 7개만 남기는 것뿐이다(spec 023).
 """
 from __future__ import annotations
 
@@ -12,7 +12,8 @@ import pandas as pd
 from ktms_pipeline import DayRange, in_range, ingest_dates
 from smokestack_guard.silver import ktms
 
-ITEMS = ("nox", "sox")
+# 관측 표에 넣는 물질(Silver와 같은 목록·순서). migrations/016과 dashboard-api ALL_ITEMS와 같게 둔다(spec 023)
+ITEMS = ("nox", "sox", "tsp", "hcl", "co", "nh3", "hf")
 # ref.status_code와 같은 번호 (migrations/002_ref.sql)
 STATUS_CODE = {
     "ok": 0,

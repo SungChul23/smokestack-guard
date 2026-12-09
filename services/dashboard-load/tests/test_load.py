@@ -18,11 +18,11 @@ B = ("부산광역시", "라마바소각", "002")
 # --- 적재용 정리 ---------------------------------------------------------------
 
 
-def test_prepare_rows_keeps_nox_sox_and_maps_status():
+def test_prepare_rows_keeps_dashboard_items_and_maps_status():
     silver = build_silver()
     rows = load.prepare_rows(silver)
-    assert set(rows["item"]) == {"nox", "sox"}  # co 제외
-    assert len(rows) == (silver["item"] != "co").sum()
+    assert set(rows["item"]) == set(silver["item"]) & set(load.ITEMS)  # co도 남긴다(spec 023)
+    assert len(rows) == silver["item"].isin(load.ITEMS).sum()
     checking = rows[(rows["stack_code"] == "001") & (rows["item"] == "sox")
                     & (rows["measured_at"] == datetime(2026, 11, 2, 5, 0))]
     assert checking["status_code"].tolist() == [2]
@@ -103,3 +103,36 @@ def test_read_day_keeps_only_that_kst_day(fake_s3):
     silver, info = load.read_day(BUCKET, date(2026, 11, 19), utc(2026, 11, 19, 3, 0), fake_s3)
     assert info["ingest_dates"] == ["2026-11-18", "2026-11-19"]
     assert set(pd.to_datetime(silver["ts_kst"]).dt.date) == {date(2026, 11, 19)}
+
+
+# --- 물질 목록 (spec 023) ----------------------------------------------------------
+
+
+def test_items_match_silver_api_and_migration():
+    import re
+    from pathlib import Path
+
+    from smokestack_guard.silver import ktms
+
+    assert list(load.ITEMS) == list(ktms.ITEMS)  # Silver와 같은 목록·순서
+    here = Path(load.__file__).resolve().parent
+    api = (here.parent / "dashboard-api/app/dashboard.py").read_text(encoding="utf-8")
+    api_items = re.search(r"^ALL_ITEMS: tuple\[str, \.\.\.\] = \((.*?)\)", api, re.MULTILINE).group(1)
+    assert re.findall(r'"(\w+)"', api_items) == list(load.ITEMS)
+    mig = (here / "migrations/016_extra_items.sql").read_text(encoding="utf-8")
+    assert re.findall(r"'(\w+)'", mig.split("CHECK", 1)[1].split(")")[0]) == list(load.ITEMS)
+
+
+def test_prepare_rows_drops_unknown_items_and_keeps_null_values():
+    def rec(item, value, status):
+        return {"area_nm": "서울특별시", "fact_manage_nm": "가나다발전", "stack_code": "001", "item": item,
+                "value": value, "limit": None if status == "not_monitored" else 20.0, "status": status,
+                "ts_kst": pd.Timestamp("2026-12-01 09:00"), "ratio": None if value is None else value / 20.0}
+
+    silver = pd.DataFrame([rec(i, 3.0, "ok") for i in load.ITEMS]
+                          + [rec("xx", 1.0, "ok"), rec("tsp", None, "no_signal")])
+    silver.loc[silver.index[-1], "ts_kst"] = pd.Timestamp("2026-12-01 09:30")
+    rows = load.prepare_rows(silver)
+    assert sorted(rows["item"].unique()) == sorted(load.ITEMS)  # 모르는 물질 xx는 버린다
+    missing = rows[(rows["item"] == "tsp") & (rows["measured_at"] == datetime(2026, 12, 1, 9, 30))]
+    assert missing["value"].isna().all() and missing["status_code"].tolist() == [3]  # 0으로 채우지 않는다
