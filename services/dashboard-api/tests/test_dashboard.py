@@ -181,8 +181,12 @@ class FakeConn:
             return FakeResult(STACKS)
         elif "FROM ref.site si" in s:
             return FakeResult(self.tables.get("sites", []))
+        elif s.startswith("SELECT it.item FROM unnest"):  # 굴뚝이 재는 물질(023)
+            return FakeResult([(i,) for i in self.tables.get("measured", ["nox", "sox"])])
         elif "FROM obs.measurement_30m m" in s:
-            return FakeResult(self.tables.get("rows", []))
+            want = params[-1] if params and isinstance(params[-1], list) else None
+            rows = self.tables.get("rows", [])
+            return FakeResult([r for r in rows if want is None or r[1] in want])
         return FakeResult([])
 
     def commit(self):
@@ -250,8 +254,8 @@ def test_series_spans_everything_the_stack_has(conn):
 def test_series_is_cached_per_stack_and_checks_the_stack(conn):
     client.get("/api/series", params={"stack": "100:1"}, headers=member())
     client.get("/api/series", params={"stack": "100:1"}, headers=member())
-    n = sum("m.stack_key = %s" in " ".join(q[0].split()) for q in conn.sql)
-    assert n == 1  # 같은 시각이면 다시 읽지 않는다
+    n = sum("m.stack_key = %s" in q[0] and "unnest" not in q[0] for q in conn.sql)
+    assert n == 1  # 같은 시각이면 다시 읽지 않는다(재는 물질 조회는 빼고 센다)
     r = client.get("/api/series", params={"stack": "999:9"}, headers=member())
     assert r.status_code == 404 and r.json()["detail"]["code"] == "no_stack"
     assert client.get("/api/series", params={"stack": "100:1"}).status_code == 401
@@ -335,3 +339,102 @@ def test_decisions_are_cached_per_latest_time(conn):
     ]  # 새 판정이 오면 다시 만든다
     client.get("/api/decisions", headers=member())
     assert sum("JOIN ml.decision d" in " ".join(q[0].split()) for q in conn.sql) == 2
+
+
+# ── 물질 확장 (spec 023) ───────────────────────────────────────
+
+
+def _obs_sql(conn):
+    return [
+        (" ".join(q.split()), p)
+        for q, p in conn.sql
+        if "FROM obs.measurement_30m m" in q and "unnest" not in q
+    ]
+
+
+def test_parse_items_defaults_sorts_and_rejects():
+    assert dashboard.parse_items(None) == ("nox", "sox")
+    assert dashboard.parse_items("hcl,tsp") == ("tsp", "hcl")  # 고정 순서
+    assert dashboard.parse_items(" tsp , tsp ") == ("tsp",)
+    for bad in ("", ",", "pm10", "tsp,pm10"):
+        with pytest.raises(dashboard.HTTPException) as e:
+            dashboard.parse_items(bad)
+        assert e.value.status_code == 400 and e.value.detail["code"] == "bad_item"
+
+
+def test_all_items_match_silver_order():
+    import ast
+    import re
+    from pathlib import Path
+
+    # C의 Silver 물질 목록(저장소 루트 src/). API 이미지에는 그 패키지가 없어 파일에서 읽는다
+    src = Path(__file__).resolve().parents[3] / "src/smokestack_guard/silver/ktms.py"
+    if not src.exists():
+        pytest.skip("저장소 루트의 Silver 코드가 없다")
+    silver = ast.literal_eval(
+        re.search(r"^ITEMS = (\[.*?\])", src.read_text(encoding="utf-8"), re.M).group(1)
+    )
+    assert list(dashboard.ALL_ITEMS) == silver
+    assert dashboard.ITEMS == ("nox", "sox")
+
+
+def test_day_reads_only_main_items(conn):
+    conn.tables["rows"] = [
+        ("a|S1|1", "nox", LATEST, 45.2, 100.0, None, "값", 0),
+        ("a|S1|1", "tsp", LATEST, 3.0, 20.0, None, "값", 0),
+    ]
+    d = client.get("/api/day", headers=member()).json()
+    ((sql, params),) = _obs_sql(conn)
+    assert "m.item = ANY(%s)" in sql and params[-1] == ["nox", "sox"]  # 읽을 때부터 거른다
+    assert set(d["stacks"]["100:1"]) == {"nox", "noxLimit", "sox", "soxLimit"}
+
+
+def test_series_default_is_main_items_with_measured_list(conn):
+    conn.tables["measured"] = ["hcl", "nox", "tsp"]
+    conn.tables["rows"] = [
+        ("a|S1|1", "nox", LATEST, 45.2, 100.0, None, "값", 0),
+        ("a|S1|1", "tsp", LATEST, 3.0, 20.0, None, "값", 0),
+    ]
+    d = client.get("/api/series", params={"stack": "100:1"}, headers=member()).json()
+    ((sql, params),) = _obs_sql(conn)
+    assert "m.item = ANY(%s)" in sql and params[-1] == ["nox", "sox"]
+    assert set(d["stacks"]["100:1"]) == {"nox", "noxLimit", "sox", "soxLimit"}
+    assert d["measured_items"] == ["nox", "tsp", "hcl"]  # 고정 순서
+
+
+def test_series_returns_only_chosen_items(conn):
+    conn.tables["rows"] = [
+        ("a|S1|1", "nox", LATEST, 45.2, 100.0, None, "값", 0),
+        ("a|S1|1", "tsp", LATEST, 3.0, 20.0, None, "값", 0),
+        ("a|S1|1", "hcl", LATEST, None, None, "미수신", "미수신", 3),
+    ]
+    r = client.get("/api/series", params={"stack": "100:1", "items": "hcl,tsp"}, headers=member())
+    assert r.status_code == 200
+    s = r.json()["stacks"]["100:1"]
+    assert set(s) == {"tsp", "tspLimit", "hcl", "hclLimit"}
+    assert s["tsp"][-1] == "3" and s["tspLimit"] == "20"
+    assert s["hcl"][-1] == "미수신" and s["hclLimit"] is None  # 0으로 채우지 않는다
+    assert _obs_sql(conn)[0][1][-1] == ["tsp", "hcl"]
+
+
+def test_series_bad_item_is_400_and_missing_item_is_404(conn):
+    r = client.get("/api/series", params={"stack": "100:1", "items": "pm10"}, headers=member())
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "bad_item"
+    r = client.get("/api/series", params={"stack": "100:1", "items": "hf"}, headers=member())
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "no_data"
+
+
+def test_series_cache_is_per_item_list(conn):
+    conn.tables["rows"] = [
+        ("a|S1|1", "nox", LATEST, 45.2, 100.0, None, "값", 0),
+        ("a|S1|1", "tsp", LATEST, 3.0, 20.0, None, "값", 0),
+    ]
+    a = client.get("/api/series", params={"stack": "100:1"}, headers=member()).json()
+    b = client.get(
+        "/api/series", params={"stack": "100:1", "items": "tsp"}, headers=member()
+    ).json()
+    c = client.get(
+        "/api/series", params={"stack": "100:1", "items": "tsp"}, headers=member()
+    ).json()
+    assert "nox" in a["stacks"]["100:1"] and "tsp" in b["stacks"]["100:1"] and b == c
+    assert len(_obs_sql(conn)) == 2  # 세 번째는 캐시
