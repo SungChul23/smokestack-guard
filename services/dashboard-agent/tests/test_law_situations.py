@@ -34,7 +34,7 @@ def test_search_law_tool_offers_situations_by_meaning():
     from app.orch.prompts import LAW
 
     prop = LAW["toolSpec"]["inputSchema"]["json"]["properties"]["situation"]
-    assert prop["items"]["enum"] == list(ls.SITUATIONS) and "falsify=측정값 조작·거짓 기록" in prop["description"]
+    assert prop["items"]["enum"] == list(ls.SITUATIONS)  # 12-09: 칸 설명은 빼고 허용 값만(설명이 길어 모델이 헷갈림)
 
 
 def test_law_agent_sees_only_the_law_bordering_service_terms():

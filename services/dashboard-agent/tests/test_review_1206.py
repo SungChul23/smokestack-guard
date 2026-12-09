@@ -642,7 +642,9 @@ def test_tomorrow_forecast_says_60_minutes(pgdb, orch_on):
 
     out = run(pgdb, OrchBedrock(decision=[[tu("cannot", why="future")]]), "내일 NOx 예측해줘")
     assert out["status"] == "refused" and out["text"] == CANNOT_TEXT["future"]  # 12-07 재시험: 60분 앞까지만이라는 말이 없음
-    assert "cannot(future)" in R_DEC  # 규칙은 모델이 읽는 글에
+    from app.orch.prompts import CANNOT
+
+    assert R_DEC and "future" in CANNOT["toolSpec"]["inputSchema"]["json"]["properties"]["why"]["enum"]  # 12-09: 앞날은 cannot의 이유 값으로
 
 
 def test_site_view_with_favorites_becomes_favorite_site_groups(pgdb, orch_on):
@@ -851,7 +853,7 @@ def test_favorites_rule_lives_in_what_the_model_reads(pgdb):
 
     ctx = _context_block(AskInput(message="NOx ppm 제일 큰 굴뚝"), PsycopgDb(pgdb.conn), ["S1"], NOW)
     assert "[즐겨찾기 사업장] 가나에너지(주) (사용자가 즐겨찾기·내 사업장·관심 굴뚝을 말할 때만 범위로 쓴다)" in ctx
-    assert "말했을 때만" in COMMON["scope"]["description"]
+    assert "favorites" in COMMON["scope"]["enum"]  # 12-09: 규칙은 맥락의 [즐겨찾기 사업장] 줄에 한 번(칸 설명에 다시 쓰지 않는다)
 
 
 def test_a_favorites_scope_the_model_chose_is_run_as_chosen(pgdb, orch_on):
@@ -863,7 +865,7 @@ def test_list_scope_rule_lives_in_what_the_model_reads():
     """12-08: 목록·개수에 직전 대상을 붙였는지 낱말(그·이·어제는)로 가리던 보정을 지우고, 규칙을 데이터 Agent 글에 둔다."""
     from app.orch.prompts import R_DATA
 
-    assert "범위 말 없는 목록은 전국" in R_DATA and "가리키거나 이어 물을 때만" in R_DATA
+    assert "범위 말이 없으면 전국" in R_DATA and "가리킬 때만" in R_DATA  # 12-09 줄인 규칙
 
 
 

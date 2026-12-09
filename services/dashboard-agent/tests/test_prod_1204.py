@@ -296,7 +296,8 @@ def test_tool_descriptions_carry_the_examples_instead():
     rules, tools = AGENTS["data"]
     text = rules + json.dumps(tools, ensure_ascii=False)
     # 12-09: 도구 이름 대신 data 칸(metric·agg·by·empty_reason)과 거르기·기간 칸이 모델 설명에 있다
-    for must in ("metric=empty", "가동중지", "sigungu", "sites_named", "초과만 100", "region_not", "\"exclude\", \"only\"", "first_data", "cannot(sum)", "'최근 N일'의 N", "again"):
+    # 12-09: 설명을 줄여 칸 이름·허용 값으로 본다
+    for must in ("\"empty\"", "stopped", "sigungu", "sites_named", "region_not", "\"exclude\", \"only\"", "first_data", "\"sum\"", "\"days\"", "again"):
         assert must in text, must
 
 
