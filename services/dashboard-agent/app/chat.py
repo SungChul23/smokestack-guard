@@ -83,12 +83,12 @@ CANNOT_TEXT = {
     "abuse": "욕설 없이 다시 물어봐 주십시오.",
     "video": "영상 판정은 아직 준비 중입니다.",
     "sum": "합계는 지원하지 않습니다(농도를 더한 값은 의미가 없습니다).",
-    "future": "아직 오지 않은 기간은 자료가 없고, AI 판정은 60분 앞까지만 봅니다.",
-    "screen": "화면 사용법·메뉴 위치는 화면의 도움말에서 볼 수 있습니다. 측정값·AI 판정·법령은 여기서 물어보십시오.",  # 화면 문구를 옮겨 적지 않는다(12-09)  # 12-08: 앞날인지는 모델이 고른다(cannot why=future)
+    "future": "아직 오지 않은 기간은 자료가 없고, AI 판정은 60분 앞까지만 봅니다.",  # 12-08: 앞날인지는 모델이 고른다(cannot why=future)
+    "screen": "화면 사용법·메뉴 위치는 화면의 도움말에서 볼 수 있습니다. 측정값·AI 판정·법령은 여기서 물어보십시오.",  # 화면 문구를 옮겨 적지 않는다(12-09)
+    # 배출량(농도 × 유량)은 유량 자료가 없다(12-07 감중: 배출량 질문에 농도 순위로 말없이 답함). 12-09: 낱말 정규식 대신 모델이 cannot(why=emission)
+    "emission": "배출량(농도 × 유량)은 유량 자료가 없어 볼 수 없습니다. 농도(ppm)·기준 대비 %로는 볼 수 있습니다.",
 }
-# 배출량(농도 × 유량)은 유량 자료가 없어 볼 수 없다. 모델이 농도 도구로 답하면 바꿔 답했다고 한 줄 붙인다(12-07 감중: 배출량 질문에 농도 순위로 말없이 답함)
-EMISSION_NOTE = "배출량은 유량 자료가 없어 볼 수 없어 농도(ppm)로 답했습니다."
-_EMISSION = re.compile(r"배출\s*량|배출\s*총량|총\s*배출")
+EMISSION_NOTE = CANNOT_TEXT["emission"]
 
 
 def _text_reply(text: str) -> str:
@@ -835,8 +835,6 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     lag = lag_note(done.values(), now) if done else ""
     if lag:
         part_notes.append(lag)  # 자료가 실제 시각보다 2시간 이상 늦다(12-07 결정: 공개 API가 늦게·안 보낼 수 있다)
-    if done and _EMISSION.search(g.text) and any(r.tool not in ("search_law", "decision_status", "forecast") for r in done.values()):
-        part_notes.append(EMISSION_NOTE)  # 배출량을 물었는데 농도로 답했다: 바꿔 답한 것을 말한다(12-07 감중)
     texts = _one_footer(_no_repeated_title(texts))  # 같은 제목(NOx·SOx 두 결과)은 한 번, 기준 시각이 같으면 끝에 한 번만
     if done and part_notes and out["status"] in ("ok", "partial"):
         notes = list(dict.fromkeys(part_notes))

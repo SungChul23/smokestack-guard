@@ -127,9 +127,10 @@ def test_empty_max_says_max_not_latest(pgdb, orch_on):
 
 
 def test_emission_question_says_it_answered_with_concentration(pgdb, orch_on):
+    """12-09: '배출량' 낱말 정규식을 지웠다. 모델이 농도 조회와 함께 cannot(why=emission)을 내면 그 부분이 번호와 이유로 답해진다."""
     c = q("rank", scope="national", pollutant="sox", top_n=3)
-    out = run(pgdb, OrchBedrock(data=[[c], [c]]), "SOx 배출량이 가장 높은 3곳")
-    assert out["status"] == "ok" and EMISSION_NOTE in out["text"]
+    out = run(pgdb, OrchBedrock(data=[[c, tu("cannot", 1, why="emission")]]), "SOx 배출량이 가장 높은 3곳")
+    assert out["status"] == "partial" and "② 못 했습니다: " + EMISSION_NOTE in out["text"]
     out = run(pgdb, OrchBedrock(data=[[c], [c]]), "SOx 농도가 가장 높은 3곳")
     assert EMISSION_NOTE not in out["text"]
 
@@ -469,10 +470,12 @@ def test_who_words_inside_other_questions_are_not_intro(text):
 
 
 # ── 12-07 결정 2~4 ─────────────────────────────────────────
-def test_trouble_question_is_the_whole_status_plan(pgdb, orch_on):
-    bd = OrchBedrock()
-    out = run(pgdb, bd, "문제있는 굴뚝은?")  # 12-07 운영: 화면 카드 없는 limit_status 폼 → '아래 폼이 없는데?'
-    assert bd.calls == [] and out["status"] == "ok" and [p["tool"] for p in out["plans"]] == ["attention", "attention", "reception"]
+def test_trouble_question_goes_to_the_data_tool_not_a_fixed_plan(pgdb, orch_on):
+    """12-09 C-4: '위험한·문제 있는 굴뚝' 빠른 길(초과·근접·미수신)을 지웠다. 모델이 data를 칸 없이 부르면 지금 주의 이상, '위험한'이면 위험 이상."""
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[tu("data", 0)]]), "문제있는 굴뚝은?")
+    assert out["status"] == "ok" and out["plans"][0]["tool"] == "limit_status" and out["plans"][0]["args"]["grade"] == "주의"
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[tu("data", 0, metric="grade", grade="위험", or_above=True)]]), "지금 위험한 곳 알려줘")
+    assert out["plans"][0]["args"]["grade"] == "위험" and "가나에너지(주) 굴뚝 2" in out["text"]
 
 
 def test_form_for_a_list_tool_runs_it_nationally(pgdb, orch_on):

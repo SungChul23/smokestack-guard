@@ -1,9 +1,10 @@
 """고정 계획과 영상 말 분류. 분야(데이터·판정·법령)는 낱말로 정하지 않고 Supervisor 모델이 '답이 어디서 나오나'로 정한다(12-08).
 
-- 고정 계획: 막연한 전체 상태('지금 괜찮아?')·문제 있는 곳 → 전국 초과·근접·미수신, '어제 운영 요약 보고' → 리포트, 이름만 입력 → 요약(모델 없이).
+- 고정 계획: 막연한 전체 상태('지금 괜찮아?') → 전국 초과·근접·미수신, '어제 운영 요약 보고' → 리포트, 이름만 입력 → 요약(모델 없이).
 - 영상 말 → video(영상 결과는 K-TMS 굴뚝과 섞지 않는 격리 원칙이라 코드가 따로 받는다).
 - 12-08 정리: 분야 낱말(W_LAW·W_DEC·W_DATA와 보정 정규식)·이어 묻기(FOLLOW)·'몇 시간 기준이야' 빠른 길(basis_ask)을 지웠다.
   법령 질문이 '초과' 같은 데이터 말 때문에 데이터로 새던 원인이었다. 이어 묻기는 Supervisor가 [직전]을 보고, 기준 질문은 last_basis 도구가 맡는다.
+- 12-09: '위험한·문제 있는 굴뚝' 빠른 길(TROUBLE)도 지웠다. '위험한 곳'을 초과·근접·미수신으로 답했다(C-4). 이제 data(단계 위험 이상 등)가 맡는다.
 """
 
 from __future__ import annotations
@@ -20,11 +21,6 @@ WHOLE_PLAN = [
 ]
 
 
-# 막연한 '문제 있는 굴뚝'(12-07 운영: '문제있는 굴뚝은?'에 폼) — 전체 상태와 같은 고정 계획
-TROUBLE = re.compile(r"^\s*(?:지금|오늘|전국|혹시)?\s*(?:문제\s*(?:있는|된|인|생긴)|이상\s*(?:한|있는)|위험한)\s*(?:굴뚝|곳|사업장)(?:들)?\s*(?:은|이|는)?\s*"
-                     r"(?:있어|있나|있니|있어요|어디|어디야|뭐야|알려\s*줘|보여\s*줘)?\s*[?？!.]*\s*$")
-
-
 # 운영 요약 보고(12-07 재시험: 화면 입력칸 예시 '어제 운영 요약 보고'가 사과로 끝남. report는 모델 도구 목록에 없다)
 REPORT_ASK = re.compile(r"^\s*(?P<when>어제|오늘|이번\s*주|주간|지난\s*7일|이번\s*달|월간|지난\s*달|지난달)?\s*(?:의\s*)?(?:운영\s*)?(?:요약\s*)?(?:보고서?|리포트)"
                         r"\s*(?:좀|를|을)?\s*(?:보여\s*줘|만들어\s*줘|줘|주세요|알려\s*줘)?\s*[.?？!]*\s*$")
@@ -32,7 +28,7 @@ _REPORT_KIND = {"어제": "daily", "오늘": "today", "이번주": "weekly", "�
 
 
 def fixed_plan(question: str) -> list[dict] | None:
-    if WHOLE.search(question) or TROUBLE.search(question):
+    if WHOLE.search(question):
         return [dict(c, args=dict(c["args"])) for c in WHOLE_PLAN]
     m = REPORT_ASK.search(question)
     if m and re.search(r"보고|리포트", question) and (m.group("when") or re.search(r"운영|요약", question)):  # '보고서'만은 막연해 모델에게
