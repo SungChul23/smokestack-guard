@@ -90,6 +90,7 @@ DATA_ONLY = {"measure": _st(["last", "mean", "max", "min", "median", "stddev", "
                  "region": _st(), "region_not": _st(), "no_data": _st(["exclude", "only"])}},
              "show": _st(["top5", "alerts", "rising"]), "compare_by": _st(["period", "target"]), "name_b": _st(), "period_a": _st(PER), "period_b": _st(PER), "since": _st(["evening", "midnight", "h6"])}
 DEC_ONLY = {"view": _st(["status", "cause"]), "top_n": {"type": "integer"}}
+STEPF = {"from_step": {"type": "integer", "description": "앞 호출(순번) 결과를 대상으로"}}  # 모아서 → 다음 도구(12-09, app/parts.py)
 
 # 측정 자료 도구 하나(12-09, tool-redesign-draft C절): 겹치는 도구 16개 대신 칸만 고른다. 칸 → 내부 조회는 app/tools/semantic.py 한 곳
 DATA = _tool("data", "측정 자료 조회. 칸만 고른다(비우면 막연한 상태)", {
@@ -107,10 +108,13 @@ DATA = _tool("data", "측정 자료 조회. 칸만 고른다(비우면 막연한
     "sort": _st(["high", "low"]), "top_n": {"type": "integer"},
     "vs": {"type": "object", "properties": {"period_b": _st(PER), "name_b": _st()}, "description": "비교: 다른 기간(period_b) 또는 다른 대상(name_b)"},
     "preset": _st(semantic.PRESETS, "화면 묶음: top5 우선 확인 5곳 · alerts 경고 목록·배지 · rising_notice 상승 추세 알림"),
-    "filter": DATA_ONLY["filter"],
+    "filter": DATA_ONLY["filter"], **STEPF,
 })
-WHY_TOOL = _tool("why", "굴뚝 하나가 지금 왜 그 상태(초과·근접·정상)인지 측정값 근거. about=device면 측정기 이상 단서. AI가 그렇게 본 이유는 판정 분야", {"name": COMMON["name"], "pollutant": COMMON["pollutant"], "about": _st(["now", "device"])}, ["name"])
-INFO = _tool("info", "기준 정보: 사업장·굴뚝 정보(지역·주소·굴뚝 수·허용기준), 자료가 언제부터(about=first_data), 이름·위치 찾기(query)", {"name": COMMON["name"], "about": _st(["info", "first_data"]), "query": _st(d="이름을 모를 때 찾을 말")})
+WHY_TOOL = _tool("why", "굴뚝 하나가 지금 왜 그 상태인지 측정값 근거(about=device: 측정기 이상 단서). AI의 이유는 판정 분야", {"name": COMMON["name"], "pollutant": COMMON["pollutant"], "about": _st(["now", "device"])}, ["name"])
+INFO = _tool("info", "사업장·굴뚝 정보(주소·굴뚝 수·허용기준), 자료 시작(about=first_data), 이름 찾기(query)", {"name": COMMON["name"], "about": _st(["info", "first_data"]), "query": _st(d="이름을 모를 때 찾을 말")})
+REPORT = _tool("report", "운영 요약 리포트", {"scope": _st(SCOPES), "name": _st(), "region": _st(), "date": _st(), "date_from": _st(), "date_to": _st(),
+               "kind": _st(["daily", "today", "weekly", "monthly", "last_month", "date", "range"]), "pollutants": {"type": "array", "items": _st()},
+               **STEPF})
 
 FORM = _tool("request_form", "대상 굴뚝을 모를 때 폼으로 묻는다. 도구에 없는 기능은 그 카드 폼을 연다", {"card": _st(FORM_CARDS), "known": {"type": "object"}}, ["card"])
 PASS = _tool("pass", "내 분야가 아닐 때", {"to": _st(["data", "decision", "law", "none"], "맞는 분야(decision AI 판정·예측, law 법령·조치), 모르면 none")})
@@ -176,13 +180,13 @@ def _general_rules() -> str:
 
 
 AGENTS: dict[str, tuple[str, list[dict]]] = {
-    "data": (R_COMMON + "\n" + R_DATA, [DATA, WHY_TOOL, INFO, AGAIN, FORM, CANNOT, BASIS, EXPLAIN, PASS]),
+    "data": (R_COMMON + "\n" + R_DATA, [DATA, WHY_TOOL, INFO, REPORT, AGAIN, FORM, CANNOT, BASIS, EXPLAIN, PASS]),
     "decision": (R_COMMON + "\n" + R_DEC, [_dispatcher(DECISION_TOOLS, DEC_ONLY), AGAIN, FORM, CANNOT, BASIS, EXPLAIN, PASS]),
     "law": (R_LAW + _LAW_DOCS, [LAW, EXPLAIN_LAW, PASS]),
-    "general": (_general_rules() + _LAW_DOCS, [DATA, WHY_TOOL, INFO, _tool("q", "; ".join(f"{k}={v}" for k, v in DECISION_TOOLS.items()), {"tool": _st(list(DECISION_TOOLS)), **{k: COMMON[k] for k in ("scope", "name", "region", "pollutant")}, **DEC_ONLY}, ["tool"]), AGAIN, LAW, FORM, CANNOT, BASIS, EXPLAIN]),
+    "general": (_general_rules() + _LAW_DOCS, [DATA, WHY_TOOL, INFO, REPORT, _tool("q", "; ".join(f"{k}={v}" for k, v in DECISION_TOOLS.items()), {"tool": _st(list(DECISION_TOOLS)), **{k: COMMON[k] for k in ("scope", "name", "region", "pollutant")}, **DEC_ONLY}, ["tool"]), AGAIN, LAW, FORM, CANNOT, BASIS, EXPLAIN]),
 }
 TOOL_DOMAIN = {**{k: "data" for k in DATA_TOOLS}, **{k: "decision" for k in (*DECISION_TOOLS, *JUDGE_ALIASES)}, "search_law": "law",
-               **{k: "data" for k in ("status_help", "month_card", "region_compare", "complaint")}}
+               **{k: "data" for k in ("status_help", "month_card", "region_compare", "complaint", "compose")}}
 
 
 def size_report() -> dict[str, int]:

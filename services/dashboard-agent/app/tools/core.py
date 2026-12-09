@@ -222,7 +222,7 @@ def latest_as_of(db: Db, now: datetime | None = None) -> datetime | None:
 # ── 대상(범위) ────────────────────────────────────────────────
 @dataclass
 class Scope:
-    kind: str  # stack | site | sites | region | national
+    kind: str  # stack | stacks | site | sites | region | national
     label: str
     stack_key: str | None = None
     site_ids: list[str] = field(default_factory=list)
@@ -230,6 +230,7 @@ class Scope:
     # 목록 거르기의 지역 조건(12-06 리뷰): 결과를 40줄로 자른 뒤가 아니라 조회 조건으로 건다. 범위 조건과 AND.
     also_region: list[str] = field(default_factory=list)
     not_region: list[str] = field(default_factory=list)
+    stack_keys: list[str] = field(default_factory=list)  # kind=stacks: 앞 단계 결과의 굴뚝들(12-09)
 
     def sql(self) -> tuple[str, list]:
         """v_stack(s)·site(si)에 거는 조건. 값은 모두 바인딩 인자다."""
@@ -245,6 +246,8 @@ class Scope:
     def _base_sql(self) -> tuple[str, list]:
         if self.kind == "stack":
             return "s.stack_key = %s", [self.stack_key]
+        if self.kind == "stacks":
+            return "s.stack_key = ANY(%s)", [self.stack_keys]
         if self.kind in ("site", "sites"):
             return "s.site_id = ANY(%s)", [self.site_ids]
         if self.kind == "region":

@@ -87,7 +87,7 @@ def normalize(call: dict, now: datetime) -> dict:
             rel = {now.date().isoformat(): "today", (now.date() - timedelta(days=1)).isoformat(): "yesterday"}.get(d)
             if rel:
                 a["period"] = rel
-    keep = {"detail"} if t == "cannot" else set()  # 코드가 넣는 칸(12-09: 조회 칸 조합을 못 하는 이유, semantic.Unsupported)
+    keep = ({"detail"} if t == "cannot" else set()) | {"part", "from_step"}  # 코드가 넣는 칸(12-09: 못 하는 이유) + 질문 번호·앞 단계
     return {**call, "args": {k: v for k, v in a.items() if k in sch or k in keep}}
 
 
@@ -179,6 +179,7 @@ class Orchestrator:
             if name == "q":
                 name = str(inp.pop("tool", "") or "")
                 inp = {k: v for k, v in inp.items() if v not in (None, "", {}, [])}
+            meta = {k: inp.pop(k) for k in ("part", "from_step") if k in inp}  # 질문 번호·앞 단계(12-09): 도구 칸이 아니라 실행 순서용
             if name in semantic.RESOLVE:  # 측정 자료 칸 → 내부 조회(12-09, app/tools/semantic.py 한 곳)
                 asked = name
                 try:
@@ -188,6 +189,7 @@ class Orchestrator:
                     name, inp = "cannot", {"why": "unsupported", "detail": str(e)}
                 else:
                     self.tr.add("code", "조회 칸", f"{asked} → {name}")
+            inp = {**inp, **meta}
             if name not in ALLOWED.get(agent, {name}):  # 자기 분야 밖 도구(이름 목록이 강제되지 않아 통과하던 것, 12-06): 빼고 '일부 처리 못 함'
                 with self._lock:
                     self.ignored.setdefault(agent, []).append(tu["toolUseId"])

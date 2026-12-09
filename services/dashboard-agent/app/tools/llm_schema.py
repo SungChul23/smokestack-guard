@@ -94,6 +94,9 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
 
 # 도구별로 허용 값이 다른 칸
 _ARG_OVERRIDES: dict[str, dict[str, dict[str, Any]]] = {
+    # 조립 조회(12-09): 칸 이름이 다른 도구와 같아도 허용 값은 semantic.py 한 곳의 정의를 쓴다(순위 도구의 metric=value|ratio와 다르다)
+    "compose": {"metric": {"type": "string", "enum": ["ratio", "value", "grade", "exceed", "empty", "change", "stacks"]},
+                "agg": {"type": "string"}, "by": {}, "items": {"type": "array"}, "sort": {"type": "string", "enum": ["high", "low"]}},
     "last_ok": {"view": {"type": "string", "enum": ["last", "first"], "description": "last 마지막 정상 수신(기본), first 자료가 언제부터 있나."}},
     "value": {"measure": {"type": "string", "enum": ["last", "mean", "max", "min", "median", "stddev", "ratio", "peak_time"], "description": "last 최신 값, mean 평균, max 최댓값, min 최솟값, median 중앙값, stddev 표준편차, ratio 기준 대비 %, peak_time 가장 높았던 시각. 지금이 아닌 기간(어제·오늘·이번 달 등)을 말하고 집계를 말하지 않았으면 mean을 넣는다."}},
     "rank": {"measure": {"type": "string", "enum": ["max", "mean", "min"], "description": "순위를 매길 집계. max 최댓값, mean 평균, min 최솟값."},
@@ -151,7 +154,7 @@ TOOL_DOCS: dict[str, str] = {
 _REQUIRED: dict[str, list[str]] = {name: (["scope"] if h.want and "scope" not in DEFAULTS.get(name, {}) else []) for name, h in HANDLERS.items()}
 _REQUIRED["find"] = ["query"]
 
-LLM_ONLY_ARGS = {"target"}  # 시스템이 넣는 칸. LLM에게 보이지 않는다
+LLM_ONLY_ARGS = {"target", "ids"}  # 시스템이 넣는 칸. LLM에게 보이지 않는다
 
 # 이어 보기(then): 목록 도구의 결과에서 N번째 굴뚝을 골라 굴뚝 하나 도구로 이어서 본다('제일 높은 곳의 추이').
 # 모델 호출을 늘리지 않으려고 모델은 첫 응답에 then 칸만 채우고, 행을 고르고 대상을 넘기는 일은 코드가 한다(chat._run_then).
@@ -297,7 +300,7 @@ def tool_schema(tool: str) -> dict[str, Any] | None:
     h = CARD_ONLY.get(tool)
     if h is None:
         return None
-    props = {a: dict(ARG_SPECS.get(a) or {}) for a in h.args if a != "target"}
+    props = {a: dict(_ARG_OVERRIDES.get(tool, {}).get(a) or ARG_SPECS.get(a) or {}) for a in h.args if a not in LLM_ONLY_ARGS}
     if "scope" in props and (tool in _SCOPES_BY_TOOL or h.want in _SCOPES_BY_WANT):
         props["scope"]["enum"] = _SCOPES_BY_TOOL.get(tool) or _SCOPES_BY_WANT[h.want]
     if tool in FILTERABLE:

@@ -68,3 +68,8 @@ def test_render_writes_something_for_every_shape(pgdb):
         text = render(data(pgdb, **args))
         assert len(text.splitlines()) >= 2, (args, text)  # 제목 + 한 줄 이상
     assert "가장 높은 곳은 경기도(기준 대비 지금 92.0%, 가나에너지(주) 굴뚝 2)" in render(data(pgdb, items=["nox"], metric="ratio", agg="latest", by="sido", period="latest"))
+
+
+def test_at_least_filters_on_the_aggregated_value(pgdb):
+    r = data(pgdb, items=["nox"], metric="ratio", agg="latest", by="stack", period="latest", at_least=50)
+    assert {x["g0"] for x in r.rows} == {"가나에너지(주) 굴뚝 2", "다라화학㈜ 굴뚝 1"}  # 92%·60%만(40%·20% 제외)

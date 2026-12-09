@@ -41,7 +41,7 @@ from app.tools.core import (
     stack_key_of,
 )
 
-SCOPE_KEYS = {"scope", "target", "name", "region"}
+SCOPE_KEYS = {"scope", "target", "name", "region", "ids"}  # ids: 앞 단계 결과의 사업장·굴뚝(코드가 넣는다, 12-09)
 
 
 @dataclass
@@ -106,6 +106,12 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
     """want: stack(굴뚝 하나가 꼭 필요) | site(사업장 하나) | any(전국·지역·즐겨찾기 포함)"""
     kind = str(args.get("scope") or "")
     db = ctx.db
+    ids = args.get("ids")
+    if isinstance(ids, dict) and (ids.get("sites") or ids.get("stacks")):  # 앞 단계 결과 전체를 대상으로(12-09: 모아서 → 다음 도구)
+        label = str(ids.get("label") or "앞 결과")
+        if ids.get("sites"):
+            return Scope("sites", label, site_ids=[str(x) for x in ids["sites"]])
+        return Scope("stacks", label, stack_keys=[str(x) for x in ids["stacks"]])
     target = args.get("target")
     if kind in ("stack_selected", "stack_named", "site_selected", "site_named", "") and target:
         # 화면이 고른 대상, 또는 카드로 후보 중 하나를 고른 뒤 다시 보낸 대상(식별자)

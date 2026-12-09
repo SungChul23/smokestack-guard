@@ -85,6 +85,10 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     dims_sql = [(_bucket(grain) if b == "time" else DIMS[b][0]) for b in by]
     heads = [(f"추이({grain_label})" if b == "time" else DIMS[b][1]) for b in by]
     gsel = ", ".join(f"{d} AS g{i}" for i, d in enumerate(dims_sql))
+    if "site" in by:  # 숨은 칸: 다음 단계가 이 결과 전체를 대상으로 쓸 수 있게(12-09)
+        gsel += ", min(st.site_id) AS site_id"
+    if "stack" in by:
+        gsel += ", min(st.stack_key) AS stack_key"
     gby = ", ".join(f"g{i}" for i in range(len(dims_sql)))
     base = f"""
         WITH st AS (SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu
@@ -100,23 +104,24 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     sel_val, extra_ctes, src = got[0], got[1], got[2]
     cte_args = list(got[3]) if len(got) > 3 else []
     having, hargs = [], []
-    if at_least is not None and metric in ("ratio", "value", "change"):
+    if at_least is not None and metric in ("ratio", "value", "change", "stacks", "exceed", "empty"):
         having.append("v >= %s")
         hargs.append(float(at_least))
     if grade and metric in ("ratio",) and agg in ("latest", "max", "mean"):
         low = GRADE_LOW[grade]
         having.append("v >= %s" if or_above else "v >= %s AND v < %s")
         hargs += [low] if or_above else [low, _next_low(grade)]
+    if metric == "exceed" and at_least is None:  # '초과가 있던 곳'은 초과가 있는 묶음만(0인 묶음은 목록·다음 단계 대상이 아니다)
+        having.append("v > 0")
     order = "v DESC NULLS LAST" if sort != "low" else "v ASC NULLS LAST"
     limit = MAX_ROWS if agg != "series" else 2000
     gcols = (gsel + ", ") if gsel else ""
     group = f"GROUP BY {gby}" if gby else ""
     sql = f"""{base}{extra_ctes}
-        SELECT {gcols}{sel_val} FROM {src}
-        {group}
-        {"HAVING " + " AND ".join(having) if having else ""}
+        SELECT * FROM (SELECT {gcols}{sel_val} FROM {src} {group}) q
+        {"WHERE " + " AND ".join(having) if having else ""}
         ORDER BY {(gby + ", ") if agg == "series" and gby else ""}{order}
-        LIMIT {limit}"""
+        LIMIT {limit}"""  # 집계 값(v)으로 거르려면 한 겹 감싼다(HAVING은 별칭을 못 쓴다)
     rows = db.query(sql, [*args, *cte_args, *hargs])
     total = db.query(f"""{base} SELECT count(*) FILTER (WHERE {_VALID}) AS n_ok, count(*) FILTER (WHERE NOT {_VALID}) AS n_bad, count(DISTINCT m.stack_key) AS n_stacks FROM m""", args)[0]
     if agg == "series":
@@ -127,7 +132,9 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     for r in rows:
         row = {f"g{i}": (ITEM_LABEL.get(r[f"g{i}"], r[f"g{i}"]) if by[i] == "pollutant" else r[f"g{i}"]) for i in range(len(by))}
         row["v"] = None if r["v"] is None else (round(float(r["v"]), 2) if not isinstance(r["v"], datetime) else r["v"])
-        for k in ("who", "n"):
+        if isinstance(row["v"], float) and row["v"].is_integer() and vunit in (None, "칸"):  # 개수·칸 수는 정수로
+            row["v"] = int(row["v"])
+        for k in ("who", "n", "site_id", "stack_key"):
             if k in r:
                 row[k] = r[k]
         if metric in ("ratio",) and agg in ("latest", "max", "mean") and row["v"] is not None:
@@ -253,7 +260,7 @@ def _grades(db: Db, base: str, args: list, by: list[str], dims_sql: list[str], h
             as_of: datetime | None, grade: str | None, or_above: bool) -> ToolResult:
     """단계: 굴뚝·물질마다 지금(기간 안 가장 최근 정상 값)의 단계 → 묶음별 단계 수, 또는 그 단계(이상) 굴뚝 목록."""
     rows = db.query(f"""{base}, lt AS (SELECT DISTINCT ON (m.stack_key, m.item) m.* FROM m WHERE {_VALID} ORDER BY m.stack_key, m.item, m.measured_at DESC)
-        SELECT {", ".join(f"{d} AS g{i}" for i, d in enumerate(dims_sql)) + ", " if dims_sql else ""}st.display_name || ' 굴뚝 ' || st.stack_code AS who, m.item, m.ratio_pct, m.measured_at
+        SELECT {", ".join(f"{d} AS g{i}" for i, d in enumerate(dims_sql)) + ", " if dims_sql else ""}st.display_name || ' 굴뚝 ' || st.stack_code AS who, m.stack_key, st.site_id, m.item, m.ratio_pct, m.measured_at
         FROM lt m JOIN st ON st.stack_key = m.stack_key""", args)
     names = [g[0] for g in sorted(GRADES, key=lambda g: g[1])]
     low = GRADE_LOW[grade] if grade else None
@@ -266,7 +273,8 @@ def _grades(db: Db, base: str, args: list, by: list[str], dims_sql: list[str], h
     if not by or by == ["pollutant"]:  # 목록: 그 단계(이상)인 굴뚝
         hits = sorted((r for r in rows if r["ratio_pct"] is not None and keep(float(r["ratio_pct"])) and (grade or float(r["ratio_pct"]) >= GRADE_LOW["주의"])),
                       key=lambda r: -float(r["ratio_pct"]))
-        out = [{"who": r["who"], "item": ITEM_LABEL[r["item"]], "v": round(float(r["ratio_pct"]), 1), "grade": grade_of(float(r["ratio_pct"])), "at": r["measured_at"]} for r in hits[:MAX_ROWS]]
+        out = [{"who": r["who"], "item": ITEM_LABEL[r["item"]], "v": round(float(r["ratio_pct"]), 1), "grade": grade_of(float(r["ratio_pct"])), "at": r["measured_at"],
+                "stack_key": r["stack_key"], "site_id": r["site_id"]} for r in hits[:MAX_ROWS]]
         counts = {n: sum(1 for r in rows if r["ratio_pct"] is not None and grade_of(float(r["ratio_pct"])) == n) for n in ("정상", *names)}
         cols = [col("who", "굴뚝"), col("item", "물질"), col("v", "지금 기준 대비", "%"), col("grade", "단계"), col("at", "측정 시각")]
         label = f"{grade}{' 이상' if or_above else ''}" if grade else "주의 이상"

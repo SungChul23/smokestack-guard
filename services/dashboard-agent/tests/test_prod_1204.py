@@ -580,8 +580,9 @@ def test_one_bad_call_among_independent_ones_keeps_the_good_answer(pgdb):
 
     bd = FakeBedrock(use(("attention", ATT), ("rank", {"scope": "national", "measure": "loudest"})))
     out = run1(pgdb, bd, "어제 초과한 곳이랑 시끄러운 순위")
-    assert out["status"] == "ok" and len(out["results"]) == 1 and PART_FAIL in out["text"] and len(bd.calls) == 1
-    assert out["text"].rstrip().endswith(PART_FAIL)  # 사과 줄은 답 뒤(어제 답이라 기준 시각 줄은 없다, 12-07)
+    # 12-09: 못 한 질문은 번호와 이유로(예전 '일부 질문을 처리하지 못했습니다' 한 줄 대신)
+    assert out["status"] == "partial" and len(out["results"]) == 1 and PART_FAIL not in out["text"] and len(bd.calls) == 1
+    assert out["text"].startswith("① ") and "② 못 했습니다: 도구 칸이 맞지 않아" in out["text"] and "loudest" in out["text"]
 
 
 def test_part_note_goes_before_the_footer(pgdb):
@@ -591,7 +592,7 @@ def test_part_note_goes_before_the_footer(pgdb):
 
     bd = FakeBedrock(use(("attention", {**ATT, "period": "today"}), ("rank", {"scope": "national", "measure": "loudest"})))
     out = run1(pgdb, bd, "오늘 초과한 곳이랑 시끄러운 순위")
-    assert out["text"].index(PART_FAIL) < out["text"].index("측정분 기준")  # 사과 줄은 답 뒤, 기준 시각 줄 앞
+    assert PART_FAIL and out["text"].index("② 못 했습니다") < out["text"].index("측정분 기준")  # 못 한 부분은 답 뒤, 기준 시각 줄은 맨 끝 한 번(12-09)
 
 
 def test_cannot_next_to_a_real_call_becomes_a_short_part_apology(pgdb):
@@ -600,7 +601,7 @@ def test_cannot_next_to_a_real_call_becomes_a_short_part_apology(pgdb):
     from tests.test_chat import run as run1
 
     out = run1(pgdb, FakeBedrock(use(("attention", ATT), ("cannot", {"why": "sum"}))), "어제 초과한 곳이랑 농도 합계")
-    assert out["status"] == "ok" and len(out["results"]) == 1 and "일부 질문: " + CANNOT_TEXT["sum"] in out["text"]
+    assert out["status"] == "partial" and len(out["results"]) == 1 and "② 못 했습니다: " + CANNOT_TEXT["sum"] in out["text"]  # 12-09: 번호와 이유
 
 
 def test_a_failed_agent_beside_an_answering_one_is_a_short_part_apology(pgdb, orch_on):

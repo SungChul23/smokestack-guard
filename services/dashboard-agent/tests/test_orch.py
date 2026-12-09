@@ -119,7 +119,7 @@ def test_data_question_goes_to_data_agent_with_one_small_tool(pgdb, orch_on):
     bd = OrchBedrock(data=[[q("limit_status", condition="exceed", period="yesterday")]])
     out = run(pgdb, bd, "어제 NOx 초과한 곳")
     who, kw = next(c for c in bd.calls if c[0] != "route")  # 12-08: 분야는 Supervisor 모델이 정한다
-    assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["data", "why", "info", "again", "request_form", "cannot", "last_basis", "explain", "pass"]  # 12-09: 측정 자료는 data 하나(칸 → 내부 조회는 semantic.py)
+    assert who == "data" and [t["toolSpec"]["name"] for t in kw["toolConfig"]["tools"] if "toolSpec" in t] == ["data", "why", "info", "report", "again", "request_form", "cannot", "last_basis", "explain", "pass"]  # 12-09: 측정 자료는 data 하나(칸 → 내부 조회는 semantic.py)
     assert out["status"] == "ok" and "하루에 기준을 넘은 굴뚝은 1곳(사업장 1곳)입니다" in out["text"]
     assert out["plan"]["card"] == "limit_status" and out["orch"] == {"domains": ["data"], "by": "model", "passed": False, "steps": 1}
     assert [c.get("stage") for c in out["_ledger"]["calls"] if c.get("purpose") == "tool_choice"] == ["route", "data"]

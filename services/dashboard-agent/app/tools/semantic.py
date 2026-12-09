@@ -128,8 +128,8 @@ def resolve_data(a: dict) -> tuple[str, dict]:
             return "surge", {**base, **({"hours": a["hours"]} if a.get("hours") else {})}
         return comp()
     if metric == "stacks":
-        if by in ("sido", "sigungu", "site", "status"):
-            return "signal", {**base, "group_by": by}
+        if by in ("sido", "sigungu", "site", "status"):  # '굴뚝 N개 이상 사업장'은 at_least → min_stacks
+            return "signal", {**base, "group_by": by, **({"min_stacks": int(a["at_least"])} if a.get("at_least") and by == "site" else {})}
         return comp(agg="count")
     raise Unsupported(f"모르는 지표입니다: {metric}")
 

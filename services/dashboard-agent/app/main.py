@@ -351,6 +351,30 @@ def _model_id() -> str:
     return "local-bridge" if os.environ.get("AGENT_LOCAL_BRIDGE_DIR") else (os.environ.get("AGENT_MODEL_ID") or "global.anthropic.claude-haiku-4-5-20251001-v1:0")
 
 
+class ContinueRequest(BaseModel):
+    """번호 폼을 채운 뒤 이어 실행(12-09, app/parts.py): 폼마다 카드 계획, 그 폼을 기다리던 단계(질문 답의 pending 그대로)."""
+
+    filled: list[dict] = []  # [{part, plan: {card, args}}]
+    pending: list[dict] = []  # [{part, tool, args, from_part}]
+
+
+@app.post("/agent/continue")
+def continue_parts(req: ContinueRequest, user: CurrentUser, conn: Annotated[object, Depends(get_conn)], docs: Annotated[object, Depends(get_docs)]) -> dict:
+    """모델을 부르지 않는다: 폼 계획은 카드 실행과 같은 검사(card_runner), 기다리던 단계는 도구 실행(plan_call)."""
+    from app.guardrail import get_guardrail
+    from app.parts import continue_parts as cont
+    from app.tools.card_runner import run_card as run
+    from app.tools.core import PsycopgDb
+    from app.tools.plan_call import TOOLS, Ctx, run_tool
+    from app.tools.render import render
+
+    db = PsycopgDb(conn)
+    ctx = Ctx(db, _now_kst(), _favorites(db, user))
+    pending = [w for w in req.pending if str(w.get("tool")) in TOOLS][:10]  # 화면이 보낸 단계: 아는 도구만, 몇 개까지만(검사는 run_tool이 한다)
+    return cont(req.filled[:10], pending, run_plan=lambda plan: run(plan, ctx=lambda: ctx, docs=docs, guardrail=get_guardrail)[0],
+                run_tool=lambda tool, args: run_tool(tool, args, ctx), render_fn=render)
+
+
 @app.post("/agent/report/ai")
 def report_ai(req: ReportAiRequest, user: CurrentUser, conn: Annotated[object, Depends(get_conn)], bedrock: Annotated[object, Depends(get_bedrock)]) -> dict:
     """PDF 'AI 요약' 상자(spec 322). 10초 안에 숫자 확인을 통과한 요약만 status=ok, 아니면 failed(PDF는 한 줄 상자). 예측은 판정 표에서."""

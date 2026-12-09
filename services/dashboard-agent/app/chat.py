@@ -539,6 +539,9 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     messages: list[dict[str, Any]] = [{"role": "user", "content": [{"text": ctx_text + f"\n\n[질문] {g.text}"}]}]
     ctx = Ctx(db, now, favorites, recent=list(dict.fromkeys(str(t).split(":", 1)[0] for _r, t, _l in targets.refs(db, _turns(inp), inp.prev_target, inp.shown_targets))))  # 이 대화에 나온 사업장(이름 후보 고르기, 12-06 결정 (가))
     done: dict[str, ToolResult] = {}
+    from app.parts import Parts, num, result_ids
+
+    pp = Parts()  # 여러 질문을 번호로(12-09): 번호별 답함·물어봄·못 함, 앞 단계 결과 → 다음 단계 대상
     no_poll: set[int] = set()  # 모델이 물질을 정하지 않은 결과(꼬리 질문으로 SOx를 준다)
     part_notes: list[str] = []  # 따로인 부분의 실패(된 부분은 답하고 이 줄을 붙인다)
     chain_failed = False  # 연계(이어 보기)가 끊겼다
@@ -574,6 +577,11 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         model_calls += 1
         parts = resp["output"]["message"]["content"]
         calls = [{"tool": p["toolUse"]["name"], "args": p["toolUse"].get("input") or {}, "id": p["toolUse"]["toolUseId"]} for p in parts if "toolUse" in p]
+        pp.take(calls)
+        for c in calls:
+            if c["tool"] == "cannot" and pp.part_of(c["id"]):
+                ca = c["args"]
+                pp.fail(pp.part_of(c["id"]), str(ca.get("detail") or CANNOT_TEXT.get(str(ca.get("why") or "unclear"), CANNOT_TEXT["unclear"])))
         text = " ".join(p["text"] for p in parts if "text" in p).strip()
         cannot = next((c for c in calls if c["tool"] == "cannot"), None)
         basis_called = any(c["tool"] == "last_basis" for c in calls) or (orch is not None and orch.wants_basis)
@@ -631,6 +639,9 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         problems = _probs(public, text) if not calls else [p for c in bad for p in _probs([{"tool": c["tool"], "args": c["args"]}], "")]
         if problems and len(bad) < len(calls):  # 따로인 부분 중 일부만 틀림: 그 호출만 빼고 나머지는 답한다(12-06)
             tr.add("code", "호출 검사", "문제: " + " / ".join(problems)[:300] + " → 그 호출만 빼고 나머지 실행(모델 다시 안 부름)")
+            for c in bad:
+                if pp.part_of(c["id"]):
+                    pp.fail(pp.part_of(c["id"]), "도구 칸이 맞지 않아 조회하지 못했습니다(" + "; ".join(_probs([{"tool": c["tool"], "args": c["args"]}], ""))[:120] + ")")
             calls = [c for c in calls if c not in bad]
             public = [{"tool": c["tool"], "args": c["args"]} for c in calls]
             part_notes.append(PART_FAIL)
@@ -650,7 +661,24 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         tool_msgs: list[dict[str, Any]] = []
         batch: list[ToolResult] = []  # 이번 차례에 실행한 결과
         stop = False
-        for c in calls:
+        for step, c in enumerate(calls, 1):
+            part = pp.part_of(c["id"])
+            pp.step_part[step] = part
+            src_step = pp.from_of(c["id"])
+            if src_step:  # 앞 단계 결과 전체를 대상으로(12-09)
+                st_, src = pp.source(src_step)
+                if st_ == "asked":  # 앞 단계가 폼을 기다린다: 이 단계는 폼 값이 오면 이어 한다
+                    pp.wait(part, pp.step_part.get(src_step))
+                    pp.pending.append({"part": part, "tool": c["tool"], "args": c["args"], "from_part": pp.step_part.get(src_step)})
+                    tr.add("code", "단계 연결", f"{c['tool']}: 앞 단계({src_step})가 폼을 기다려 남겨 둠")
+                    continue
+                ids = result_ids(src, "앞 단계") if (src is not None and src.status == "ok") else None
+                if not ids:
+                    pp.fail(part, "앞 단계 결과에 이어 쓸 사업장·굴뚝이 없어 이어서 하지 못했습니다." if src is not None else "앞 단계가 실행되지 않아 이어서 하지 못했습니다.")
+                    tr.add("code", "단계 연결", f"{c['tool']}: 앞 단계({src_step}) 결과가 없어 건너뜀")
+                    continue
+                c = {**c, "args": {**{k: v for k, v in c["args"].items() if k not in ("scope", "name", "region", "target")}, "ids": ids}}
+                tr.add("code", "단계 연결", f"{c['tool']}: 앞 단계({src_step}) 결과 {ids['label']}을(를) 대상으로")
             key = json.dumps([c["tool"], c["args"]], sort_keys=True, ensure_ascii=False)
             if key in done:
                 tool_msgs.append({"toolResult": {"toolUseId": c["id"], "content": [{"text": "같은 호출을 이미 했습니다."}], "status": "error"}})
@@ -663,9 +691,21 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
                 break
             tool_calls += 1
             res = _run_tool(c["tool"], c["args"], inp, ctx, tr, out, docs=docs, guardrail=guardrail, question=g.text)
+            if res is None and part:  # 번호 질문: 이 부분만 폼으로 묻고 나머지 부분은 계속(12-09). 질문이 하나뿐이면 예전처럼 이 폼이 답
+                pp.ask(part, dict(out["form"] or {}))
+                pp.step_res[step] = None
+                continue
             if res is None:  # 폼으로 받는다 — 더 부르지 않고 끝낸다
                 stop = True
                 break
+            pp.step_res[step] = res
+            if part and res.status == "needs_input" and res.needs:
+                np_ = getattr(res, "_plan", None)
+                pp.ask(part, {"pick": {"plan": _pick_plan(_to_plan(np_["tool"], np_["args"]) if np_ else _to_plan(c["tool"], c["args"])), "message": res.needs["message"], "options": res.needs["options"]}})
+            elif part and res.status in ("error", "unsupported"):
+                pp.fail(part, " ".join(res.notices) or "처리하지 못했습니다.")
+            else:
+                pp.ok(part, res)
             done[key] = res
             batch.append(res)
             out["results"].append(res.to_dict())
@@ -726,9 +766,24 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
         out["orch"] = orch.evidence()  # 기록: 분야·분류 방식·넘기기(evidence.orch, 다음 턴의 직전 분야)
     texts = list(dict.fromkeys(render(r) for r in done.values()))  # 같은 문장(같은 오류 등)은 한 번만
     needs = next((r for r in done.values() if r.status == "needs_input" and r.needs), None)
+    if pp.active():  # 번호 답(12-09): ①②… 순서로 답함·물어봄(번호 폼)·못 함(이유)
+        texts, pforms, psum = pp.render(render)
+        out["parts"] = psum
+        needs, out["form"] = None, None
+        if pforms:
+            out["forms"] = pforms
+        if pp.pending:
+            out["pending"] = pp.pending
+        part_notes[:] = [n for n in part_notes if n != PART_FAIL and not n.startswith("일부 질문")]  # 번호 답이 부분마다 말한다
+        tr.add("code", "번호 답", ", ".join(f"{num(x['part'])} {x['status']}" for x in psum))
     if model_down:
         out["model_down"] = model_down  # 활동 로그 error 칸·화면 안내용
-    if out["form"]:
+    if out.get("parts"):
+        st_all = {x["status"] for x in out["parts"]}
+        out["status"] = "form" if out.get("forms") else ("refused" if st_all == {"failed"} else ("partial" if "failed" in st_all or "waiting" in st_all else "ok"))
+        if out["status"] == "refused":
+            done = {}
+    elif out["form"]:
         out["status"] = "form"
         texts = [out["form"]["message"], *texts]
     elif needs:
@@ -829,7 +884,7 @@ def _write_answer(code_text: str, question: str, done: dict, part_notes: list[st
     from app import answer_writer
 
     results = list(done.values())
-    if not (results and answer_writer.enabled() and out["status"] in ("ok", "partial") and not out.get("form") and not out.get("pick") and answer_writer.wants(results)):
+    if not (results and answer_writer.enabled() and out["status"] in ("ok", "partial") and not out.get("form") and not out.get("pick") and not out.get("parts") and answer_writer.wants(results)):
         return code_text
     try:
         w = answer_writer.write(bedrock, answer_writer.model_for(model_id), question, results)
