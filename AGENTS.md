@@ -85,7 +85,7 @@ services/
 ├── tms-silver/           # Silver Glue 진입 스크립트 + 계약 검사 Lambda + 일괄 실행 명령 (TW CEMS, K-TMS)
 ├── agent-guard/          # 가드레일 응답 해석 규칙(guard_result, 에이전트도 같은 규칙) + 시험 문장·시험 도구 (A, 017)
 ├── dashboard-{api,agent}/  # 대시보드 API·에이전트 서버 (D). API 중 AI 예측 `app/forecasts.py`는 A(021). 화면은 별도 저장소 SungChul23/smokestack-guard-web-v3(#94, 12-07 v2에서 옮김)
-├── dashboard-load/       # 관측 RDS 적재 Lambda + DB 마이그레이션 SQL + 사람 명령(migrate·load-ref·backfill) (A, 012)
+├── dashboard-load/       # 관측 RDS 적재 Lambda + DB 마이그레이션 SQL + 사람 명령(migrate·load-ref·backfill) (A, 012). 관측 물질 7개(023)
 ├── tms-inference/        # 추론 흐름 Lambda 5개(확인·피처·호출·판정·저장) + 판정 규칙 rules.json(내용은 E). 피처는 012 읽기 + C 규칙 그대로, 추론 로직(inference.py)은 E (A, 019)
 ├── log-search/           # 로그 라우터 Lambda + OpenSearch 설정 정의·스크립트 + Dashboards 저장 객체 (A, 014)
 ├── ops-collect/          # 현황판 요약 수집 Lambda: 수집 누락률·Silver/계약 실행 기록·에이전트 활동·비용 → 한 줄 JSON (A, 020)

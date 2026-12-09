@@ -22,18 +22,18 @@ description: "Task list — 대시보드에 NOx·SOx 외 물질 5종 보여 주�
 
 - [X] T001 RDS 측정 기준선(quickstart §1)을 research R7에 기록한다. 12-09 완료: 관측 1.93GB, 전국 하루 55ms, 남은 공간 11.5GB.
 - [X] T002 RDS 자동 확장 상한 50 → 100GB, `infra/stacks/tms-database/main.tf`(커밋 ea7da86). `terraform fmt` 확인을 마쳤다.
-- [ ] T003 기존 시험 기준선을 아래 Notes에 기록한다: `services/dashboard-api`와 `services/dashboard-load`의 전체 통과 수.
+- [X] T003 기존 시험 기준선을 아래 Notes에 기록한다: `services/dashboard-api`와 `services/dashboard-load`의 전체 통과 수.
 
 ---
 
 ## Phase 2: Foundational (물질 목록 한 곳의 약속)
 
-- [ ] T004 `services/dashboard-api/app/dashboard.py`의 물질 상수를 둘로 나눈다.
+- [X] T004 `services/dashboard-api/app/dashboard.py`의 물질 상수를 둘로 나눈다.
   - `ITEMS: tuple[str, ...] = ("nox", "sox")`: 이름과 뜻(주 물질, 전국·판정용)을 그대로 둬서 `build_day` 기본값, `/api/decisions`가 바뀌지 않게 한다.
   - `ALL_ITEMS: tuple[str, ...] = ("nox", "sox", "tsp", "hcl", "co", "nh3", "hf")`: data-model §1 순서.
   - 위 주석의 "물질이 늘면…" 문단을 spec 023을 가리키게 고친다.
-- [ ] T005 [P] `services/dashboard-load/load.py`의 `ITEMS`를 `("nox", "sox", "tsp", "hcl", "co", "nh3", "hf")`로 바꾼다. 모듈 설명 "(3) NOx·SOx만 남기는 것"을 "(3) 대시보드 물질 7개만 남기는 것(spec 023)"으로 고친다.
-- [ ] T006 [P] 시험 `services/dashboard-load/tests/test_load.py`(없으면 기존 load 시험 파일)에 두 가지를 추가한다.
+- [X] T005 [P] `services/dashboard-load/load.py`의 `ITEMS`를 `("nox", "sox", "tsp", "hcl", "co", "nh3", "hf")`로 바꾼다. 모듈 설명 "(3) NOx·SOx만 남기는 것"을 "(3) 대시보드 물질 7개만 남기는 것(spec 023)"으로 고친다.
+- [X] T006 [P] 시험 `services/dashboard-load/tests/test_load.py`(없으면 기존 load 시험 파일)에 두 가지를 추가한다.
   - `load.ITEMS`가 `smokestack_guard.silver.ktms.ITEMS`와 같은 집합·순서인지
   - `dashboard-api`의 `ALL_ITEMS`와 같은 값인지. 문자열 상수 비교로 하고, API 패키지를 import하지 않는다.
 
@@ -47,14 +47,14 @@ description: "Task list — 대시보드에 NOx·SOx 외 물질 5종 보여 주�
 
 **Independent Test**: `/api/day` 응답이 바꾸기 전과 같다. SQL에 물질 조건이 있다.
 
-- [ ] T007 [US2] 시험 `services/dashboard-api/tests/test_dashboard.py`를 추가한다.
+- [X] T007 [US2] 시험 `services/dashboard-api/tests/test_dashboard.py`를 추가한다.
   - `/api/day`가 실행하는 관측 SQL에 `item = ANY(` 조건이 있고, 인자로 `['nox','sox']`를 넘기는지 확인한다(가짜 연결이 받은 SQL·인자 검사).
   - 가짜 행에 `tsp` 행이 섞여 있어도 응답 `stacks` 안에 `tsp` 키가 없어야 한다.
-- [ ] T008 [US2] `dashboard.py`를 수정한다.
+- [X] T008 [US2] `dashboard.py`를 수정한다.
   - `DAY_SQL`의 WHERE에 `AND m.item = ANY(%s)`를 더한다.
   - `day()`에서 `_rows(conn, DAY_SQL, (latest - STEP * SLOTS, latest, list(ITEMS)))`로 넘긴다.
   - 응답 모양은 바꾸지 않는다.
-- [ ] T009 [US2] T007 시험과 기존 `test_dashboard.py` 전체가 통과하는지 확인한다.
+- [X] T009 [US2] T007 시험과 기존 `test_dashboard.py` 전체가 통과하는지 확인한다.
 
 **Checkpoint**: 적재를 넓혀도 관제 화면의 질의와 응답이 같다.
 
@@ -68,12 +68,12 @@ description: "Task list — 대시보드에 NOx·SOx 외 물질 5종 보여 주�
 
 ### 시험 (먼저)
 
-- [ ] T010 [P] [US1] `services/dashboard-api/tests/test_dashboard.py`에 순수 함수 `parse_items(raw: str | None) -> tuple[str, ...]` 시험을 추가한다.
+- [X] T010 [P] [US1] `services/dashboard-api/tests/test_dashboard.py`에 순수 함수 `parse_items(raw: str | None) -> tuple[str, ...]` 시험을 추가한다.
   - `None` → `("nox","sox")`
   - `"hcl,tsp"` → `("tsp","hcl")`: 고정 순서로 정렬
   - `"tsp,tsp"` → `("tsp",)`
   - `""`, `"pm10"`, `"tsp,pm10"` → `HTTPException` 400, `detail.code == "bad_item"`
-- [ ] T011 [P] [US1] `/api/series` 라우트 시험을 추가한다(기존 가짜 연결 방식).
+- [X] T011 [P] [US1] `/api/series` 라우트 시험을 추가한다(기존 가짜 연결 방식).
   1. `items` 없음 → 관측 SQL 인자에 `['nox','sox']`가 들어가고, 응답에 `nox`·`sox` 칸과 `measured_items`가 있다.
   2. `items=tsp,hcl` → 인자 `['tsp','hcl']`, 응답에 `tsp`·`tspLimit`·`hcl`·`hclLimit`만 있고 `nox`가 없다.
   3. 고른 물질 행이 없으면 404 `no_data`. 지금과 같다.
@@ -82,12 +82,12 @@ description: "Task list — 대시보드에 NOx·SOx 외 물질 5종 보여 주�
 
 ### 구현
 
-- [ ] T012 [US1] `dashboard.py`에 `parse_items`를 추가한다.
+- [X] T012 [US1] `dashboard.py`에 `parse_items`를 추가한다.
   - 쉼표로 나누고 공백을 없앤 뒤 중복을 제거한다.
   - 하나라도 `ALL_ITEMS` 밖이거나 비면 `HTTPException(400, {"code": "bad_item", "message": f"모르는 물질: {…}"})`를 낸다.
   - `ALL_ITEMS` 순서로 정렬한 튜플을 돌려준다.
-- [ ] T013 [US1] `dashboard.py`의 `SERIES_SQL` WHERE에 `AND m.item = ANY(%s)`를 더한다. 기본 키 `(stack_key, item, measured_at)` 앞 두 칼럼을 쓴다(research R3).
-- [ ] T014 [US1] `dashboard.py`에 `MEASURED_ITEMS_SQL`을 추가한다. 물질마다 기본 키로 한 행만 확인한다(research R4).
+- [X] T013 [US1] `dashboard.py`의 `SERIES_SQL` WHERE에 `AND m.item = ANY(%s)`를 더한다. 기본 키 `(stack_key, item, measured_at)` 앞 두 칼럼을 쓴다(research R3).
+- [X] T014 [US1] `dashboard.py`에 `MEASURED_ITEMS_SQL`을 추가한다. 물질마다 기본 키로 한 행만 확인한다(research R4).
 
   ```sql
   SELECT it.item FROM unnest(%s::text[]) AS it(item)
@@ -97,13 +97,13 @@ description: "Task list — 대시보드에 NOx·SOx 외 물질 5종 보여 주�
   ```
 
   인자는 `(list(ALL_ITEMS), db_key, latest - timedelta(days=30))`이다.
-- [ ] T015 [US1] `dashboard.py`의 `series()` 시그니처를 `series(stack: str, user, conn, items: str | None = None)`으로 바꾼다.
+- [X] T015 [US1] `dashboard.py`의 `series()` 시그니처를 `series(stack: str, user, conn, items: str | None = None)`으로 바꾼다.
   - `chosen = parse_items(items)`
   - 조회: `_rows(conn, SERIES_SQL, (db_key, start, latest, list(chosen)))`
   - 응답: `build_day(latest, rows, keys, count, chosen)`에 `"measured_items"`를 더한다. 정렬된 목록이다.
   - 캐시 이름: `f"series:{stack}:{','.join(chosen)}"`
   - 독스트링에 `items` 인자를 한 줄 적는다.
-- [ ] T016 [US1] T010·T011과 `dashboard-api` 시험 전체가 통과하는지 확인하고, `ruff check`를 돌린다.
+- [X] T016 [US1] T010·T011과 `dashboard-api` 시험 전체가 통과하는지 확인하고, `ruff check`를 돌린다.
 
 **Checkpoint**: API를 배포할 수 있다(quickstart §2). 사람이 배포하고 `/api/day`가 그대로인지 확인한다.
 
@@ -115,7 +115,7 @@ description: "Task list — 대시보드에 NOx·SOx 외 물질 5종 보여 주�
 
 **Independent Test**: 마이그레이션 뒤 `tsp`는 들어가고 `pm10`은 거부된다. backfill한 기간의 물질별 행 수가 Silver와 같다.
 
-- [ ] T017 [P] [US3] `services/dashboard-load/migrations/016_extra_items.sql`을 만든다.
+- [X] T017 [P] [US3] `services/dashboard-load/migrations/016_extra_items.sql`을 만든다.
   - 머리 주석: spec 023, 물질 7개, 기본 키·인덱스는 그대로
   - 본문:
 
@@ -127,14 +127,14 @@ description: "Task list — 대시보드에 NOx·SOx 외 물질 5종 보여 주�
     ```
 
   - 제약 이름은 003의 이름 없는 제약에 PostgreSQL이 붙인 기본 이름이다. 구현 전에 시험 DB에서 `\d obs.measurement_30m`으로 확인한다.
-- [ ] T018 [P] [US3] `services/dashboard-load/tests/test_db.py`에 시험을 추가한다.
+- [X] T018 [P] [US3] `services/dashboard-load/tests/test_db.py`에 시험을 추가한다.
   - 마이그레이션 적용 뒤 `item='tsp'` 행은 upsert되고, `item='pm10'`은 `CheckViolation`(pg8000 예외)이 난다.
   - 기존 `test_migrations_apply_once…`의 파일 수 시험은 자동으로 16+3이 된다.
-- [ ] T019 [US3] `services/dashboard-load/tests/`의 `prepare_rows` 시험을 추가한다.
+- [X] T019 [US3] `services/dashboard-load/tests/`의 `prepare_rows` 시험을 추가한다.
   - Silver 행에 7개 물질과 모르는 물질 `xx`가 섞여 있으면 7개만 남는다.
   - 값이 없는 칸은 value null + 상태 번호로 남는다. 0으로 채우지 않는다.
-- [ ] T020 [US3] 일일 요약 시험을 추가한다. `tsp` 행이 있는 날 `refresh_daily_summaries` 뒤 `obs.daily_stack_summary`에 `item='tsp'` 행이 생기고, `nox` 행의 값이 바뀌지 않는다.
-- [ ] T021 [US3] `services/dashboard-load` 시험 전체를 돌리고 `ruff check`를 돌린다.
+- [X] T020 [US3] 일일 요약 시험을 추가한다. `tsp` 행이 있는 날 `refresh_daily_summaries` 뒤 `obs.daily_stack_summary`에 `item='tsp'` 행이 생기고, `nox` 행의 값이 바뀌지 않는다.
+- [X] T021 [US3] `services/dashboard-load` 시험 전체를 돌리고 `ruff check`를 돌린다.
 - [ ] T022 [US3] (사람) quickstart §3~§5 순서로 진행한다.
   - 마이그레이션 016 → `tms-dashboard-load` plan·apply(코드 해시만 바뀌어야 함)
   - 다음 회차 물질별 행 수 확인
@@ -168,8 +168,8 @@ description: "Task list — 대시보드에 NOx·SOx 외 물질 5종 보여 주�
 
 ## Phase 8: Polish
 
-- [ ] T028 [P] `services/dashboard-api` README 또는 모듈 설명에 `/api/series?items=`와 `measured_items`를 한 줄 적는다.
-- [ ] T029 [P] `AGENTS.md`를 갱신한다. 저장소 구조의 `dashboard-load` 줄에 "관측 7개 물질(023)"을 적는다(필요할 때만, 짧게).
+- [X] T028 [P] `services/dashboard-api` README 또는 모듈 설명에 `/api/series?items=`와 `measured_items`를 한 줄 적는다.
+- [X] T029 [P] `AGENTS.md`를 갱신한다. 저장소 구조의 `dashboard-load` 줄에 "관측 7개 물질(023)"을 적는다(필요할 때만, 짧게).
 - [ ] T030 PR 본문 초안을 쓴다. spec 링크 하나, 배포 순서, D 리뷰 요청(`dashboard.py` 변경 범위 세 가지)을 넣고 `Closes #132`를 붙인다. 생성은 사용자 확인 후다.
 
 ---
@@ -188,4 +188,9 @@ description: "Task list — 대시보드에 NOx·SOx 외 물질 5종 보여 주�
 
 ## Notes
 
-- (T003 기준선 기록 자리)
+- **T003 기준선(12-09)**: `dashboard-api` 74 통과·2 건너뜀, `dashboard-load` 17 통과·30 건너뜀(로컬에 PostgreSQL 없음).
+- **구현 뒤(12-09)**: `dashboard-api` 81 통과·2 건너뜀(+7). `dashboard-load` 51 통과(PostgreSQL 16 컨테이너 `pgvector/pgvector:pg16`, CI와 같음, DB 시험 포함 +4). `ruff check` 둘 다 통과.
+- T006: 물질 목록 시험은 `tests/test_load.py::test_items_match_silver_api_and_migration`(Silver·API·016 세 곳). API 쪽은 `tests/test_dashboard.py::test_all_items_match_silver_order`.
+- T017: 제약 이름 `measurement_30m_item_check`는 시험 DB에서 확인(시험이 이름으로 거부를 확인).
+- T019·T020: `prepare_rows`는 `test_load.py`, 일일 요약은 `test_db.py::test_daily_summary_adds_extra_items_without_changing_nox`.
+- T028: `dashboard.py` 모듈 설명에 `items`·`measured_items` 적음.
