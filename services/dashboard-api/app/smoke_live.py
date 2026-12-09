@@ -1,15 +1,20 @@
-'''
+"""
 - 실시간 연기 분석 시연 라우트
-- 계약: specs/b-collection/105-smoke-live-relay/contracts/live-records.md, streaming-control.md
-    - 작업자가 S3 기록 버킷 smoke-live/에 쓴 파일을 회원에게 그대로 넘김
-    - GET  /status          status/latest.json + paused (지금 - at > 30초, 파일이 없으면 true)
-    - GET  /events?limit=20 최근 이벤트 (가장 최근 run_id 우선, 최신순) + 경보 사진 서명 URL
+- 계약: specs/b-collection/105-smoke-live-relay/contracts/ (기록, 송출 제어, S3 경로)
+    - 작업자가 S3 기록 버킷 smoke-live/<camera>/에 쓴 파일을 회원에게 그대로 넘김 (카메라 3대)
+    - GET  /cameras         카메라 목록 [{id, name}] (설정 순서)
+    - 아래는 모두 camera(카메라 ID)를 받음. 목록에 없으면 404 unknown_camera
+    - GET  /status          status/latest.json + paused (지금 - at > 30초, 파일 없음·틀림도 true)
+    - GET  /events?limit=20 지금 run(status의 run_id)의 이벤트, 최신순 + 경보 사진 서명 URL
     - GET  /series?minutes=5 지금 run의 최근 시계열 (그래프용, 마스크 좌표는 shapes=true일 때만)
-    - POST /viewer          시청 신호 -> control/viewers/<id>.json (작업자가 10초마다 읽음)
-    - GET  /playback-token  IVS 재생 주소 + ES384 토큰 (10분). 토큰은 로그에 남기지 않는다
+    - POST /viewer          시청 신호 -> control/viewers/<id>.json (그 카메라 작업자가 읽음)
+    - GET  /playback-token  그 카메라 채널의 재생 주소 + ES384 토큰 (10분, 로그에 안 남김)
     - 설정은 환경 변수 SMOKE_LIVE_* (없으면 503 not_configured). 비밀키는 SSM에서 처음 한 번 읽는다
-    - 화면이 1~2초마다 부르므로, 목록은 2초 캐시, 파일 본문은 ETag가 같으면 다시 받지 않는다
-'''
+        - SMOKE_LIVE_CAMERAS: JSON {카메라 ID: {"name", "channel_arn", "playback_url"}}
+    - 화면이 상태 2초, 경보·시계열 5초마다 부름 (카메라 3대). 목록은 2초 캐시,
+      파일 본문은 ETag가 같으면 다시 받지 않고, 사진 서명 URL은 5분 동안 같은 값을 돌려준다
+"""
+
 import json
 import os
 import time
@@ -22,107 +27,128 @@ from pydantic import BaseModel
 
 from app.auth import CurrentUser
 
-router = APIRouter(prefix = "/api/smoke-live")
+router = APIRouter(prefix="/api/smoke-live")
 
 REGION = os.environ.get("AWS_REGION", "ap-northeast-2")
 PAUSED_AFTER_S = 30
 TOKEN_TTL_S = 600
 SNAPSHOT_URL_TTL_S = 600
+SNAPSHOT_URL_REUSE_S = 300
 LIST_TTL_S = 2.0
 MAX_BODIES = 500
 
 # --------- 설정, S3, SSM ---------
 
+
 def _now() -> float:
     return time.time()
 
+
 def _setting(*names: str) -> dict:
-    '''
-        환경 변수 묶음. 하나라도 없으면 503
-    '''
+    """
+    환경 변수 묶음. 하나라도 없으면 503
+    """
     values = {n: os.environ.get(n, "") for n in names}
     missing = [n for n, v in values.items() if not v]
     if missing:
         detail = {"code": "not_configured", "message": f"설정이 없음 ({', '.join(missing)})"}
-        raise HTTPException(status_code = 503, detail = detail)
+        raise HTTPException(status_code=503, detail=detail)
     return values
+
 
 CAMERA_FIELDS = ("name", "channel_arn", "playback_url")
 
+
 def _cameras() -> dict[str, dict]:
-    '''
-        SMOKE_LIVE_CAMERAS (JSON) -> (카메라 ID: 설정), 비었거나 모양이 틀리면 503
-    '''
+    """
+    SMOKE_LIVE_CAMERAS (JSON) -> (카메라 ID: 설정), 비었거나 모양이 틀리면 503
+    """
     raw = _setting("SMOKE_LIVE_CAMERAS")["SMOKE_LIVE_CAMERAS"]
     try:
         cams = json.loads(raw)
-        ok = isinstance(cams, dict) and cams and all(
-            isinstance(c, dict) and all(c.get(f) for f in CAMERA_FIELDS) for c in cams.values()
+        ok = (
+            isinstance(cams, dict)
+            and cams
+            and all(
+                isinstance(c, dict) and all(c.get(f) for f in CAMERA_FIELDS) for c in cams.values()
+            )
         )
     except ValueError:
         ok = False
     if not ok:
         detail = {"code": "not_configured", "message": "SMOKE_LIVE_CAMERAS 모양이 틀림"}
-        raise HTTPException(status_code = 503, detail = detail)
+        raise HTTPException(status_code=503, detail=detail)
     return cams
 
+
 def _camera(camera: str) -> dict:
-    '''
-        카메라 하나의 설정. 목록에 없으면 404
-    '''
+    """
+    카메라 하나의 설정. 목록에 없으면 404
+    """
     cams = _cameras()
     if camera not in cams:
         detail = {"code": "unknown_camera", "message": f"모르는 카메라 ({camera})"}
-        raise HTTPException(status_code = 404, detail = detail)
+        raise HTTPException(status_code=404, detail=detail)
     return cams[camera]
 
+
 def _bucket(camera: str) -> tuple[str, str]:
-    '''
-        (버킷, 그 카메라의 접두어 smoke-live/<camera>/). 모르는 카메라면 404
-    '''
+    """
+    (버킷, 그 카메라의 접두어 smoke-live/<camera>/). 모르는 카메라면 404
+    """
     _camera(camera)
     bucket = _setting("SMOKE_LIVE_BUCKET")["SMOKE_LIVE_BUCKET"]
     return bucket, os.environ.get("SMOKE_LIVE_PREFIX", "smoke-live/") + camera + "/"
 
-@lru_cache(maxsize = 1)
+
+@lru_cache(maxsize=1)
 def _s3():
     import boto3
-    return boto3.client("s3", region_name = REGION)
 
-@lru_cache(maxsize = 1)
+    return boto3.client("s3", region_name=REGION)
+
+
+@lru_cache(maxsize=1)
 def _ssm():
     import boto3
-    return boto3.client("ssm", region_name = REGION)
 
-@lru_cache(maxsize = 4)
+    return boto3.client("ssm", region_name=REGION)
+
+
+@lru_cache(maxsize=4)
 def _private_key(param: str) -> str:
-    '''
-        재생 토큰 서명 비밀키. 처음 한 번만 SSM에서 읽고 메모리에 둔다
-    '''
-    return _ssm().get_parameter(Name = param, WithDecryption = True)["Parameter"]["Value"]
+    """
+    재생 토큰 서명 비밀키. 처음 한 번만 SSM에서 읽고 메모리에 둔다
+    """
+    return _ssm().get_parameter(Name=param, WithDecryption=True)["Parameter"]["Value"]
+
 
 def iso(t: float) -> str:
-    '''
-        epoch 초 -> "2026-12-07T01:40:00.120Z
-     '''
+    """
+    epoch 초 -> "2026-12-07T01:40:00.120Z"
+    """
     dt = datetime.fromtimestamp(t, UTC)
     return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
 
+
 def epoch(text: str) -> float:
-    '''
-        "...Z" ISO 문자열 -> epoch 초
-    '''
+    """
+    "...Z" ISO 문자열 -> epoch 초
+    """
     return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
 
 # ---------- S3 읽기 ------------
 
 _lists: dict[str, tuple[float, list[dict]]] = {}
 _bodies: dict[tuple[str, str], bytes] = {}
+_urls: dict[str, tuple[float, str]] = {}
+
 
 def _list(bucket: str, prefix: str) -> list[dict]:
-    '''
-        접두어 아래 파일. LIST_TTL_S초 동안 캐시
-    '''
+    """
+    접두어 아래 파일. LIST_TTL_S초 동안 캐시
+    """
     hit = _lists.get(prefix)
     if hit and hit[0] > _now():
         return hit[1]
@@ -137,28 +163,47 @@ def _list(bucket: str, prefix: str) -> list[dict]:
     _lists[prefix] = (_now() + LIST_TTL_S, out)
     return out
 
+
 def _body(bucket: str, key: str, etag: str) -> bytes:
-    '''
-        파일 본문. 같은 ETag면 다시 받지 않음
-    '''
+    """
+    파일 본문. 같은 ETag면 다시 받지 않음
+    """
     hit = _bodies.get((key, etag))
     if hit is not None:
         return hit
-    data = _s3().get_object(Bucket = bucket, Key = key)["Body"].read()
+    data = _s3().get_object(Bucket=bucket, Key=key)["Body"].read()
     if len(_bodies) >= MAX_BODIES:
         _bodies.clear()
     _bodies[(key, etag)] = data
     return data
 
+
 def _read_json(bucket: str, key: str) -> dict | None:
-    '''
-        작은 파일 하나. 없으면 none
-    '''
+    """
+    작은 파일 하나. 없으면 none
+    """
     s3 = _s3()
     try:
-        return json.loads(s3.get_object(Bucket = bucket, Key = key)["Body"].read())
+        return json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
     except s3.exceptions.NoSuchKey:
         return None
+
+
+def _snapshot_url(bucket: str, key: str) -> str:
+    """
+    경보 사진 서명 URL, 같은 사진은 SNAPSHOT_URL_REUSE_S초 동안 같은 URL을 돌려줌
+    """
+    hit = _urls.get(key)
+    if hit and hit[0] > _now():
+        return hit[1]
+    url = _s3().generate_presigned_url(
+        "get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=SNAPSHOT_URL_TTL_S
+    )
+    if len(_urls) >= MAX_BODIES:
+        _urls.clear()
+    _urls[key] = (_now() + SNAPSHOT_URL_REUSE_S, url)
+    return url
+
 
 # --------- 순수 함수 -----------
 def event_order(key: str) -> tuple[str, int]:
@@ -169,15 +214,25 @@ def event_order(key: str) -> tuple[str, int]:
 
 
 def with_paused(hb: dict | None, now: float) -> dict:
-    """heartbeat + paused. 파일이 없으면 작업자를 한 번도 켜지 않은 것"""
-    if hb is None:
+    """heartbeat + paused. 파일이 없으면 또는 at이 없거나 모양이 틀리면 일시 중지"""
+    try:
+        at = epoch(hb["at"])
+    except (TypeError, KeyError, ValueError, AttributeError):
         return {"paused": True}
-    return hb | {"paused": now - epoch(hb["at"]) > PAUSED_AFTER_S}
+    return hb | {"paused": now - at > PAUSED_AFTER_S}
+
+
+def run_of(hb) -> str | None:
+    """
+    heartbeat의 run_id. 파일이 없거나 망가지면 None
+    """
+    run = hb.get("run_id") if isinstance(hb, dict) else None
+    return run if isinstance(run, str) and run else None
 
 
 def series_window(texts: list[str], minutes: int, shapes: bool) -> list[dict]:
     """
-        분 파일 본문들 -> 가장 최근 줄 기준 minutes분 안의 줄 (시각순). shapes=False면 좌표를 뺌
+    분 파일 본문들 -> 가장 최근 줄 기준 minutes분 안의 줄 (시각순). shapes=False면 좌표를 뺌
     """
     lines = [json.loads(s) for text in texts for s in text.splitlines() if s.strip()]
     if not lines:
@@ -189,16 +244,19 @@ def series_window(texts: list[str], minutes: int, shapes: bool) -> list[dict]:
         keep = [{k: v for k, v in d.items() if k not in ("boxes", "polys")} for d in keep]
     return keep
 
+
 # ---------- 라우트 ----------
 
-CameraQuery = Query(..., description = "카메라 ID (GET /cameras)")
+CameraQuery = Query(..., description="카메라 ID (GET /cameras)")
+
 
 @router.get("/cameras")
 def cameras(user: CurrentUser) -> dict:
-    '''
-        카메라 목록. 채널 ARN, 재생 주소는 넣지 않음
-    '''
+    """
+    카메라 목록. 채널 ARN, 재생 주소는 넣지 않음
+    """
     return {"cameras": [{"id": k, "name": v["name"]} for k, v in _cameras().items()]}
+
 
 @router.get("/status")
 def status(user: CurrentUser, camera: str = CameraQuery) -> dict:
@@ -210,21 +268,24 @@ def status(user: CurrentUser, camera: str = CameraQuery) -> dict:
 
 @router.get("/events")
 def events(
-    user: CurrentUser, camera: str = CameraQuery, limit: int = Query(20, ge=1, le=50)) -> dict:
-    """최근 이벤트 (확정·종료). 경보 사진이 있으면 snapshot_url(10분 서명 URL)을 더한다"""
+    user: CurrentUser, camera: str = CameraQuery, limit: int = Query(20, ge=1, le=50)
+) -> dict:
+    """
+    지금 run의 이벤트. 경보 사진이 있으면 snapshot_url을 더함
+    """
     bucket, prefix = _bucket(camera)
-    objs = sorted(_list(bucket, prefix + "events/"), key=lambda o: event_order(o["Key"]))
+    run = run_of(_read_json(bucket, prefix + "status/latest.json"))
+    if run is None:
+        return {"camera": camera, "run_id": None, "events": []}
+    folder = f"{prefix}events/{run}_"  # 지금 run만 (지난 run이 섞이지 않고 목록이 커지지 않음)
+    objs = sorted(_list(bucket, folder), key=lambda o: event_order(o["Key"]))
     out = []
     for o in reversed(objs[-limit:]):  # 최신순
         ev = json.loads(_body(bucket, o["Key"], o["ETag"]))
         if ev.get("snapshot"):
-            ev["snapshot_url"] = _s3().generate_presigned_url(
-                "get_object",
-                Params={"Bucket": bucket, "Key": prefix + ev["snapshot"]},
-                ExpiresIn=SNAPSHOT_URL_TTL_S,
-            )
+            ev["snapshot_url"] = _snapshot_url(bucket, prefix + ev["snapshot"])
         out.append(ev)
-    return {"camera": camera, "events": out}
+    return {"camera": camera, "run_id": run, "events": out}
 
 
 @router.get("/series")
@@ -236,14 +297,14 @@ def series(
 ) -> dict:
     """지금 run(heartbeat의 run_id)의 최근 시계열. 작업자를 켠 적이 없으면 빈 목록"""
     bucket, prefix = _bucket(camera)
-    hb = _read_json(bucket, prefix + "status/latest.json")
-    if hb is None:
+    run = run_of(_read_json(bucket, prefix + "status/latest.json"))
+    if run is None:
         return {"camera": camera, "run_id": None, "lines": []}
-    folder = f"{prefix}runs/{hb['run_id']}/series/"
+    folder = f"{prefix}runs/{run}/series/"
     files = sorted(_list(bucket, folder), key=lambda o: o["Key"])[-(minutes + 1) :]
     texts = [_body(bucket, o["Key"], o["ETag"]).decode("utf-8") for o in files]
     lines = series_window(texts, minutes, shapes)
-    return {"camera": camera, "run_id": hb["run_id"], "lines": lines}
+    return {"camera": camera, "run_id": run, "lines": lines}
 
 
 class ViewerSignal(BaseModel):
@@ -268,6 +329,7 @@ def viewer(body: ViewerSignal, user: CurrentUser) -> dict:
         ContentType="application/json",
     )
     return record
+
 
 @router.get("/playback-token")
 def playback_token(user: CurrentUser, camera: str = CameraQuery) -> dict:

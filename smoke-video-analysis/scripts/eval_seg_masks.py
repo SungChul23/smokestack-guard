@@ -13,13 +13,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from src.seg_eval import iou_matrix, label_to_masks, match_tp
+from src.unet_seg import prob_to_instances
 
 EVAL_H, EVAL_W = 270, 480       # 평가 해상도 (1920x1080의 1/4)
 OPS_CONF = 0.15                 # 운영 conf (D05 채택값). 박스 수 참고용
 
 def parse_args():
     ap = argparse.ArgumentParser(description = "같은 코드로 Mask mAP 계산 (YOLO seg / Detection + SAM 2)")
-    ap.add_argument("--mode", required = True, choices = ["seg", "two-stage"])
+    ap.add_argument("--mode", required = True, choices = ["seg", "two-stage", "unet"])
+    ap.add_argument("--unet-thr", type = float, default = 0.5, help = "unet: 덩어리로 볼 픽셀 확률 임계값 (메모 6장)")
     ap.add_argument("--model", required = True, help = "seg: seg 가중치, two-stage: Detection 가중치(D05)")
     ap.add_argument("--list", default = "data/ijmond_seg_yolo/lists/kooks_1_val.txt", help = "평가 이미지 목록")
     ap.add_argument("--conf", type = float, default = 0.001, help = "mAP는 conf 전 구간을 훑으므로 낮게 (val 기본값)")
@@ -46,7 +48,11 @@ def main():
     from ultralytics.utils.metrics import ap_per_class
     from ultralytics.utils.ops import scale_masks
 
-    model = YOLO(str(resolve(a.model)))
+    if a.mode == "unet":
+        from src.unet_infer import load_unet, predict_prob
+        unet = load_unet(str(resolve(a.model)))
+    else:
+        model = YOLO(str(resolve(a.model)))
     predictor = None
     if a.mode == "two-stage":
         from sam2.build_sam import build_sam2
@@ -64,23 +70,30 @@ def main():
         n_gt += len(gts)
 
         t0 = time.time()
-        r = model.predict(img, imgsz = 640, conf = a.conf, iou = 0.7, max_det = a.max_det, verbose = False)[0]
-        conf = r.boxes.conf.cpu().numpy()
         preds = []
-        if len(conf) and a.mode == "seg":
-            # 모델 입력 크기의 마스크 -> 여백을 빼고 평가 해상도로
-            m = scale_masks(r.masks.data[None], (EVAL_H, EVAL_W))[0]
-            preds = list((m > 0.5).cpu().numpy())
-        elif len(conf):
-            boxes = r.boxes.xyxy.cpu().numpy()
-            with torch.inference_mode(), torch.autocast("cuda", dtype = torch.bfloat16):
-                predictor.set_image(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))       # 이미지 인코딩은 한 번만
-                for i in range(0, len(boxes), a.chunk):
-                    ms, _, _ = predictor.predict(box = boxes[i:i + a.chunk], multimask_output = False)
-                    ms = ms.reshape(-1, *ms.shape[-2:])     # 박스 1개면 (1, H, W), 여러 개면 (N, 1, H, W)
-                    for m in ms:
-                        small = cv2.resize(m.astype(np.uint8), (EVAL_W, EVAL_H), interpolation = cv2.INTER_NEAREST)
-                        preds.append(small.astype(bool))
+        if a.mode == "unet":
+            # [U-Net 추가] 확률맵 -> 연결 성분마다 예측 하나 (점수 = 성분 안 평균 확률)
+            inst = prob_to_instances(predict_prob(unet, img, EVAL_W, EVAL_H), thr = a.unet_thr)
+            preds = [m for m, _ in inst]
+            conf = np.array([s for _, s in inst], dtype = np.float32)
+        else:
+            # [U-Net 추가] 여기부터는 기존 코드를 한 칸 안으로 들여씀
+            r = model.predict(img, imgsz = 640, conf = a.conf, iou = 0.7, max_det = a.max_det, verbose = False)[0]
+            conf = r.boxes.conf.cpu().numpy()
+            if len(conf) and a.mode == "seg":
+                # 모델 입력 크기의 마스크 -> 여백을 빼고 평가 해상도로
+                m = scale_masks(r.masks.data[None], (EVAL_H, EVAL_W))[0]
+                preds = list((m > 0.5).cpu().numpy())
+            elif len(conf):
+                boxes = r.boxes.xyxy.cpu().numpy()
+                with torch.inference_mode(), torch.autocast("cuda", dtype = torch.bfloat16):
+                    predictor.set_image(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))       # 이미지 인코딩은 한 번만
+                    for i in range(0, len(boxes), a.chunk):
+                        ms, _, _ = predictor.predict(box = boxes[i:i + a.chunk], multimask_output = False)
+                        ms = ms.reshape(-1, *ms.shape[-2:])     # 박스 1개면 (1, H, W), 여러 개면 (N, 1, H, W)
+                        for m in ms:
+                            small = cv2.resize(m.astype(np.uint8), (EVAL_W, EVAL_H), interpolation = cv2.INTER_NEAREST)
+                            preds.append(small.astype(bool))
         secs.append(time.time() - t0)
         n_ops += int((conf >= OPS_CONF).sum())
 
@@ -95,6 +108,3 @@ def main():
     print(f"이미지 {len(images)}장, 정답 {n_gt}개, 예측 {len(conf)}개 (conf {a.conf})")
     print(f"Mask P {p.mean():.3f}  R {r_.mean():.3f}  mAP50 {ap[:, 0].mean():.3f}  mAP50-95 {ap.mean():.3f}")
     print(f"이미지당 {np.mean(secs):.2f}초 (conf {a.conf} 기준), conf {OPS_CONF} 이상 박스 이미지당 {n_ops / len(images):.1f}개")
-
-if __name__ == "__main__":
-    main()

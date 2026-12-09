@@ -10,7 +10,9 @@
 docs/       기획서
 scripts/    유틸 스크립트 (overlay_ijmond.py: IJmond 마스크 겹쳐 보기)
 notebooks/  Colab 시험용 노트북
-src/        파이프라인 코드 (예정)
+src/        분석·실시간 작업자 코드 (live_config, live_worker, uploader, broadcaster 등)
+tests/      pytest
+config/     실시간 작업자 설정 예시 (실제 설정은 커밋하지 않음)
 ```
 
 ## 현재 단계

@@ -112,8 +112,8 @@ API는 위 파일 내용을 그대로 넘긴다(B가 구현, 화면 요구가 �
 | 라우트 | 내용 |
 |---|---|
 | `GET /api/smoke-live/cameras` | `{"cameras": [{"id", "name"}, ...]}` 카메라 목록(API 설정 순서) |
-| `GET /api/smoke-live/status?camera=` | 그 카메라의 `status/latest.json` + 서버가 계산한 `paused`(30초 규칙) + `camera`. 파일이 없으면 `{"camera", "paused": true}`만 |
-| `GET /api/smoke-live/events?camera=&limit=20` | `{"camera", "events": [...]}` 그 카메라의 최근 이벤트 파일들(가장 최근 `run_id` 우선, 최신순, 1~50). 사진이 있으면 API가 `snapshot_url`(10분 서명 URL)을 더한다 |
+| `GET /api/smoke-live/status?camera=` | 그 카메라의 `status/latest.json` + 서버가 계산한 `paused`(30초 규칙) + `camera`. 파일이 없거나 `at`이 없거나 모양이 틀리면 `{"camera", "paused": true}`만 |
+| `GET /api/smoke-live/events?camera=&limit=20` | `{"camera", "run_id", "events": [...]}` 그 카메라 **지금 run**(`status/latest.json`의 `run_id`)의 이벤트 파일만(`events/<run_id>_` 접두어, 최신순, 1~50). 상태 파일이 없거나 `run_id`가 없으면 `run_id: null`, 빈 목록. 사진이 있으면 API가 `snapshot_url`(10분 서명 URL)을 더하고, 같은 사진은 5분 동안 같은 URL을 준다(브라우저 캐시). 2026-12-09 A 리뷰로 "최근 run 우선"에서 바꿈 |
 | `GET /api/smoke-live/series?camera=&minutes=5` | `{"camera", "run_id", "lines": [...]}` 그 카메라 지금 run의 최근 시계열 줄(1~30분). 그래프용이라 기본은 `boxes`·`polys`를 빼고, `shapes=true`면 넣는다(5분이면 좌표가 수 MB) |
 | `POST /api/smoke-live/viewer` | 시청 신호, 본문에 `camera` ([streaming-control.md](streaming-control.md)) |
 | `GET /api/smoke-live/playback-token?camera=` | 그 카메라 채널의 재생 주소 + 토큰 ([streaming-control.md](streaming-control.md)) |
