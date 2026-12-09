@@ -9,16 +9,11 @@ resource "aws_iam_user" "worker" {
 }
 
 data "aws_iam_policy_document" "worker" {
-  # events/는 B의 요청 목록에는 없었지만 계약(s3-layout.md)에 작업자 쓰기 경로로 있어 포함한다. B 확인.
+  # 카메라마다 smoke-live/<camera>/{status,runs,events,snapshots}/ (2026-12-09, 카메라 3대)
   statement {
-    sid     = "WriteRecords"
-    actions = ["s3:PutObject"]
-    resources = [
-      "${aws_s3_bucket.live.arn}/${local.prefix}status/*",
-      "${aws_s3_bucket.live.arn}/${local.prefix}runs/*",
-      "${aws_s3_bucket.live.arn}/${local.prefix}events/*",
-      "${aws_s3_bucket.live.arn}/${local.prefix}snapshots/*",
-    ]
+    sid       = "WriteRecords"
+    actions   = ["s3:PutObject"]
+    resources = local.record_write_arns
   }
 
   # 송출을 켤지 판단하려고 시청 신호만 본다.
@@ -29,20 +24,20 @@ data "aws_iam_policy_document" "worker" {
     condition {
       test     = "StringLike"
       variable = "s3:prefix"
-      values   = ["${local.prefix}control/viewers/", "${local.prefix}control/viewers/*"]
+      values   = local.viewer_prefixes
     }
   }
 
   statement {
     sid       = "ReadViewers"
     actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.live.arn}/${local.prefix}control/viewers/*"]
+    resources = local.viewer_object_arns
   }
 
   statement {
     sid       = "ReadStreamKey"
     actions   = ["ssm:GetParameter"]
-    resources = ["arn:aws:ssm:ap-northeast-2:${local.account_id}:parameter/tms/smoke-live/ivs-stream-key"]
+    resources = local.stream_key_arns
   }
 
   statement {

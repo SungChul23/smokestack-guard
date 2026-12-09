@@ -15,9 +15,36 @@ variable "alert_email" {
 }
 
 variable "ivs_budget_usd" {
-  description = "IVS(영상) 월 예산 (USD)"
+  description = "IVS(영상) 월 예산 (USD). 카메라 3대 동시 시청 기준 $150 (B 결정 2026-12-09, spec 105). 알림만 하고 송출을 막지 않는다"
   type        = number
-  default     = 50
+  default     = 150
+}
+
+variable "cameras" {
+  description = <<-EOT
+    연기 라이브 카메라 목록 (spec 105 contracts/s3-layout.md). 순서 = 화면 순서.
+    id는 경로·API 값으로 그대로 쓰므로 영문 소문자·숫자만. 카메라마다 IVS 채널·기록 경로·수명 주기·송출 키 SSM 자리가 생긴다.
+    kooks1은 2026-12-09 전의 채널(tms-smoke-live)을 이어 쓴다(channel.tf moved).
+  EOT
+  type = list(object({
+    id   = string
+    name = string
+  }))
+  default = [
+    { id = "kooks1", name = "Tata - Kooksfabriek 1" },
+    { id = "kooks2", name = "Tata - Kooksfabriek 2" },
+    { id = "hoogovens67", name = "Tata - Hoogovens 6&7" },
+  ]
+
+  validation {
+    condition     = alltrue([for c in var.cameras : can(regex("^[a-z0-9]+$", c.id))]) && length(distinct([for c in var.cameras : c.id])) == length(var.cameras)
+    error_message = "카메라 id는 영문 소문자·숫자만, 서로 달라야 한다."
+  }
+
+  validation {
+    condition     = contains([for c in var.cameras : c.id], "kooks1")
+    error_message = "kooks1이 있어야 한다(기존 채널을 이어 쓰는 카메라). 빼려면 channel.tf의 moved를 먼저 정리한다."
+  }
 }
 
 variable "smoke_live_user_names" {

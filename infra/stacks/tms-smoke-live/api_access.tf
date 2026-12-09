@@ -30,7 +30,7 @@ data "aws_iam_policy_document" "api" {
   statement {
     sid       = "WriteViewers"
     actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.live.arn}/${local.prefix}control/viewers/*"]
+    resources = local.viewer_object_arns
   }
 
   statement {
