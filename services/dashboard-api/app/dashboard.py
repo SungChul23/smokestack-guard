@@ -4,8 +4,10 @@
 - GET /api/sites            사업장 목록(굴뚝 포함). 자주 안 바뀌어 10분 캐시.
 - GET /api/day              최신 시각 기준 30분 48칸(24시간)의 굴뚝별 NOx·SOx 원문.
                            적재가 30분마다라 최신 시각이 같으면 캐시를 쓴다.
-- GET /api/series?stack=   굴뚝 한 곳의 쌓인 전체 시계열(/api/day와 같은 형식).
-                           굴뚝을 눌렀을 때만 부른다.
+- GET /api/series?stack=[&items=tsp,hcl]
+                           굴뚝 한 곳의 쌓인 전체 시계열(/api/day와 같은 형식).
+                           굴뚝을 눌렀을 때만 부른다. items(기본 nox,sox)로 물질을 고르고,
+                           그 굴뚝이 재는 물질 목록(measured_items)을 함께 준다(spec 023).
 - GET /api/decisions        굴뚝별 물질별 최신 AI 판정(spec 324, 019 ml.decision 복사본).
                            단계는 규칙 파일이, 진입 확률은 모델이 낸다.
                            최신 판정 시각이 같으면 캐시를 쓴다.
@@ -33,11 +35,12 @@ router = APIRouter(prefix="/api")
 SLOTS = 48
 STEP = timedelta(minutes=30)
 # 화면에 주는 물질. 응답은 물질마다 `<물질>`(칸 목록)·`<물질>Limit`(가장 최근 기준값)이다.
-# 물질이 늘면(예: 먼지·HCl·HF 5종) 여기에 더하면 /api/day·/api/series가 같은 모양으로 준다.
-# 그 전에 할 일: obs.measurement_30m의 item CHECK(nox·sox만, 003) 완화와 적재(A, 012),
-# 화면이 새 칸을 그리기.
+# ITEMS: 주 물질. 전국 하루(/api/day)·판정(/api/decisions)·굴뚝 시계열 기본값.
+# ALL_ITEMS: 관측 표에 있는 물질 전체(Silver와 같은 순서, spec 023). 굴뚝 시계열에서만 고를 수 있다.
 # 화면은 모르는 칸을 무시하므로 서버가 먼저 늘려도 깨지지 않는다.
 ITEMS: tuple[str, ...] = ("nox", "sox")
+ALL_ITEMS: tuple[str, ...] = ("nox", "sox", "tsp", "hcl", "co", "nh3", "hf")
+MEASURED_DAYS = 30  # 굴뚝이 "재는 물질": 이 기간 안에 기준값이 있었던 물질
 KST = timezone(timedelta(hours=9))
 
 # 화면 지역 이름(짧은 이름). 목록에 전체 이름이 오면 줄여 준다.
@@ -226,12 +229,23 @@ SELECT m.stack_key, m.item, m.measured_at, m.value, m.limit_value,
        c.source_text, c.display_ko, m.status_code
 FROM obs.measurement_30m m JOIN ref.status_code c ON c.code = m.status_code
 WHERE m.stack_key = %s AND m.measured_at >= %s AND m.measured_at <= %s
+  AND m.item = ANY(%s)
+"""
+# 굴뚝이 재는 물질. 물질마다 기본 키(stack_key, item, measured_at)로 한 행만 찾는다
+MEASURED_ITEMS_SQL = """
+SELECT it.item FROM unnest(%s::text[]) AS it(item)
+WHERE EXISTS (
+  SELECT 1 FROM obs.measurement_30m m
+  WHERE m.stack_key = %s AND m.item = it.item
+    AND m.measured_at >= %s AND m.limit_value IS NOT NULL
+)
 """
 DAY_SQL = """
 SELECT m.stack_key, m.item, m.measured_at, m.value, m.limit_value,
        c.source_text, c.display_ko, m.status_code
 FROM obs.measurement_30m m JOIN ref.status_code c ON c.code = m.status_code
 WHERE m.measured_at > %s AND m.measured_at <= %s
+  AND m.item = ANY(%s)
 """
 
 
@@ -269,17 +283,36 @@ def day(user: CurrentUser, conn: Conn) -> dict:
 
     def make():
         keys = stack_keys(_rows(conn, STACK_SQL))
-        rows = _rows(conn, DAY_SQL, (latest - STEP * SLOTS, latest))
+        rows = _rows(conn, DAY_SQL, (latest - STEP * SLOTS, latest, list(ITEMS)))
         return build_day(latest, rows, keys)
 
     return _cached("day", latest, 3600, make)
 
 
+def parse_items(raw: str | None) -> tuple[str, ...]:
+    """?items= 값(쉼표 구분) → ALL_ITEMS 순서의 물질 튜플. 없으면 주 물질(ITEMS)."""
+    if raw is None:
+        return ITEMS
+    asked = {x.strip() for x in raw.split(",") if x.strip()}
+    unknown = sorted(asked - set(ALL_ITEMS))
+    if not asked or unknown:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "bad_item",
+                "message": f"모르는 물질: {', '.join(unknown) or '(비어 있음)'}",
+            },
+        )
+    return tuple(i for i in ALL_ITEMS if i in asked)
+
+
 @router.get("/series")
-def series(stack: str, user: CurrentUser, conn: Conn) -> dict:
+def series(stack: str, user: CurrentUser, conn: Conn, items: str | None = None) -> dict:
     """굴뚝 한 곳의 지금까지 쌓인 전체 시계열(30분 칸). 형식은 /api/day와 같다.
     굴뚝을 눌렀을 때만 부르고, 달력·기간 버튼이 닿는 범위가 된다.
-    최신 시각이 같으면 굴뚝별로 캐시한다."""
+    items(쉼표 구분, 기본 nox,sox)로 물질을 고르고, 그 굴뚝이 재는 물질(measured_items)을 함께 준다.
+    최신 시각이 같으면 굴뚝·물질 목록별로 캐시한다."""
+    chosen = parse_items(items)
     latest = conn.execute(LATEST_SQL).fetchone()[0]
     if latest is None:
         raise HTTPException(
@@ -293,16 +326,30 @@ def series(stack: str, user: CurrentUser, conn: Conn) -> dict:
             raise HTTPException(
                 status_code=404, detail={"code": "no_stack", "message": "없는 굴뚝이다"}
             )
-        rows = _rows(conn, SERIES_SQL, (db_key, latest - STEP * (MAX_SERIES_SLOTS - 1), latest))
+        rows = _rows(
+            conn, SERIES_SQL, (db_key, latest - STEP * (MAX_SERIES_SLOTS - 1), latest, list(chosen))
+        )
         if not rows:
             raise HTTPException(
                 status_code=404, detail={"code": "no_data", "message": "이 굴뚝의 관측이 없다"}
             )
         first = min(r[2] for r in rows)
         count = int((latest - first) / STEP) + 1
-        return build_day(latest, rows, keys, count)
+        measured = {
+            r[0]
+            for r in _rows(
+                conn,
+                MEASURED_ITEMS_SQL,
+                (list(ALL_ITEMS), db_key, latest - timedelta(days=MEASURED_DAYS)),
+            )
+        }
+        out = build_day(latest, rows, keys, count, chosen)
+        out["measured_items"] = [i for i in ALL_ITEMS if i in measured]
+        return out
 
-    return _cached(f"series:{stack}", latest, 3600, make, limit=MAX_CACHED_SERIES)
+    return _cached(
+        f"series:{stack}:{','.join(chosen)}", latest, 3600, make, limit=MAX_CACHED_SERIES
+    )
 
 
 @router.get("/decisions")

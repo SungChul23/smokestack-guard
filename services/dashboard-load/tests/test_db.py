@@ -69,6 +69,33 @@ def test_status_rows_are_null_not_zero(pg):
     assert _count(pg, "SELECT count(*) FROM obs.measurement_30m WHERE status_code = 0 AND value = 0") == 1
 
 
+def test_extra_items_are_accepted_and_unknown_item_is_rejected(pg):
+    """016(spec 023): 관측 표는 Silver의 7개 물질을 받고 그 밖은 거부한다."""
+    rows = _rows([("001", item, "2026-12-01 09:00", 3.0, "ok") for item in load.ITEMS])
+    assert db.upsert_measurements(pg, rows, "recent", NOW) == (7, 0)
+    assert sorted(r[0] for r in pg.run("SELECT DISTINCT item FROM obs.measurement_30m")) == sorted(load.ITEMS)
+    with pytest.raises(Exception, match="measurement_30m_item_check"):
+        pg.run("INSERT INTO obs.measurement_30m (stack_key, item, measured_at, status_code, load_path, loaded_at) "
+               "VALUES ('k', 'pm10', '2026-12-01 09:00', 0, 'recent', now())")
+
+
+def test_daily_summary_adds_extra_items_without_changing_nox(pg):
+    """물질마다 따로 요약한다. 먼지 행이 생겨도 NOx 요약 값은 같다(spec 023 FR-007)."""
+    nox = _day_rows("2026-11-18", ok=40, no_signal=5, values={0: 0.0, 3: 95.0, 7: 101.0})
+    db.upsert_measurements(pg, nox, "recent", NOW)
+    db.refresh_daily_summaries(pg, [date(2026, 11, 18)], NOW)
+    q = "SELECT n_ok, max_value, n_entry FROM obs.daily_stack_summary WHERE item = 'nox'"
+    before = pg.run(q)[0]
+    tsp = _rows([("001", "tsp", f"2026-11-18 {h:02d}:00", 5.0 + h, "ok") for h in range(4)])
+    db.upsert_measurements(pg, tsp, "recent", LATER)
+    db.refresh_daily_summaries(pg, [date(2026, 11, 18)], LATER)
+    assert pg.run(q)[0] == before
+    t = pg.run("SELECT n_ok, max_value FROM obs.daily_stack_summary WHERE item = 'tsp'")[0]
+    assert t == [4, 8.0]
+    items = [r[0] for r in pg.run("SELECT item FROM obs.daily_national_summary ORDER BY item")]
+    assert items == ["nox", "tsp"]
+
+
 def test_add_stack_keys_registers_new_keys_once(pg):
     rows = _rows([("001", "nox", "2026-11-19 09:00", 1.0, "ok"), ("002", "nox", "2026-11-19 09:00", 1.0, "ok")])
     assert db.add_stack_keys(pg, rows, date(2026, 11, 19)) == 2
