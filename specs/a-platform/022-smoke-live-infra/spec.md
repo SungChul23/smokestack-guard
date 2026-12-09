@@ -34,6 +34,23 @@ B는 네덜란드 공장 굴뚝을 비추는 공개 라이브(FrisseWind)를 B�
 
 **하지 않는 것**: 작업자 코드와 기록 형식(B), API 라우트(B 작성·A 리뷰), CCTV 탭 화면(A 별도 작업), 기존 스택 수정, 영상 녹화 저장.
 
+## 변경: 카메라 3대 (2026-12-09, #136)
+
+B가 시연 카메라를 1대에서 3대(`kooks1`·`kooks2`·`hoogovens67`)로 늘렸다(spec 105 Q13·FR-017, plan "추가 요청 (2026-12-09, 카메라 3대)", PR #130). 이 spec의 자원을 **카메라 목록 하나**(스택 변수 `cameras`)에서 카메라마다 만든다.
+
+| 항목 | 1대 (12-07) | 3대 (12-09) |
+|---|---|---|
+| 영상 채널 | 1개 | 카메라마다 1개. 기존 채널은 `kooks1`이 이어 씀(송출 키·재생 주소 그대로). 재생 공개 키는 하나를 셋이 공유 |
+| 송출 키 자리(SSM) | `/tms/smoke-live/ivs-stream-key` | `/tms/smoke-live/ivs-stream-key/<camera>` 3개(값은 사람). 옛 자리는 옮긴 뒤 사람이 지운다 |
+| 기록 경로 | `smoke-live/{status,runs,events,snapshots,control/viewers}/` | `smoke-live/<camera>/…` (그 아래 구조 같음) |
+| 수명 주기 | 사진 30일·시청 신호 1일 규칙 2개 | 카메라마다 2개(앞부분 필터에 와일드카드가 안 됨) |
+| 작업자·팀원 그룹·API 쓰기 권한 | 1대 경로 | 카메라 자리를 `*`로(`smoke-live/*/status/*` 등, 송출 키 `ivs-stream-key/*`). 카메라마다 나열하면 작업자 사용자 인라인 정책 한도 2,048바이트를 넘었다(12-09 apply) |
+| API 설정 | `smoke-live-channel-arn`, `smoke-live-playback-url` | `smoke-live-cameras` 하나(JSON, 카메라 순서 = 화면 순서) |
+| 영상 월 예산 | $50 | $150 (3대 동시, 월 100시간·평균 2명 약 $135. 알림만) |
+
+- 순서: 이 스택 apply → PR #130 머지(새 API가 `SMOKE_LIVE_CAMERAS`를 읽음, 없으면 503) → 송출 키 3개 SSM → B 실송출 시험.
+- 2026-12-09 전 1대 경로의 기록은 시험 기록이라 옮기지 않고 그대로 둔다(수명 주기 대상에서도 빠진다).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - 작업자가 기록을 정해진 곳에만 올린다 (Priority: P1)

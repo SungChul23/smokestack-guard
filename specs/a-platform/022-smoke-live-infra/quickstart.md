@@ -85,3 +85,33 @@ ffmpeg -re -f lavfi -i testsrc=size=1280x720:rate=30 -f lavfi -i anullsrc -t 120
 ## 8. B에게 전달
 
 `channel_arn`, `ingest_url`, `bucket`, 작업자 접근 키(따로). 송출 키는 작업자가 SSM에서 읽으므로 전달하지 않는다.
+
+## 9. 카메라 3대로 넓히기 (2026-12-09, #136)
+
+순서가 중요하다: **이 apply → PR #130 머지(API 배포) → 송출 키 3개 → B 실송출 시험**. #130이 먼저 머지되면 API가 `SMOKE_LIVE_CAMERAS`를 못 찾아 503이다.
+
+**① plan·apply (PowerShell)** — §1과 같은 환경 변수(`TF_VAR_alert_email`, `TF_VAR_playback_public_key`)
+
+기대: `2 to add`(채널 `kooks2`·`hoogovens67`) + 설정 1개 추가(`smoke-live-cameras`), 옛 설정 2개 삭제(`smoke-live-channel-arn`·`smoke-live-playback-url`), 수명 주기·권한 3개·예산 변경. **기존 채널은 `moved`로 `aws_ivs_channel.live["kooks1"]`이 되고 바뀌지 않아야 한다**(바뀜·다시 만들기가 보이면 멈춘다).
+
+**② 송출 키 3개를 SSM으로 (WSL, 값이 화면에 안 나오게)**
+
+```bash
+for CAM in kooks1 kooks2 hoogovens67; do
+  NAME=$([ "$CAM" = kooks1 ] && echo tms-smoke-live || echo "tms-smoke-live-$CAM")
+  CH=$(aws ivs list-channels --query "channels[?name=='$NAME'].arn" --output text)
+  KEY_ARN=$(aws ivs list-stream-keys --channel-arn "$CH" --query "streamKeys[0].arn" --output text)
+  aws ssm put-parameter --name "/tms/smoke-live/ivs-stream-key/$CAM" --type SecureString --tier Standard \
+    --value "$(aws ivs get-stream-key --arn "$KEY_ARN" --query streamKey.value --output text)" \
+    --query Version --output text
+done
+aws ssm get-parameters-by-path --path /tms/smoke-live/ivs-stream-key --query "Parameters[].Name" --output text
+```
+
+- 옛 자리 `/tms/smoke-live/ivs-stream-key`는 B 작업자가 새 경로로 바뀐 뒤(#130) 지운다: `aws ssm delete-parameter --name /tms/smoke-live/ivs-stream-key`. 그 전에는 작업자 권한에서 이미 빠졌으므로 남아 있어도 쓰이지 않는다.
+
+**③ PR #130 머지 → API 배포 뒤 확인**
+
+- `GET /api/smoke-live/cameras` → 카메라 3개(이름만), `playback-token?camera=kooks2` → 그 채널 주소.
+
+**④ B에게 전달**: `terraform output channels`의 `ingest_url`(비밀 아님, 세 카메라가 같음 — 채널은 송출 키로 구분)과 카메라별 송출 키 SSM 이름(`stream_key_params`). 송출 키 값은 작업자가 SSM 이름으로 읽으므로 전달하지 않는다.
