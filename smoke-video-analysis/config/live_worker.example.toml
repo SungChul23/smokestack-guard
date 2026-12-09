@@ -15,7 +15,7 @@ url = "https://www.youtube.com/watch?v=<영상ID>"
 name = "S07"
 weights = "runs/ijmond_seg_s07_neg300/weights/best.pt"
 task = "seg"
-conf = 0.15
+conf = 0.30
 imgsz = 640
 
 [rules]

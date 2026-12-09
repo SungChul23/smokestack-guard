@@ -28,6 +28,12 @@ def ffmpeg_args(video, ingest, key, ffmpeg = "ffmpeg"):
             "-c:a", "aac", "-b:a", "128k", "-ar", "48000",                                                      # 소리 AAC 128k 48khz
             "-f", "flv", f"rtmps://{ingest}:443/app/{key}"]                                                     # IVS 수신 주소
 
+def null_args(video, ffmpeg = "ffmpeg"):
+    '''
+        측정용: 송출과 같은 인코딩을 하고 결과는 버림
+    '''
+    return ffmpeg_args(video, "", "", ffmpeg)[:-3] + ["-f", "null", "-"]
+
 def mask_args(args):
     '''
         로그용: 송출 키가 들어간 마지막 주소를 가림

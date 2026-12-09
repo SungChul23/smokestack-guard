@@ -1,6 +1,6 @@
 import numpy as np
 
-from src.broadcaster import Broadcaster, FrameQueue, ffmpeg_args, mask_args
+from src.broadcaster import Broadcaster, FrameQueue, ffmpeg_args, mask_args, null_args
 
 VIDEO = {"width": 1280, "height": 720, "fps": 30, "bitrate_kbps": 2500}
 KEY = "sk_ap-northeast-2_FAKEKEY123"
@@ -98,3 +98,11 @@ def test_ensure():
     assert not b.alive() and procs[1].stdin.closed
     b.ensure(False)                                                       # 꺼져 있으면 아무것도 안 함
     assert len(procs) == 2
+
+# 측정용: 같은 인코딩을 하고 출력은 버림
+def test_null_args():
+    args = null_args(VIDEO)
+    assert args[-3:] == ["-f", "null", "-"]
+    assert "libx264" in args
+    assert not any("rtmps" in s for s in args)
+

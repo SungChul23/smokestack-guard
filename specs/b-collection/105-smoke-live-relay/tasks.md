@@ -34,7 +34,7 @@ description: "105 굴뚝 연기 실시간 탐지 시연 — 결과 릴레이 방
 - [x] T001 🧑 GitHub 이슈 "105 굴뚝 연기 실시간 탐지 시연(결과 릴레이)"를 만들고 Development → "Create a branch"로 브랜치를 만든다. spec 105 문서와 `.specify/feature.json` 변경을 그 브랜치에서 커밋한다.
 - [x] T002 🧑 plan의 "A에 요청" 6개 항목을 A에게 이슈 또는 메시지로 전달한다(IVS BASIC·LOW·비공개 채널 서울, 버킷 `smokestack-vision-live-952900391026`의 `smoke-live/` + `snapshots/` 30일·`control/viewers/` 1일 수명 주기, 작업자 IAM 사용자 권한, API 역할 권한, SSM 자리 `/tms/smoke-live/ivs-stream-key`·`/tms/smoke-live/playback-private-key`, 비용 알림 IVS 추가·월 상한 $50).
 - [x] T003 🧑 화면 담당 확인: A가 답변(2026-12-07). 화면은 web-v3 CCTV 탭(A), API는 B 작성·A 리뷰. 라우트 이름·폴링 주기 의견이 오면 contracts에 반영한다.
-- [ ] T004 [P] 🧑 작업자 PC에 도구를 확인한다: `ffmpeg -version`(PATH), `.venv`에 `streamlink`·`boto3` 설치, Windows 시간 동기화 켜짐(spec Edge Cases), 절전 끄기(research R6). 버전을 research에 한 줄로 적는다.
+- [x] T004 [P] 🧑 (2026-12-07 완료, research R3에 버전·시간 동기화·절전 기록) 작업자 PC에 도구를 확인한다: `ffmpeg -version`(PATH), `.venv`에 `streamlink`·`boto3` 설치, Windows 시간 동기화 켜짐(spec Edge Cases), 절전 끄기(research R6). 버전을 research에 한 줄로 적는다.
 - [x] T005 [P] `smoke-video-analysis/.gitignore`에 `config/live_worker.toml`을 추가한다(대기열은 저장소 밖 `%LOCALAPPDATA%`라 추가 불필요).
 - [x] T006 [P] `config/live_worker.example.toml`을 만든다. 비밀값 없이 이름만: `worker`, `source.name`(`frissewind-kooks1`), `source.url`(YouTube 페이지 주소), `model.{name, weights, task, conf, imgsz}`, `rules.{fps, n_on, m_off, thr_on, max_gap}`, `video.{width, height, fps, bitrate_kbps}`, `upload.{enabled, bucket, prefix, aws_profile = "smoke-worker", heartbeat_seconds = 5, series_seconds = 1}`, `broadcast.{enabled, ingest_endpoint, stream_key_param}`, `control.{poll_seconds = 10, viewer_fresh_seconds = 90, linger_seconds = 180, max_broadcast_seconds = 14400}`, `spool.{dir, max_age_hours = 24}`. 값은 [contracts/streaming-control.md](contracts/streaming-control.md)와 plan D8의 기본값.
 
@@ -97,16 +97,16 @@ description: "105 굴뚝 연기 실시간 탐지 시연 — 결과 릴레이 방
 
 - [x] T026 [US1] `scripts/run_live_worker.py`를 만든다(plan "작업자 구조"). 조립 부품은 `src/live_worker.py`(LiveSession·UploadPump·control_tick·local_put, 테스트 6개), 수신과 분석 사이에 `src/pacer.py`(5초 조각을 고르게 푸는 지연 버퍼, research R5 12-08, 테스트 5개): 설정 읽기 → 수신 스레드(T017·T018) → 분석 루프(`sample_latest` 2fps → `make_detector` S07 → `analyze_iter` → 기록 T012 → 업로더 T015) → 모든 프레임에 `overlay.draw` → 송출 중이면 `broadcaster.push` → 제어 스레드(10초, T023 → T025). 확정은 즉시 이벤트 파일 + 사진, 종료는 같은 파일 덮어쓰기, 시계열은 1초 묶음. `--no-upload`, `--no-broadcast`, `--show`(로컬 창), `--source <파일> --replay-fps 30`(가짜 입력). Ctrl+C와 작업 종료 신호에서 진행 중 이벤트를 `stopped`로 닫고 올린 뒤 끝낸다. (Ultralytics import → 커밋 보류)
 - [ ] T027 [US1] 🧑 quickstart 시나리오 1(로컬만): 합성 영상 반복 입력, 업로드·송출 끔. 30fps 창에 마스크, 경보 콘솔 출력, 대기열 파일이 계약 필드와 같은지 확인.
-- [ ] T028 [US1] 🧑 quickstart 시나리오 2·3: 실제 라이브 수신, 만료 5분 설정으로 주소 갱신, 카메라 시계와 `last_frame_at` 차이 2초 이내.
+- [ ] T028 [US1] 🧑 quickstart 시나리오 2·3: 실제 라이브 수신, 만료 5분 설정으로 주소 갱신, 카메라 시계와 `last_frame_at` 차이 2초 이내. (12-08 진행: 실제 라이브 수신·2fps 분석·버림 0 확인, heartbeat `lag_seconds` 9.5~10.4초. 주소 갱신·카메라 시계 비교는 남음)
 
 ### AWS 연결 (A 리소스 apply 후)
 
 - [x] T029 [US1] [A] IVS 채널·버킷·IAM·SSM 자리·비용 알림 → `tms-smoke-live` 스택 apply 완료(2026-12-07, PR #121, spec 022). 수신 서버·채널 ARN·API 환경 변수(`SMOKE_LIVE_*`, 다음 API 배포부터)는 plan "A에 요청" 표.
 - [x] T030 [US1] 🧑 (2026-12-07 완료, `tms-smoke-live-worker` 확인) A가 따로 전달한 작업자 접근 키를 작업자 PC에 프로필 `smoke-worker`로 등록하고(`aws configure --profile smoke-worker`, 리전 `ap-northeast-2`) `aws sts get-caller-identity --profile smoke-worker`로 `tms-smoke-live-worker`인지 확인한다. 키 값은 어디에도 출력·저장하지 않는다. (SSM 송출 키·재생 비밀키는 A가 등록 완료)
-- [ ] T031 [US1] 🧑 quickstart 시나리오 4: 업로드 켜고 실행, 경보 뒤 네트워크 1분 끊었다 복구. 빠진 줄 0, 같은 이벤트 파일 하나(SC-004).
+- [x] T031 [US1] 🧑 quickstart 시나리오 4: 업로드 켜고 실행, 경보 뒤 네트워크 1분 끊었다 복구. 빠진 줄 0, 같은 이벤트 파일 하나(SC-004). (12-08: `smoke-worker` 프로필로 `run.json`·`series/`·`status/latest.json` 업로드 확인. 12-09: 경보를 반복해 내려고 입력을 합성 영상 `synth_kooks1.mp4`로 바꿔 시험(실제 카메라 아님, `run.json`의 `source`는 설정값 그대로). run `lab-pc-20261209T012640Z`(끊김 없음): 시계열 493줄 = 분석 프레임 493장, 이벤트 39개 모두 하나씩·`ended`. run `lab-pc-20261209T013529Z`(비행기 모드 약 1분 24초, 10:36:33~10:37:57 KST): 그 사이 이벤트 12개(#8~#19)가 대기열에 쌓였다가 복구 직후 2초 안에 올라감, 분 파일 `0136`도 107줄로 복구 뒤 올라감, 시계열 621줄에 3초 넘는 빈 곳·중복 0, 이벤트 49개 모두 하나씩·`ended`(늦게 올라간 옛 상태가 종료 상태를 덮지 않음))
 - [x] T032 [P] [US1] **API (B)** `services/dashboard-api/tests/test_smoke_live.py`를 먼저 쓰고(S3·SSM은 가짜 객체, 기존 `tests/test_dashboard.py`의 회원 토큰 방식을 따름) `services/dashboard-api/app/smoke_live.py`에 `APIRouter(prefix="/api/smoke-live")`, 모든 라우트에 `user: CurrentUser`를 만든다: `GET /events?limit=20`(최신순, 가장 최근 `run_id` 우선), `GET /series?minutes=5`(최근 분 파일들), `POST /viewer`(본문 `{"view_session_id": "<uuid>"}`, UUID가 아니면 400, `control/viewers/<id>.json`에 `{"view_session_id", "at": 서버 UTC}`), 설정은 환경 변수 `SMOKE_LIVE_BUCKET`·`SMOKE_LIVE_PREFIX`·`SMOKE_LIVE_CHANNEL_ARN`·`SMOKE_LIVE_PLAYBACK_URL`·`SMOKE_LIVE_PLAYBACK_KEY_PARAM`(없으면 503). `GET /playback-token`(SSM 비밀키로 ES384 JWT: `aws:channel-arn`, `aws:access-control-allow-origin` = `APP_ORIGIN`, `exp` 10분 → `{"url", "expires_at"}`, 토큰을 로그에 남기지 않음). 테스트는 비회원 403, 서명 검증(테스트용 키 쌍), 설정 없으면 503. `app/main.py`에는 `app.include_router(smoke_live.router)` 한 줄만 추가한다. 새 패키지 없음(`pyjwt[crypto]`, `boto3` 기존). Python 3.11 가상환경에서 `pytest`. 🧑 PR에서 A 리뷰(CODEOWNERS D·A).
 - [ ] T033 [US1] [A] web-v3 CCTV 탭 시연 화면: IVS 웹 플레이어(토큰 붙인 주소), 아래 경보 로그(시각은 원본 시각을 KST로, 면적·덩어리 수·신뢰도, 종료면 지속 시간·최대 면적·끝난 이유)와 최근 5분 면적 그래프, 1~2초 폴링, 페이지가 보이는 동안 30초마다 시청 신호(처음 열 때 즉시), "연구 시연 · 수증기에 반응할 수 있음"·사용 모델 표시(FR-011).
-- [ ] T034 [US1] 🧑 quickstart 시나리오 5: 페이지를 열지 않고 10분 → IVS 오프라인, 열면 20초 안에 영상·지연 5초 이내, 닫으면 약 3분 뒤 송출 멈춤(SC-008·SC-009). 로그인하지 않은 브라우저에서 재생 주소만으로 재생되지 않는지 확인(FR-007).
+- [ ] T034 [US1] 🧑 quickstart 시나리오 5: 페이지를 열지 않고 10분 → IVS 오프라인, 열면 20초 안에 영상·지연 5초 이내, 닫으면 약 3분 뒤 송출 멈춤(SC-008·SC-009). 로그인하지 않은 브라우저에서 재생 주소만으로 재생되지 않는지 확인(FR-007). (12-08 사전 확인: 페이지 대신 시청 신호 파일을 직접 올려 약 6초 뒤 송출 시작, heartbeat `broadcasting: true`, IVS 스트림 세션 07:06:13~07:07:56 UTC 기록. SSM 송출 키 읽기 정상. 페이지 시험은 T033 뒤)
 
 **Checkpoint**: 회원이 시연 페이지에서 마스크가 그려진 영상과 경보 로그·그래프를 본다(MVP).
 
@@ -133,6 +133,7 @@ description: "105 굴뚝 연기 실시간 탐지 시연 — 결과 릴레이 방
 ## Phase 5: User Story 3 — 작업자가 꺼져 있어도 녹화본으로 시연 (Priority: P2) ⏸ 후속
 
 > **2026-12-07 이번 범위에서 뺌**(spec Clarifications Q11). 이 단계의 작업은 이번 PR에서 하지 않고 후속 작업을 위해 남겨 둔다. 발표 대비는 spec 104 `scripts/analyze_video.py`로 만든 오버레이 mp4를 직접 재생한다.
+> **2026-12-09 다시 확인**: 시연은 작업자 라이브만으로 한다. 녹화본 재생 모드는 쓰지 않을 예정이다.
 
 **Goal**: 미리 분석한 녹화본 영상(분석 영상 mp4)과 기록 묶음으로 같은 화면을 보여 준다.
 
@@ -148,13 +149,48 @@ description: "105 굴뚝 연기 실시간 탐지 시연 — 결과 릴레이 방
 
 ## Phase 6: Polish · 공통 마무리
 
-- [ ] T047 🧑 시연 전 선행: spec 104의 S07 heldout_v2 평가와 영상 확인을 끝낸다(spec Q10). 결과에 따라 설정 파일의 모델만 바꾼다.
-- [ ] T048 [P] 영상에 알아볼 수 있는 사람이 찍히는 경우를 위해, 설정 `broadcast.enabled = false`로 다시 시작하거나 실행 중 `control/pause_video` 표지를 두면 분석·기록은 계속하고 영상 송출만 멈추게 한다(spec Edge Cases). `tests/test_stream_control.py`에 테스트를 먼저 추가한다.
-- [ ] T049 [P] `smoke-video-analysis/README.md`에 실시간 작업자 절(설정 복사, 로컬 시험, 작업 스케줄러 등록, 끄는 법)을 더한다. 비밀값·개인 경로를 쓰지 않는다.
+- [x] T047 🧑 시연 전 선행: spec 104의 S07 heldout_v2 평가와 영상 확인을 끝낸다(spec Q10). 결과에 따라 설정 파일의 모델만 바꾼다. (heldout_v2·영상 확인은 2026-12-04 S07b에서 완료. 2026-12-09 남아 있던 운영 conf를 D05와 같은 규칙으로 kooks_1_val에서 다시 골라 **0.15 → 0.30**, spec 104 판단 메모 "S07 운영 conf 다시 고르기")
+- [ ] T048 [P] ⏸ 후속(2026-12-09 이번 범위에서 뺌). 영상에 알아볼 수 있는 사람이 찍히는 경우를 위해, 실행 중 `control/pause_video` 표지를 두면 분석·기록은 계속하고 영상 송출만 멈추게 한다(spec Edge Cases). `tests/test_stream_control.py`에 테스트를 먼저 추가한다.
+  - 뺀 이유: kooks_1은 원거리 굴뚝 화면이라 식별 가능한 인물이 찍히지 않고, 같은 화면이 이미 YouTube 공개 방송이다(우리 송출은 회원 전용 비공개 채널). 비상시에는 설정 `broadcast.enabled = false`로 다시 시작하면 분석·기록은 계속되고 영상만 꺼진다(이미 동작, T049 README에 적음).
+  - 다시 살릴 때: 사람이 가까이 찍히는 카메라를 추가할 때. S3 표지는 작업자 IAM 권한(`control/viewers/*`만 읽기) 변경이 필요하므로 A와 정한다. 작업자 PC 로컬 파일 표지는 A 작업 없이 된다.
+- [ ] T049 [P] `smoke-video-analysis/README.md`에 실시간 작업자 절(설정 복사, 로컬 시험, 작업 스케줄러 등록, 끄는 법)을 더한다. 끄는 법에 "영상만 끄기 = `broadcast.enabled = false`로 다시 시작(분석·기록은 계속)"을 포함한다. 비밀값·개인 경로를 쓰지 않는다.
 - [ ] T050 🧑 저장소 점검(SC-005): `git status`에 `config/live_worker.toml`, 대기열, 영상·사진·키가 없다. `git diff --cached`에서 송출 키·토큰·스트림 주소가 없는지 확인한다.
-- [ ] T051 🧑 비용 확인: 첫 주 IVS 송출 시간·시청 시간과 요금을 확인하고 plan의 비용 예와 비교한다(월 상한 $50).
+- [ ] T051 🧑 비용 확인: 첫 주 IVS 송출 시간·시청 시간과 요금을 확인하고 plan의 비용 예와 비교한다(월 상한 $50, 카메라 3대로 $150).
 - [ ] T052 🧑 FrisseWind.nu에 시연 결과를 공유한다(spec Assumptions "허가").
 - [ ] T053 🧑 PR: spec·plan·tasks와 커밋 가능한 코드(`src/`, `tests/`, `config/live_worker.example.toml`, `scripts/install_live_worker_task.ps1`, `services/dashboard-api/app/smoke_live.py`·`main.py` 한 줄·`tests/test_smoke_live.py`)를 올리고 본문에 `Closes #<이슈번호>`. push는 사람이 한다.
+
+---
+
+## Phase 7: User Story 4 — 카메라 3대 (Priority: P1) 🎯 PR #116에 함께
+
+> **2026-12-09 추가**(B 결정, spec Q13·FR-017·SC-010). 리뷰 중인 첫 PR(#116)에 함께 넣어, A가 화면(T033)을 처음부터 카메라 3대 기준으로 만든다. 계약은 이미 고쳤다(T054).
+
+**Goal**: FrisseWind 카메라 3대를 한 작업자 PC에서 동시에 분석·기록하고, 회원이 고른 카메라 영상만 시청 시 송출한다.
+
+**정한 것 (2026-12-09)**
+- 카메라 ID: `kooks1`(Kooksfabriek 1, 지금 카메라), `kooks2`(Kooksfabriek 2), `hoogovens67`(Hoogovens 6&7).
+- 경로: **모든 카메라를 `smoke-live/<camera>/...`로**(카메라 1대 경로도 옮김. 그 전 기록은 시험 기록이라 옮기지 않음). 그 아래 구조와 기록 형식(`schema_version` 1)은 그대로.
+- 작업자: 카메라마다 설정 파일 하나로 따로 실행. 다른 값은 `source`, `upload.prefix`, `broadcast.stream_key_param`, `spool.dir`.
+- API 설정: `SMOKE_LIVE_CHANNEL_ARN`·`SMOKE_LIVE_PLAYBACK_URL` 대신 `SMOKE_LIVE_CAMERAS`(JSON) 하나(plan "API" 3).
+- PC 부하: 같은 카메라 3개 동시 분석·인코딩 통과(research R3, CPU 평균 41%).
+
+**평가 누수 주의 (spec 104)**
+- `kooks1`·`hoogovens67`은 spec 104 평가셋(kooks_1_val, heldout_v2 = kooks_1_test + hoogovens_6_7) 카메라다. 시연에서 얻은 프레임·경보를 학습에 쓰지 않는다.
+- `kooks2`는 학습 카메라(ft_train/ft_val)라 모델이 이미 본 장면이다. 세 카메라의 경보 빈도·정확도를 비교할 때 이 차이를 적는다.
+
+**아직 확인할 것**
+- FrisseWind 허가가 세 카메라 모두에 해당하는지(지금 허가: 라이브 스트림 연구 사용 + 재배포·표시).
+- IVS 월 상한: **$150으로 정함**(B 결정 2026-12-09, 월 100시간·평균 2명 기준 3대 동시 시청 약 $135). A가 T059에서 예산 값을 바꾼다.
+
+**작업**
+- [x] T054 B: spec.md(Q13, FR-007·FR-017, SC-010, 입력 가정), plan(규모, A 추가 요청 표, API 설정), 계약(`s3-layout.md` 카메라 ID·경로, `streaming-control.md` 카메라 목록·카메라별 시청 신호·재생 토큰, `live-records.md` API 표)을 고친다.
+- [ ] T055 B: `services/dashboard-api/tests/test_smoke_live.py`에 테스트를 먼저 더한다: 카메라 목록, 모든 라우트의 `camera` 필수·모르는 카메라 404 `unknown_camera`, 카메라별 경로(`smoke-live/<camera>/status/latest.json` 등), 시청 신호 경로, 재생 토큰의 채널 ARN이 그 카메라 것, 응답에 `camera`.
+- [ ] T056 B: `app/smoke_live.py`를 T055에 맞게 고친다(`SMOKE_LIVE_CAMERAS` 읽기, `GET /cameras`, `camera` 파라미터·본문). ruff·pytest 통과.
+- [ ] T057 B: 작업자 확인·수정: (1) `upload.prefix`가 기록·사진·시청 신호 경로에 모두 붙는지 테스트, (2) `spool.dir`이 비면 기본 폴더를 카메라마다 다르게(`%LOCALAPPDATA%\smoke-live\spool\<camera>`, 같은 폴더를 쓰면 다른 카메라 경로로 올라갈 수 있음). 테스트 먼저.
+- [ ] T058 B: 설정 예시를 카메라 3대 기준으로 고친다(`config/live_worker.example.toml`의 `prefix = "smoke-live/kooks1/"` 등, 다른 두 카메라는 바꿀 값만 주석으로). 실제 설정 3개는 커밋하지 않는다.
+- [ ] T059 [A] 인프라: 카메라 목록으로 IVS 채널 3개, 송출 키 SSM 자리 3개, 카메라별 수명 주기, 작업자·API 권한 `smoke-live/*/...`, API 설정 `smoke-live-cameras`, 예산 월 $150(plan "A에 요청" 추가 표).
+- [ ] T060 [A] web-v3 CCTV 탭(T033)을 카메라 선택 기준으로: `GET /cameras`, 모든 호출에 `camera`, 카메라를 바꾸면 즉시 시청 신호.
+- [ ] T061 🧑 B: 세 카메라 동시 라이브 시험(카메라마다 분석 1.8fps 이상·버림 0, 업로드 대역폭), 한 카메라만 볼 때 그 카메라만 송출되는지(SC-010, T034와 같은 방법).
 
 ---
 
@@ -168,7 +204,8 @@ description: "105 굴뚝 연기 실시간 탐지 시연 — 결과 릴레이 방
 - **Phase 4 (US2)**: Phase 2 뒤. T036은 T026(작업자 스크립트)에 덧붙이므로 T026 뒤.
 - **Phase 5 (US3)**: ⏸ 후속(이번 범위 밖).
 - **API(T032·T037)**: Phase 2의 계약 형식(T011·T012)만 있으면 작업자·AWS 없이 가짜 S3로 만들 수 있다. 실제 연결은 T029 뒤.
-- **Phase 6 (Polish)**: T047은 실제 시연 전 언제든. 나머지는 원하는 스토리가 끝난 뒤.
+- **Phase 6 (Polish)**: T047은 실제 시연 전 언제든. T048은 ⏸ 후속(이번 범위 밖). 나머지는 원하는 스토리가 끝난 뒤.
+- **Phase 7 (카메라 3대)**: PR #116에 함께. T055 → T056(API), T057 → T058(작업자)은 서로 독립. T059·T060(A)은 계약(T054)만 있으면 시작할 수 있다. T061은 T056~T060 뒤.
 
 ### 스토리 안의 순서
 
@@ -214,4 +251,4 @@ B: T016~T028 (로컬), T032·T037 (API, 가짜 S3)   A: T029 (Terraform), T033·
 - 작업 수: 53개(Setup 6, Foundational 9, US1 19, US2 7, US3 5, Polish 7). 이번 범위는 US3를 뺀 **48개**.
 - 담당(2026-12-07 Q11·Q12): API 라우트(T032·T037)는 B(A 리뷰), 시연 화면(T033·T038, web-v3 CCTV 탭)과 AWS(T029)는 A.
 - 기록 형식을 바꾸면 [contracts/live-records.md](contracts/live-records.md)의 "바꾸는 규칙"을 따른다(필드 추가는 `schema_version` 유지, 뜻 변경은 올리고 A에 알림).
-- 시연 결과(프레임·경보)를 spec 104 학습 데이터로 쓰지 않는다(kooks_1 평가셋 누수 방지).
+- 시연 결과(프레임·경보)를 spec 104 학습 데이터로 쓰지 않는다(kooks_1 평가셋 누수 방지). Phase 7에서 Hoogovens 6&7을 더하면 이 카메라도 같다(heldout_v2).

@@ -107,10 +107,15 @@
 
 API는 위 파일 내용을 그대로 넘긴다(B가 구현, 화면 요구가 있으면 A와 정해 필드를 더한다).
 
-| 라우트 (제안) | 내용 |
+**카메라 3대(2026-12-09)**: 기록 파일 형식은 그대로이고, 카메라마다 경로가 나뉜다([s3-layout.md](s3-layout.md)). 라우트는 모두 `camera`(카메라 ID)를 받고, 모르는 카메라면 404 `unknown_camera`. 응답에 `camera`를 더한다(필드 추가라 `schema_version` 그대로).
+
+| 라우트 | 내용 |
 |---|---|
-| `GET /api/smoke-live/status` | `status/latest.json` + 서버가 계산한 `paused`(30초 규칙). 파일이 없으면 `{"paused": true}`만 |
-| `GET /api/smoke-live/events?limit=20` | `{"events": [...]}` 최근 이벤트 파일들(가장 최근 `run_id` 우선, 최신순, 1~50). 사진이 있으면 API가 `snapshot_url`(10분 서명 URL)을 더한다 |
-| `GET /api/smoke-live/series?minutes=5` | `{"run_id", "lines": [...]}` 지금 run의 최근 시계열 줄(1~30분). 그래프용이라 기본은 `boxes`·`polys`를 빼고, `shapes=true`면 넣는다(5분이면 좌표가 수 MB) |
-| `POST /api/smoke-live/viewer` | 시청 신호 ([streaming-control.md](streaming-control.md)) |
-| `GET /api/smoke-live/playback-token` | 재생 주소 + 토큰 ([streaming-control.md](streaming-control.md)) |
+| `GET /api/smoke-live/cameras` | `{"cameras": [{"id", "name"}, ...]}` 카메라 목록(API 설정 순서) |
+| `GET /api/smoke-live/status?camera=` | 그 카메라의 `status/latest.json` + 서버가 계산한 `paused`(30초 규칙) + `camera`. 파일이 없으면 `{"camera", "paused": true}`만 |
+| `GET /api/smoke-live/events?camera=&limit=20` | `{"camera", "events": [...]}` 그 카메라의 최근 이벤트 파일들(가장 최근 `run_id` 우선, 최신순, 1~50). 사진이 있으면 API가 `snapshot_url`(10분 서명 URL)을 더한다 |
+| `GET /api/smoke-live/series?camera=&minutes=5` | `{"camera", "run_id", "lines": [...]}` 그 카메라 지금 run의 최근 시계열 줄(1~30분). 그래프용이라 기본은 `boxes`·`polys`를 빼고, `shapes=true`면 넣는다(5분이면 좌표가 수 MB) |
+| `POST /api/smoke-live/viewer` | 시청 신호, 본문에 `camera` ([streaming-control.md](streaming-control.md)) |
+| `GET /api/smoke-live/playback-token?camera=` | 그 카메라 채널의 재생 주소 + 토큰 ([streaming-control.md](streaming-control.md)) |
+
+`run.json`의 `source`는 그 작업자 설정의 카메라 이름이다. 카메라 ID와 같게 `frissewind-<camera>`로 적는다(예: `frissewind-kooks1`).

@@ -35,7 +35,7 @@ API는 기록 계약을 정한 B가 만들고 A가 리뷰한다(2026-12-07 결�
 
 **Constraints**: 회원 전용(영상 포함), YouTube 차단 우회 금지, 영상·프레임·키를 저장소에 넣지 않음, 원본 TMS 버킷과 분리, 송출 대역폭 약 2.6 Mbps(영상 2.5 + 무음 오디오 0.13), 비용 월 상한(A와 정함, 제안 $50).
 
-**Scale/Scope**: 카메라 1대, 작업자 1대, 시청자 회원 수 명, 경보 하루 수십 건 이하, 시계열 기록 하루 약 86,400점(2fps × 하루 / 묶음 1초 → 파일은 분당 1개).
+**Scale/Scope**: 카메라 3대(2026-12-09, 처음 계획은 1대), 작업자 PC 1대에서 카메라마다 작업자 하나씩, 시청자 회원 수 명, 경보 하루 수십 건 이하, 시계열 기록 하루 약 86,400점(2fps × 하루 / 묶음 1초 → 파일은 분당 1개).
 
 ## Constitution Check
 
@@ -65,7 +65,7 @@ API는 기록 계약을 정한 B가 만들고 A가 리뷰한다(2026-12-07 결�
 
 작업자 IAM 사용자는 `s3:DeleteObject`, 다른 버킷, IVS 관리 권한을 갖지 않는다. 접근 키는 사람이 만들어 작업자 PC에만 넣고 90일마다 바꾼다.
 
-**예상 비용**([research R1](research.md)): 입력 $0.20/송출 시간(BASIC) + 출력 $0.125/시청 시간(한국 HD). 월 100시간 송출·평균 2명 시청이면 약 $45, 리허설 수준(월 10시간·3명)이면 약 $6. S3는 하루 수 MB와 초당 몇 건 요청이라 월 $1~2. 첫 12개월은 BASIC 입력 월 5시간·SD 출력 월 100시간 무료. **월 상한 제안 $50**, 넘을 때 기존 비용 알림으로 메일.
+**예상 비용**([research R1](research.md)): 입력 $0.20/송출 시간(BASIC) + 출력 $0.125/시청 시간(한국 HD). 월 100시간 송출·평균 2명 시청이면 약 $45, 리허설 수준(월 10시간·3명)이면 약 $6. S3는 하루 수 MB와 초당 몇 건 요청이라 월 $1~2. 첫 12개월은 BASIC 입력 월 5시간·SD 출력 월 100시간 무료. **월 상한 제안 $50**, 넘을 때 기존 비용 알림으로 메일. **2026-12-09 카메라 3대로 $150으로 올림**(채널마다 송출 시간이 따로 붙어 3대를 동시에 보면 약 3배, 아래 "A에 요청" 추가 표).
 
 **외부 패키지·프로그램**: `streamlink`(YouTube 라이브 주소 얻기, 연구 허가 범위의 공개 라이브만), `ffmpeg`(H.264 인코딩·RTMPS 송출, 파이썬 바깥 실행 파일), `boto3`(S3·SSM). `ultralytics`는 spec 104와 같이 T008 결정 전까지 관련 스크립트를 커밋하지 않는다.
 
@@ -177,6 +177,19 @@ services/dashboard-api/
 4. dashboard-api 서버 역할에 위 권한 추가, 서버 환경 변수 추가(아래 API 3).
 5. SSM SecureString 자리 2개: `/tms/smoke-live/ivs-stream-key`, `/tms/smoke-live/playback-private-key`. 값은 Terraform 밖에서 넣는다(상태 파일에 남지 않음, A 확인).
 6. 비용 알림에 IVS 추가, 월 상한 $50 제안.
+**추가 요청 (2026-12-09, 카메라 3대 — tasks Phase 7)**: 카메라 목록 `kooks1`·`kooks2`·`hoogovens67`([contracts/s3-layout.md](contracts/s3-layout.md))을 하나 두고 그 목록으로 만든다.
+
+| 항목 | 바꿀 것 |
+|---|---|
+| 채널 | 카메라마다 1개(지금 `tms-smoke-live` 채널은 `kooks1`로 써도 됨). 재생 키 쌍은 그대로 하나 |
+| 송출 키 | SSM 자리 카메라마다 `/tms/smoke-live/ivs-stream-key/<camera>`(값은 사람이 넣음) |
+| 수명 주기 | 카메라마다 `smoke-live/<camera>/snapshots/` 30일, `smoke-live/<camera>/control/viewers/` 1일(수명 주기는 와일드카드가 안 됨) |
+| 작업자 권한 | 경로를 `smoke-live/*/status/*` 등으로(`*` = 카메라), 시청 신호 목록 조건 `smoke-live/*/control/viewers/*`, 송출 키 `/tms/smoke-live/ivs-stream-key/*` |
+| API 권한 | 같은 방식으로 `smoke-live/*/...` |
+| API 설정 | `smoke-live-channel-arn`·`smoke-live-playback-url` 대신 `smoke-live-cameras`(JSON, 아래 API 3) |
+| 예산 | **월 상한 $50 → $150**(B 결정 2026-12-09, `ivs_budget_usd`). 월 100시간·평균 2명 기준 카메라 선택(한 번에 1대 송출) 약 $45, 3분할(3대 동시) 약 $135. 예산은 알림만 하고 송출을 막지 않는다 |
+| 화면 | 카메라 선택(또는 3분할), 시청 신호·재생 토큰에 `camera` |
+
 7. **시연 화면**: web-v3(`smokestack-guard-web-v3`) **CCTV 탭**에 붙인다(프론트는 A 담당, 2026-12-07 A 답변). 내용: IVS 웹 플레이어(영상) + 아래 경보 로그·면적 그래프, 상태 표시(실시간 분석 중 / 분석 일시 중지 / 영상 준비 중), "연구 시연 · 수증기에 반응할 수 있음"·사용 모델 표시, 1~2초 폴링, 페이지가 보이는 동안 30초마다 시청 신호.
 8. `services/dashboard-api` PR 리뷰(`smoke_live.py`).
 
@@ -185,6 +198,7 @@ services/dashboard-api/
 1. 라우트(모두 회원 전용 `CurrentUser`): 상태, 최근 경보, 최근 시계열, 시청 신호, 재생 토큰. 형식은 [contracts/live-records.md](contracts/live-records.md)와 [contracts/streaming-control.md](contracts/streaming-control.md).
 2. 재생 토큰: SSM의 비밀키로 ES384 JWT 서명(이미 있는 `pyjwt[crypto]`, 새 패키지 없음), 만료 10분, 허용 출처 = 사이트 도메인(기존 `APP_ORIGIN` 환경 변수).
 3. 환경 변수(서버 설정, 비밀값 아님, A가 SSM `/tms/app/config/smoke-live-*`에 두어 배포 때 서버가 받음): `SMOKE_LIVE_BUCKET`, `SMOKE_LIVE_PREFIX`, `SMOKE_LIVE_CHANNEL_ARN`, `SMOKE_LIVE_PLAYBACK_URL`(재생 주소 `…m3u8`, 뒤에 `?token=`), `SMOKE_LIVE_PLAYBACK_KEY_PARAM`(재생 비밀키의 SSM **이름**). 값이 없으면(로컬 PC 등) 해당 라우트는 503으로 답한다.
+   - **2026-12-09 카메라 3대로 바꿈**: `SMOKE_LIVE_CHANNEL_ARN`·`SMOKE_LIVE_PLAYBACK_URL` 대신 `SMOKE_LIVE_CAMERAS` 하나(JSON 문자열, 카메라 ID → `{"name", "channel_arn", "playback_url"}`, 순서 = 화면 순서). 나머지 3개는 그대로. 각 카메라 기록은 `SMOKE_LIVE_PREFIX` + `<camera>/` 아래([contracts/s3-layout.md](contracts/s3-layout.md)).
 4. 재생기: 화면은 IVS 공식 웹 플레이어(amazon-ivs-player)를 쓴다(022 research R9). 일반 HLS 재생기보다 지연이 짧아(약 2~5초 대 6~15초) 경보 로그와 영상의 어긋남이 줄어든다. API의 재생 토큰 형식은 재생기와 무관하다.
 
 ## D

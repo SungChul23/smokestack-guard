@@ -33,6 +33,7 @@ spec: [spec.md](spec.md) · plan: [plan.md](plan.md)
 - **Decision**: ffmpeg로 RTMPS 송출. `rtmps://<수신 서버>:443/app/<송출 키>`. H.264(Main), **CBR 2.5 Mbps**, 720p, 원본 fps(30), **키프레임 2초**, YUV420P. 오디오는 원본에 소리가 없어도 **무음 AAC 트랙**(128 Kbps, 48 kHz)을 넣는다.
 - **Rationale**: IVS 송출 설정 공식 권장값(CBR만 사용, 키프레임 2초 또는 1초, 720p는 4.5 Mbps 이하). 오디오가 필수라는 문장은 없지만 공식 ffmpeg 예시가 모두 AAC를 넣고 있어 호환을 위해 넣는다. 송출 키는 비밀값이라 SSM SecureString에 사람이 넣고 작업자는 이름으로 읽는다.
 - **작업자 PC 도구 (2026-12-07 확인)**: ffmpeg 9.0.2(gyan.dev full build, winget), Python 3.12.10, streamlink 8.6.3, yt-dlp 2026.11.23, OpenCV 5.1.0, ultralytics 8.4.218, boto3 1.44.19. 시간 동기화 동작(stratum 3), 전원 연결 시 절전 꺼짐(배터리일 때 20분 뒤 절전 → 작업자는 전원 연결로 운영).
+- **2026-12-09 부하 측정 (카메라 3개 확장 검토)**: `--bench-encode`(송출과 같은 x264 인코딩을 하고 결과는 버림, AWS 안 씀)로 같은 카메라 작업자 3개를 동시에 5분 돌렸다. 작업자마다 분석 1.93 fps, 고르게 풀기 버림 0, 인코딩 대기열 버림 0(1차 측정), CPU(i5-1240P) 평균 41%·최고 50%, 클럭 저하 없음, GPU(RTX 3050 Ti 4GB) 사용률 대부분 10% 이하·67℃ 이하. → **이 PC는 3개 동시 분석·인코딩을 감당한다.** 남은 조건은 PC 밖: 업로드 대역폭(3 × 약 2.7 Mbps), IVS 채널 3개·비용, 계약(`status/latest.json` 하나)·API·화면 변경, FrisseWind 사용 범위. MVP는 1개로 두고 확장은 후속. NVENC는 NVIDIA 드라이버가 오래돼(610 미만) 지금은 쓸 수 없다.
 - **Alternatives**: OBS로 송출(박스를 그린 영상을 만들어 OBS로 넘기는 단계가 하나 더 생김), GPU 인코딩(작업자에 GPU를 요구하지 않기로 함, spec Q5).
 
 ## R4. YouTube stream 주소의 만료와 재발급
@@ -53,7 +54,8 @@ spec: [spec.md](spec.md) · plan: [plan.md](plan.md)
 
 ## R6. 작업자 PC 24시간 운영
 
-- **Decision**: Windows 작업 스케줄러에 "로그온 시 실행"과 "실패하면 1분 뒤 다시 시작(최대 무제한)"을 건다. 절전 모드는 끈다. 작업자는 시작할 때 실행 ID를 새로 만든다.
+- **Decision**: Windows 작업 스케줄러에 "로그온 시 실행 + 1분마다 반복(끝없이), 이미 돌고 있으면 새로 띄우지 않음(`IgnoreNew`), 실행 시간 제한 없음"을 건다. 절전 모드는 끈다. 작업자는 시작할 때 실행 ID를 새로 만든다. 등록 스크립트: `scripts/install_live_worker_task.ps1`.
+- **구현 메모 (2026-12-08)**: "실패 시 다시 시작" 설정은 작업이 **시작에 실패**할 때만 동작하고, 파이썬이 오류 코드로 끝난 경우는 잡지 못한다. 그래서 1분 반복 + `IgnoreNew`로 "꺼져 있으면 1분 안에 다시 띄움"을 만든다. 출력은 `--log`로 `%LOCALAPPDATA%\smoke-live\logs\worker.log`(저장소 밖)에 남긴다.
 - **Rationale**: 추가 설치 없이 Windows 기본 기능으로 된다. 서비스 등록 도구(NSSM 등)는 외부 프로그램 설치가 필요하다.
 - **Alternatives**: 수동 실행만(24시간 목표와 맞지 않음), Windows 서비스 등록(설치·권한이 늘어남).
 

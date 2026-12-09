@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 from analyze_video import make_detector, resolve
-from src.broadcaster import Broadcaster, ffmpeg_args, ssm_stream_key
+from src.broadcaster import Broadcaster, ffmpeg_args, ssm_stream_key, null_args
 from src.live_config import ConfigError, load_config
 from src.live_records import make_run_id, run_key, run_record
 from src.live_worker import LiveSession, UploadPump, control_tick, local_put
@@ -41,6 +41,7 @@ def parse_args():
     ap.add_argument("--duration", type = float, default = 0, help = "이 초만큼 돌고 멈춤. 0이면 멈출 때까지")
     ap.add_argument("--local-dir", default = "results/live", help = "--no-upload일 때 기록을 쓸 폴더")
     ap.add_argument("--pace-delay", type = float, default = 6.0, help = "라이브 조각을 고르게 풀기 위한 지연 초")
+    ap.add_argument("--bench-encode", action = "store_true", help = "측정용: 송출 대신 인코딩 결과를 버림")
     return ap.parse_args()
 
 def detector(cfg, device):
@@ -116,7 +117,9 @@ def main():
 
     # ---------- 송출: 송출 키는 메모리에만 ----------
     caster = None
-    if cast_on:
+    if a.bench_encode:
+        caster = Broadcaster(lambda: null_args(video), size = (video["width"], video["height"]))
+    elif cast_on:
         try:
             key = ssm_stream_key(cfg["upload"]["aws_profile"], cfg["broadcast"]["stream_key_param"])
         except Exception as e:
@@ -191,10 +194,12 @@ def main():
                                              args = (session, broadcasting, stop, stop_flag.wait)),
                             threading.Thread(target = pacer.run, daemon = True, args = (stop, stop_flag.wait))]
 
-    if caster:
+    if caster and not a.bench_encode:
         threads.append(threading.Thread(target = control_loop, daemon = True))
     for th in threads:
         th.start()
+    if a.bench_encode:
+        caster.ensure(True)
     print(f"시작: {run_id}  카메라 {cfg['source']['name']}  모델 {model['name']}({device})  "
           f"기록 {where}  송출 {'시청 시' if caster else '끔'}  (Ctrl+C로 멈춤)")
 
