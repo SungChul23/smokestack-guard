@@ -177,7 +177,7 @@ class FakeConn:
             return FakeResult(self.tables.get("decisions", []))
         elif s.startswith("SELECT max(measured_at)"):
             return FakeResult([(self.tables.get("latest"),)])
-        elif "FROM ref.v_stack WHERE" in s:
+        elif "FROM ref.v_stack v WHERE" in s:
             return FakeResult(STACKS)
         elif "FROM ref.site si" in s:
             return FakeResult(self.tables.get("sites", []))
@@ -225,13 +225,13 @@ def test_sites_and_day(conn):
 
 def test_day_is_cached_while_latest_slot_is_the_same(conn):
     client.get("/api/day", headers=member())
-    n = sum("FROM obs.measurement_30m m" in " ".join(q[0].split()) for q in conn.sql)
+    n = len(_obs_sql(conn))
     client.get("/api/day", headers=member())
     client.get("/api/day", headers=member())
-    assert sum("FROM obs.measurement_30m m" in " ".join(q[0].split()) for q in conn.sql) == n == 1
+    assert len(_obs_sql(conn)) == n == 1
     conn.tables["latest"] = LATEST + timedelta(minutes=30)  # 새 시각이 적재되면 다시 만든다
     client.get("/api/day", headers=member())
-    assert sum("FROM obs.measurement_30m m" in " ".join(q[0].split()) for q in conn.sql) == 2
+    assert len(_obs_sql(conn)) == 2
 
 
 def test_series_spans_everything_the_stack_has(conn):
@@ -254,7 +254,10 @@ def test_series_spans_everything_the_stack_has(conn):
 def test_series_is_cached_per_stack_and_checks_the_stack(conn):
     client.get("/api/series", params={"stack": "100:1"}, headers=member())
     client.get("/api/series", params={"stack": "100:1"}, headers=member())
-    n = sum("m.stack_key = %s" in q[0] and "unnest" not in q[0] for q in conn.sql)
+    n = sum(
+        "m.stack_key = %s" in q[0] and "unnest" not in q[0] and "v_stack" not in q[0]
+        for q in conn.sql
+    )
     assert n == 1  # 같은 시각이면 다시 읽지 않는다(재는 물질 조회는 빼고 센다)
     r = client.get("/api/series", params={"stack": "999:9"}, headers=member())
     assert r.status_code == 404 and r.json()["detail"]["code"] == "no_stack"
@@ -348,7 +351,7 @@ def _obs_sql(conn):
     return [
         (" ".join(q.split()), p)
         for q, p in conn.sql
-        if "FROM obs.measurement_30m m" in q and "unnest" not in q
+        if "FROM obs.measurement_30m m" in q and "unnest" not in q and "ref.v_stack" not in q
     ]
 
 
@@ -438,3 +441,14 @@ def test_series_cache_is_per_item_list(conn):
     ).json()
     assert "nox" in a["stacks"]["100:1"] and "tsp" in b["stacks"]["100:1"] and b == c
     assert len(_obs_sql(conn)) == 2  # 세 번째는 캐시
+
+
+def test_stack_list_keeps_only_site_list_or_main_item_stacks():
+    """먼지 전용 굴뚝이 들어와도 기존 굴뚝의 화면 키(-2 순서)가 바뀌지 않게 목록을 제한한다(023)."""
+    sql = " ".join(dashboard.STACK_SQL.split())
+    assert "v.source = 'site_list'" in sql and "m.item IN ('nox', 'sox')" in sql
+    # 같은 사업장·번호에 이름순으로 앞서는 먼지 전용 굴뚝이 섞이면 기존 키가 밀린다
+    old = [("b|S1|1", "100", "1"), ("c|S1|1", "100", "1")]
+    dust_only = ("a|S1|1", "100", "1")
+    assert dashboard.stack_keys(old)["b|S1|1"][0] == "100:1"
+    assert dashboard.stack_keys([*old, dust_only])["b|S1|1"][0] == "100:1-2"
