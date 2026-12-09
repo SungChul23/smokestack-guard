@@ -101,6 +101,28 @@ aws quicksight describe-asset-bundle-export-job ... --query DownloadUrl   # 5분
 
 받은 묶음에 비밀번호·개인 이메일이 없는지 확인한 뒤 커밋한다.
 
+## 7. B · 연기 라이브 탭 (2026-12-09, #138, R16)
+
+| # | 무엇 | 누가 | 확인 |
+|---|---|---|---|
+| 1 | `tms-ops-dashboard` plan·apply: Glue 표 3개(`smoke_live_daily`·`smoke_event`·`smoke_viewers_5m`), Quick 데이터셋 3개 + 갱신 예약 3개, 수집 Lambda 코드·환경 변수 2개·권한 4문장 | 사람 | 추가 9 · 변경 2(Lambda 코드·역할 정책) 근처, 삭제 0 |
+| 2 | 지난 기록: `aws lambda invoke --cli-read-timeout 900 --function-name tms-ops-collect --cli-binary-format raw-in-base64-out --payload '{"date":"2026-12-09"}' out.json` (12-09가 카메라 3대 첫날) | 사람 | `out.json`의 `failures`가 빈 목록, `smoke_*` 행 수가 0보다 크다 |
+| 3 | Quick 데이터셋 `ops-smoke`·`ops-smoke-ev`·`ops-smoke-5m` "지금 새로 고침" (다음 날부터는 11:00 자동) | 사람 | 가져오기 성공 |
+| 4 | `cd services/ops-dashboard/definition && ../../dashboard-load/.venv/bin/python deploy.py --dry-run` → `deploy.py` | 사람 | 탭 6개, "B · 연기 라이브"가 B · 수집 옆 |
+| 5 | SC-008 대조 (아래 SQL, 작업 그룹 `tms-ops`) | 사람 | 탭 숫자와 같다 |
+
+```sql
+-- 카메라별 경보 수·송출 시간·송출 효율 (탭 "카메라별"과 같아야 한다)
+SELECT camera, events_confirmed, broadcast_s, watched_broadcast_s,
+       round(watched_broadcast_s / nullif(broadcast_s, 0), 3) AS eff
+FROM tms_ops.smoke_live_daily WHERE dt = '2026-12-09' ORDER BY camera;
+-- 경보 행 수가 위 events_confirmed와 같은가
+SELECT camera, count(*) FROM tms_ops.smoke_event WHERE dt = '2026-12-09' GROUP BY camera;
+```
+
+- 원천 쪽 대조(선택): `aws s3 ls s3://smokestack-vision-live-952900391026/smoke-live/kooks1/events/`의 12-09 파일 수, CloudWatch `AWS/IVS LiveInputTime`(채널 ID, 1분, 합).
+- 1분 IVS 지표는 15일 보관이라 지난 기록은 2주 안에 채운다.
+
 ## 6. 운영
 
 - **RDS가 꺼진 동안**(`rds_enabled=false`): 갱신이 실패하고 현황판은 마지막 값을 보여 준다. 다시 켜면 다음 갱신에서 따라잡는다(되돌아보기 2일을 넘게 꺼졌으면 전체 갱신 한 번).
