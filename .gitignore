@@ -23,6 +23,9 @@ coverage.xml
 .terraform/
 *.tfstate
 *.tfstate.*
+# Terraform plan 파일 (설정·상태 값이 담긴다, 커밋하지 않음)
+tfplan
+*.tfplan
 *.tfvars
 !*.tfvars.example
 crash.log
