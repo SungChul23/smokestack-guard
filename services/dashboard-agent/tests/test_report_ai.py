@@ -50,7 +50,7 @@ def test_facts_precompute_ratio_diff_and_probability(pgdb):
 
     dec = latest_decisions(pgdb, [stack_key("S1", "1")])
     f = facts(payload(), dec)
-    assert "허용기준의 120%" in f and "직전 기간보다 2칸 많음" in f and "60분 안 진입 확률 64%" in f and "AI 판정 경고(11-12 11:00 판정" in f
+    assert "허용기준의 120%" in f and "직전 기간보다 2칸 많음" in f and "60분 안 위험 진입 점수 64%(모델 참고)" in f and "확률" not in f and "AI 판정 경고(11-12 11:00 판정" in f
 
 
 def test_unknown_numbers_catch_invented_values():
@@ -139,7 +139,7 @@ def test_held_judgment_hides_prediction_and_shows_its_time(pgdb):
     assert f["prob"] is None and f["peak_pct"] is None and "11-12 11:00 판정" in f["reason"]
     assert out["target"] == "다음 60분(11-12 11:00 AI 판정 기준)"
     src = facts(payload(), __import__("app.report_ai", fromlist=["x"]).latest_decisions(pgdb, [k]))
-    assert "AI 판정 판단 보류(11-12 11:00 판정, 리포트 기간 뒤의 판정, 이유: 판정에 필요한 이력이 부족함, 예측값 없음)" in src and "진입 확률" not in src
+    assert "AI 판정 판단 보류(11-12 11:00 판정, 리포트 기간 뒤의 판정, 이유: 판정에 필요한 이력이 부족함, 예측값 없음)" in src and "진입 점수" not in src
 
 
 def test_without_period_it_falls_back_to_card_numbers(pgdb):
@@ -173,3 +173,16 @@ def test_a_new_judgment_or_a_failed_summary_is_not_reused(pgdb):
     summarize(payload(), pgdb, good, "m", NOW)
     assert len(good.calls) == 2  # 판정이 바뀌면 새로 만든다
 
+
+
+def test_already_in_risk_has_no_score_only_the_measured_ratio(pgdb):
+    """12-09: 판정 때 이미 90% 이상이면 진입 예측 대상이 아니다 → 점수·예상 최고를 비우고 실측을 적는다(화면 isAlreadyInRisk와 같다). 등급(높음·보통·낮음)은 없다."""
+    _seed(pgdb, at=T)
+    k = stack_key("S1", "1")
+    pgdb.conn.execute("UPDATE ml.decision SET stage = '위험', ratio_pct = 95.0 WHERE stack_key = %s AND item = 'nox'", [k])
+    out = summarize(payload(), pgdb, Model(error=TimeoutError("x")), "m", NOW)
+    f = out["forecasts"][k]
+    assert f["prob"] is None and f["peak_pct"] is None and "이미 기준의 95%" in f["reason"] and "진입 예측 대상이 아님" in f["reason"]
+    assert set(f) == {"prob", "peak_pct", "window", "reason"}  # 등급 칸 없음
+    src = facts(payload(), __import__("app.report_ai", fromlist=["x"]).latest_decisions(pgdb, [k]))
+    assert "이미 기준의 95%라 진입 예측 대상 아님" in src and "진입 점수" not in src

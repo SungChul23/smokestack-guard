@@ -4,7 +4,7 @@
 - 12-07: 카드 숫자를 되읽기만 하던 문제 → 기간(period_start·period_end)이 오면 서버가 흐름(구간별 최고의 오름·내림),
   마지막 값, 근접 칸, 끊김(횟수·길이, 직전 기간과 비교), 직전 기간 최고를 계산해 넣고, 모델은 카드에 없는 점을 쓴다.
   기준 대비·수신률은 카드처럼 내림한다(68.9 → 68%, 89.58 → 89.5%).
-- 굴뚝별 예측(진입 확률·단계·예측 비율)은 모델이 아니라 AI 판정 표(ml.decision)에서 코드가 채운다(위험 등급도 화면 코드가 확률로 정함).
+- 굴뚝별 예측(진입 점수·단계·예측 비율)은 모델이 아니라 AI 판정 표(ml.decision)에서 코드가 채운다. 등급(높음·보통·낮음)은 붙이지 않고 수치만(12-09).
   판단 보류면 확률·예상 최고를 비운다. 판정 시각을 예측 대상 글에 적는다(리포트 기간과 다른 때일 수 있다).
 - 모델 응답은 10초 안에 와야 하고, 요약의 숫자가 사실 목록에 없으면 버린다(실패 → PDF는 한 줄 상자). 실측(12-04): 1.6~3.6초.
 - 숫자·표·그래프는 항상 코드 값이다. AI 상자 안의 글만 모델이 쓴다(spec 322 FR-1 예외).
@@ -27,6 +27,7 @@ TIMEOUT_S = 10.0
 MAX_STACKS = 40
 FLOW_STACKS = 5  # 흐름을 계산해 넣는 굴뚝 수(기준 대비 최고가 높은 순)
 HOLD = "판단 보류"
+RISK_PCT = 90.0  # 이미 이 이상이면 진입 예측 대상이 아니다
 KST = timezone(timedelta(hours=9))
 ITEMS = {"nox": "NOx", "sox": "SOx"}
 SYSTEM = """당신은 굴뚝 TMS 운영 리포트 PDF의 'AI 요약' 상자를 쓴다. 아래 [사실]만 근거로 쓴다.
@@ -37,7 +38,7 @@ SYSTEM = """당신은 굴뚝 TMS 운영 리포트 PDF의 'AI 요약' 상자를 �
 - 둘째 문장: 끊김·수신 변화(직전 기간과 비교)나 직전 기간 최고와의 차이 중 더 눈에 띄는 것.
 - 셋째 문장: AI 판정. 판정 시각을 함께 쓰고, 판단 보류면 그 이유와 예측을 참고하기 어렵다는 것만 쓴다.
 - 굴뚝이 여럿이면 [흐름]이 있는 굴뚝 가운데 가장 주의할 곳의 이름을 들어 쓴다. [흐름]이 없으면 기간 전체의 초과·수신률을 짧게 쓴다.
-- 용어: 허용기준(한계값 아님), 수신률(수신율 아님), 기준 대비 %, AI 판정 단계(정상·주의·경고·위험·초과), 60분 안 진입 확률.
+- 용어: 허용기준(한계값 아님), 수신률(수신율 아님), 기준 대비 %, AI 판정 단계(정상·주의·경고·위험·초과), 60분 안 위험 진입 점수(모델 참고, 확률이 아니다. 높다·낮다로 등급을 매기지 않고 숫자 그대로 쓴다).
 - 법적 위반을 단정하지 않는다. 원인(가동·설비)을 짐작하지 않는다. 마크다운·목록 기호를 쓰지 않는다."""
 
 PROMPT_VER = hashlib.sha256(SYSTEM.encode()).hexdigest()[:12]  # 지시문이 바뀌면 저장한 요약을 쓰지 않는다
@@ -142,15 +143,21 @@ def latest_decisions(db: Any, keys: list[str]) -> dict[str, dict]:
 
 
 def forecasts(decisions: dict[str, dict]) -> dict[str, dict]:
-    """PDF 굴뚝 행의 예측 한 줄(화면 normalizeAi 모양). 확률·예측 비율은 판정 표 그대로.
-    판단 보류면 확률·예상 최고를 비운다(12-07: '판단 불가'와 '예상 최고 117%'가 함께 나와 오해를 샀다)."""
+    """PDF 굴뚝 행의 예측 한 줄(화면 normalizeAi 모양). 점수·예측 비율은 판정 표 그대로, 등급은 붙이지 않는다(12-09: 수치로만).
+    - prob = 60분 안 위험(90%) 진입 점수(모델 참고, 실제 확률로 단정하지 않는다).
+    - 판단 보류면 점수·예상 최고를 비운다(12-07: '판단 불가'와 '예상 최고 117%'가 함께 나와 오해를 샀다).
+    - 판정 때 이미 90% 이상이면 진입 예측 대상이 아니라 점수를 비우고 그 실측을 근거에 적는다(화면 isAlreadyInRisk와 같다)."""
     out = {}
     for key, d in decisions.items():
         hold = d.get("stage") == HOLD
-        peak = None if hold else (d.get("pred_ratio_60m") if d.get("pred_ratio_60m") is not None else d.get("ratio_pct"))
+        ratio = d.get("ratio_pct")
+        already = not hold and ratio is not None and float(ratio) >= RISK_PCT
+        peak = None if hold or already else (d.get("pred_ratio_60m") if d.get("pred_ratio_60m") is not None else ratio)
         at = f" · {_md_hm(d['measured_at'])} 판정" if d.get("measured_at") else ""
-        out[key] = {"prob": None if hold else d.get("entry_prob_60m"), "peak_pct": peak, "window": "다음 60분",
-                    "reason": f"AI 판정 {d.get('stage')} — {rule_ko(d.get('rule'))}({ITEMS.get(d.get('item'), d.get('item'))}){at}"}
+        lab = ITEMS.get(d.get("item"), d.get("item"))
+        reason = (f"판정 때 이미 기준의 {_pct(ratio)}%({lab}) — 위험 이상이라 진입 예측 대상이 아님{at}" if already
+                  else f"AI 판정 {d.get('stage')} — {rule_ko(d.get('rule'))}({lab}){at}")
+        out[key] = {"prob": None if hold or already else d.get("entry_prob_60m"), "peak_pct": peak, "window": "다음 60분", "reason": reason}
     return out
 
 
@@ -295,8 +302,11 @@ def facts(payload: dict, decisions: dict[str, dict], flows: dict[tuple[str, str]
             if d.get("stage") == HOLD:
                 parts.append(f"AI 판정 {HOLD}({when}, 이유: {rule_ko(d.get('rule'))}, 예측값 없음)")
             else:
-                prob = d.get("entry_prob_60m")
-                parts.append(f"AI 판정 {d.get('stage')}({when})" + (f", 60분 안 진입 확률 {round(prob * 100)}%" if prob is not None else ""))
+                prob, ratio = d.get("entry_prob_60m"), d.get("ratio_pct")
+                if ratio is not None and float(ratio) >= RISK_PCT:  # 이미 위험 이상: 진입 점수는 쓰지 않는다
+                    parts.append(f"AI 판정 {d.get('stage')}({when}, 판정 때 이미 기준의 {_pct(ratio)}%라 진입 예측 대상 아님)")
+                else:
+                    parts.append(f"AI 판정 {d.get('stage')}({when})" + (f", 60분 안 위험 진입 점수 {round(prob * 100)}%(모델 참고)" if prob is not None else ""))
         lines.append(f"- {name}: " + " / ".join(parts))
         for it, lab in ITEMS.items():
             if (key, it) in flows:
