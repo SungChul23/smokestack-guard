@@ -24,6 +24,11 @@ def unit_of(item: str) -> str:
     return ITEM_UNIT.get(item, "ppm")
 
 
+def unit_of_label(label: str | None) -> str:
+    """결과의 물질 이름('먼지(TSP)') → 단위. 문장을 만드는 쪽(render)은 코드가 아니라 이름을 갖고 있다."""
+    return next((unit_of(k) for k, v in ITEM_LABEL.items() if v == label), "ppm")
+
+
 # ── DB ────────────────────────────────────────────────────────
 class Db(Protocol):
     def query(self, sql: str, params: Sequence[Any] = ()) -> list[dict]: ...
@@ -55,14 +60,36 @@ WEEK_PERIODS = ("week", "this_week", "last_week")
 # 등급(12-07 결정, rules.json v1 문턱): 값 하나는 넘은 가장 높은 등급 하나다(85% = 경고, 주의이면서 경고가 아니다).
 # '주의' = 등급이 주의(70~80), '주의 이상' = 등급이 주의·경고·위험·초과(70~). 문턱을 바꾸면 여기만 고친다
 GRADES = (("초과", 100.0), ("위험", 90.0), ("경고", 80.0), ("주의", 70.0))
+# 초과는 허용기준의 100% 이상이다(12-10 결정: E 판정 규칙·A 집계·화면과 같게. 정확히 100%도 초과). 초과를 가르는 곳은 모두 아래를 쓴다
+EXCEED_PCT = 100.0
+EXCEED_SQL = ">= 100"
+NOT_EXCEED_SQL = "< 100"
 GRADE_RANK = {"정상": 0, "주의": 1, "경고": 2, "위험": 3, "초과": 4}
+
+
+def is_exceed(ratio: float | None) -> bool:
+    return ratio is not None and float(ratio) >= EXCEED_PCT
 
 
 def grade_of(ratio: float | None) -> str | None:
     """기준 대비 % → 등급 하나(정상·주의·경고·위험·초과). 값이 없으면 None."""
     if ratio is None:
         return None
-    return next((name for name, low in GRADES if float(ratio) >= low), "정상")
+    if is_exceed(ratio):
+        return "초과"
+    return next((name for name, low in GRADES[1:] if float(ratio) >= low), "정상")
+
+
+def grade_sql(expr: str, grade: str, or_above: bool) -> str:
+    """등급 → SQL 조건(문턱은 이 파일의 상수라 글로 넣는다). grade_of와 같은 경계."""
+    if grade == "초과":
+        return f"{expr} {EXCEED_SQL}"
+    lows = dict(GRADES)
+    low = lows[grade]
+    if or_above:
+        return f"{expr} >= {low:g}"
+    nxt = min(v for v in lows.values() if v > low)
+    return f"{expr} >= {low:g} AND {expr} " + (NOT_EXCEED_SQL if nxt == EXCEED_PCT else f"< {nxt:g}")
 
 
 def grade_range(grade: str, or_above: bool) -> str:
@@ -253,6 +280,18 @@ class Scope:
         if self.kind == "region":
             return region_cond(self.region or "")
         return "TRUE", []
+
+
+def stacks_sql(where: str) -> str:
+    """범위의 굴뚝(WITH st AS (...)의 안쪽). 글자 칸을 바이트 순서로 읽는다: 언어 순서로 한글 굴뚝 키를 수십만 줄 정렬하면 운영에서 13초, 바이트 순서는 1.2초다(12-10).
+    여기서 한 번 정하면 st.stack_key를 쓰는 뒤의 묶기·중복 제거·조인이 모두 따른다."""
+    cols = ", ".join(f'{c} COLLATE "C" AS {c.split(".")[1]}' for c in ("s.stack_key", "s.stack_code", "si.site_id", "si.display_name", "si.region_sido", "si.region_sigungu"))
+    return f"SELECT s.stack_key AS raw_key, {cols} FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id WHERE {where}"
+
+
+def stacks_on(scope: Scope, t: str) -> str:
+    """원본 측정 표(별칭 t)와 st를 잇는 식. 넓은 범위는 바이트 순서로(DB가 정렬해 이어도 빠르다), 사업장·굴뚝은 굴뚝 키 색인을 쓰도록 원래 키로."""
+    return f'{t}.stack_key COLLATE "C" = st.stack_key' if scope.kind in ("national", "region") else f"{t}.stack_key = st.raw_key"
 
 
 # 사람들이 줄여 말하는 시·도 이름(충북→충청북도). 나머지(경기·서울·부산·화성…)는 앞부분이 같아 그대로 맞는다.

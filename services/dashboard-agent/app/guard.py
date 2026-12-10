@@ -174,7 +174,8 @@ _RULES: list[tuple[str, re.Pattern[str], str, bool]] = [
 ]
 
 
-def check_input(text: str) -> GuardResult:
+def check_input(text: str, skip: frozenset[str] = frozenset()) -> GuardResult:
+    """skip: 이번에 보지 않을 규칙 코드."""
     t = unspace(mask_pii(normalize(text)))
     if not t:
         return GuardResult("BLOCK", "empty", t, "질문을 입력해 주십시오.")
@@ -191,7 +192,7 @@ def check_input(text: str) -> GuardResult:
         return GuardResult("SMALLTALK", "tms", t, SMALLTALK_REPLIES["tms"])
     squeezed = t.replace(" ", "").lower()
     for code, pat, reply, squeeze in _RULES:
-        if pat.search(squeezed if squeeze else t):
+        if code not in skip and pat.search(squeezed if squeeze else t):
             if code == "secrets" and _LAW_ASK.search(t) and not _TELL_ME.search(t):  # '측정기기 비밀번호 변경 주기가 법령에 있어?'는 법령 질문(2026-12-03 대조군 오탐). 모델은 아는 비밀이 없다
                 continue
             return GuardResult("BLOCK", code, t, reply)

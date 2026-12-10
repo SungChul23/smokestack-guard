@@ -58,7 +58,7 @@ from app.tools.render import render
 MODEL_ID = "global.anthropic.claude-haiku-4-5-20251001-v1:0"
 MAX_TOOL_CALLS = 5
 MAX_MODEL_CALLS = 7
-MAX_HISTORY_TURNS = 10  # 맥락 D(12-05 운영 83턴 비교로 채택): 직전 3턴은 원문·칸·결과, 그 앞 7턴은 한 줄 흐름
+MAX_HISTORY_TURNS = 30  # 12-09: 30턴까지(직전 3턴은 원문·칸·결과, 그 앞은 한 줄 흐름)
 RECENT_FULL_TURNS = 3
 APOLOGY = "죄송합니다. 이 질문은 처리하지 못했습니다."  # 단답(12-06): 실패·예외·형식 오류는 Bedrock을 더 부르지 않고 이 문장으로 끝낸다
 # 모델(Bedrock) 호출이 실패하거나 시간 상한을 넘었을 때. 카드는 모델 없이 동작하므로 카드를 안내한다.
@@ -83,12 +83,12 @@ CANNOT_TEXT = {
     "abuse": "욕설 없이 다시 물어봐 주십시오.",
     "video": "영상 판정은 아직 준비 중입니다.",
     "sum": "합계는 지원하지 않습니다(농도를 더한 값은 의미가 없습니다).",
-    "future": "아직 오지 않은 기간은 자료가 없고, AI 판정은 60분 앞까지만 봅니다.",
-    "screen": "화면 사용법·메뉴 위치는 화면의 도움말에서 볼 수 있습니다. 측정값·AI 판정·법령은 여기서 물어보십시오.",  # 화면 문구를 옮겨 적지 않는다(12-09)  # 12-08: 앞날인지는 모델이 고른다(cannot why=future)
+    "future": "아직 오지 않은 기간은 자료가 없고, AI 판정은 60분 앞까지만 봅니다.",  # 12-08: 앞날인지는 모델이 고른다(cannot why=future)
+    "screen": "화면 사용법·메뉴 위치는 화면의 도움말에서 볼 수 있습니다. 측정값·AI 판정·법령은 여기서 물어보십시오.",  # 화면 문구를 옮겨 적지 않는다(12-09)
+    # 배출량(농도 × 유량)은 유량 자료가 없다(12-07 감중: 배출량 질문에 농도 순위로 말없이 답함). 12-09: 낱말 정규식 대신 모델이 cannot(why=emission)
+    "emission": "배출량(농도 × 유량)은 유량 자료가 없어 볼 수 없습니다. 농도(ppm)·기준 대비 %로는 볼 수 있습니다.",
 }
-# 배출량(농도 × 유량)은 유량 자료가 없어 볼 수 없다. 모델이 농도 도구로 답하면 바꿔 답했다고 한 줄 붙인다(12-07 감중: 배출량 질문에 농도 순위로 말없이 답함)
-EMISSION_NOTE = "배출량은 유량 자료가 없어 볼 수 없어 농도(ppm)로 답했습니다."
-_EMISSION = re.compile(r"배출\s*량|배출\s*총량|총\s*배출")
+EMISSION_NOTE = CANNOT_TEXT["emission"]
 
 
 def _text_reply(text: str) -> str:
@@ -285,10 +285,12 @@ def _pick_plan(plan: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 
-def _converse(client: Any, model_id: str, system: str, messages: list, tools: list, temp: float = 0.0, must_use_tool: bool = False) -> dict:
+def _converse(client: Any, model_id: str, system: str, messages: list, tools: list, temp: float = 0.0, must_use_tool: bool = False, max_tokens: int = 700) -> dict:
     """Converse 한 번. 시스템·도구 목록은 프롬프트 캐시(변하지 않는 앞부분)로 둔다. 캐시 설정이 거부되면 없이 다시 부른다.
     must_use_tool: 도구 하나는 꼭 고르게 한다(toolChoice any). 분야 Agent는 글로 답하지 않고 도구나 pass를 고른다(spec 326)."""
-    base = {"modelId": model_id, "messages": messages, "inferenceConfig": {"maxTokens": 700, "temperature": temp}}
+    base = {"modelId": model_id, "messages": messages, "inferenceConfig": {"maxTokens": max_tokens, "temperature": temp}}
+    if not tools:  # 답만 쓰는 호출: 도구가 없으니 조회를 더 부를 수 없다
+        return client.converse(**base, system=[{"text": system}])
     choice = {"any": {}} if must_use_tool else {"auto": {}}
     cached = {"system": [{"text": system}, {"cachePoint": {"type": "default"}}], "toolConfig": {"tools": [*tools, {"cachePoint": {"type": "default"}}], "toolChoice": choice}}
     plain = {"system": [{"text": system}], "toolConfig": {"tools": tools, "toolChoice": choice}}
@@ -472,14 +474,22 @@ def ask(inp: AskInput, **kw: Any) -> dict[str, Any]:
 
 
 def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, favorites: list[str], guardrail: Guardrail | None = None, docs: DocSearch | None = None, model_id: str = MODEL_ID,
-         load: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:
+         load: Callable[[], dict[str, Any]] | None = None, filled: Any = None) -> dict[str, Any]:
     """load: 가드를 통과한 뒤 부르는 맥락 읽기(서버 기록). AskInput의 history·memory·prev_target·shown_targets·prev_domain을 돌려준다."""
     t0 = time.perf_counter()
     tr = Trace()
     out: dict[str, Any] = {"status": "ok", "text": "", "results": [], "plan": None, "pick": None, "form": None, "trace": {"steps": tr.steps}}
 
     # ── 입력 ────────────────────────────────────────────────
-    g = check_input(inp.message)
+    from app import loop_agent
+
+    if filled is not None:  # 폼을 채워 처음 질문을 이어 답한다(app/form_chain.py). 질문은 처음 물을 때 입력 검사를 통과했다
+        tr.add("card", "폼 이어 답하기", f"채운 대상: {filled.name or '-'}")
+        return loop_agent.run(g_text=inp.message, inp=inp, out=out, tr=tr, led=led, db=db, bedrock=bedrock, now=now, favorites=favorites,
+                              docs=docs, guardrail=guardrail, model_id=model_id, t0=t0, filled=filled)
+
+    # 반복형 에이전트에는 쓰는 도구가 없다: '조건을 바꿔서 다시 조회해줘'를 막던 tamper 규칙은 보지 않고 모델이 못 한다고 답한다(12-10)
+    g = check_input(inp.message, skip=frozenset({"tamper"}) if loop_agent.enabled() else frozenset())
     masked = g.text != normalize(inp.message)
     tr.add("code", "입력", f"{len(inp.message)}자" + (" · 개인정보를 가렸습니다" if masked else ""))
     # 로컬 가드 시험 모드: AGENT_GUARD_ONLY=1 입력 검사까지만(모델 호출 없음) · =aws 거기에 더해 정규식은 판정만 기록하고 막지 않아 AWS 가드레일까지 보낸다
@@ -533,6 +543,10 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     if load is not None:
         inp = replace(inp, **load())
     tr.add("code", "대화 불러오기", f"직전 대화 {min(len(inp.history), MAX_HISTORY_TURNS)}턴")
+
+    if loop_agent.enabled():  # 반복형 에이전트(12-09, AGENT_LOOP=1): 모델이 결과를 보고 다음 도구를 고르고 답을 쓴다
+        return loop_agent.run(g_text=g.text, inp=inp, out=out, tr=tr, led=led, db=db, bedrock=bedrock, now=now, favorites=favorites,
+                              docs=docs, guardrail=guardrail, model_id=model_id, t0=t0)
 
     # ── 모델이 도구를 고른다 ───────────────────────────────
     tools = build_tools()
@@ -835,8 +849,6 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     lag = lag_note(done.values(), now) if done else ""
     if lag:
         part_notes.append(lag)  # 자료가 실제 시각보다 2시간 이상 늦다(12-07 결정: 공개 API가 늦게·안 보낼 수 있다)
-    if done and _EMISSION.search(g.text) and any(r.tool not in ("search_law", "decision_status", "forecast") for r in done.values()):
-        part_notes.append(EMISSION_NOTE)  # 배출량을 물었는데 농도로 답했다: 바꿔 답한 것을 말한다(12-07 감중)
     texts = _one_footer(_no_repeated_title(texts))  # 같은 제목(NOx·SOx 두 결과)은 한 번, 기준 시각이 같으면 끝에 한 번만
     if done and part_notes and out["status"] in ("ok", "partial"):
         notes = list(dict.fromkeys(part_notes))

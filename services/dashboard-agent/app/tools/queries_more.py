@@ -9,7 +9,19 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from statistics import median
 
-from app.tools.core import ITEM_LABEL, SLOT, Db, Period, Scope, ToolResult, col, stack_label
+from app.tools.core import (
+    EXCEED_SQL,
+    ITEM_LABEL,
+    SLOT,
+    Db,
+    Period,
+    Scope,
+    ToolResult,
+    col,
+    is_exceed,
+    stack_label,
+    unit_of,
+)
 from app.tools.queries import FROM_VALID, MAX_ROWS, _check_item, _meta, _round, stack_value
 
 CMP_MEASURES = {"mean": "평균", "max": "최댓값", "min": "최솟값"}
@@ -46,7 +58,7 @@ def compare_values(db: Db, item: str, measure: str, a: tuple[Scope, Period], b: 
     summary = {"measure": measure, "value_a": vals["A"], "value_b": vals["B"], "diff": diff, "diff_pct": diff_pct, "same_target": a[0].stack_key == b[0].stack_key}
     res = ToolResult(
         "compare", "ok" if any(v is not None for v in vals.values()) else "empty", _cmp_title(a[0], b[0], item, measure),
-        [col("label", "구분"), col("subject", "굴뚝"), col("period", "기간"), col("value", CMP_MEASURES[measure], "ppm"), col("ratio_pct", "기준 대비", "%"), col("n_used", "사용"), col("n_excluded", "제외")],
+        [col("label", "구분"), col("subject", "굴뚝"), col("period", "기간"), col("value", CMP_MEASURES[measure], unit_of(item)), col("ratio_pct", "기준 대비", "%"), col("n_used", "사용"), col("n_excluded", "제외")],
         rows, summary, _meta(item, None, as_of), notices=notices,
     )
     res.meta.period_label = a[1].label if a[1].label == b[1].label else f"{a[1].label} 대 {b[1].label}"  # 기록·기준 문장이 쓴다(12-07: 'A와 B'로만 남았다)
@@ -88,8 +100,8 @@ def overnight(db: Db, scope: Scope, item: str, since: str, start: datetime, end:
         [keys, item, start - timedelta(hours=24), start],
     )}
     win = {r["stack_key"]: r for r in db.query(
-        """
-        SELECT v.stack_key, count(*) AS n, max(v.ratio_pct) AS max_ratio, min(v.measured_at) FILTER (WHERE v.ratio_pct >= 100) AS first_exceed
+        f"""
+        SELECT v.stack_key, count(*) AS n, max(v.ratio_pct) AS max_ratio, min(v.measured_at) FILTER (WHERE v.ratio_pct {EXCEED_SQL}) AS first_exceed
         FROM obs.v_valid_measurement v
         WHERE v.stack_key = ANY(%s) AND v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND v.ratio_pct IS NOT NULL
         GROUP BY v.stack_key
@@ -110,13 +122,13 @@ def overnight(db: Db, scope: Scope, item: str, since: str, start: datetime, end:
         k = s["stack_key"]
         b = before.get(k)
         w = win.get(k)
-        was_over = b is not None and b["ratio_pct"] >= 100
+        was_over = b is not None and is_exceed(b["ratio_pct"])
         ev = None
         if b is not None and w is None:
             ev = "새로 미수신"
-        elif w is not None and w["max_ratio"] >= 100 and not was_over:
+        elif w is not None and is_exceed(w["max_ratio"]) and not was_over:
             ev = "새로 초과"
-        elif was_over and w is not None and latest.get(k) is not None and latest[k] < 100:
+        elif was_over and w is not None and latest.get(k) is not None and not is_exceed(latest[k]):
             ev = "기준 아래로 내려옴"
         if ev:
             events.append({"subject": f"{s['display_name']} 굴뚝 {s['stack_code']}", "stack_key": k, "event": ev, "before_pct": _round(b["ratio_pct"], 1) if b else None,
@@ -229,7 +241,7 @@ def device_suspect(db: Db, scope: Scope, item: str, period: Period, as_of: datet
 
     span = lambda a, b: f"{a:%m-%d %H:%M} ~ {b:%m-%d %H:%M}"  # noqa: E731
     flat_flag = flat_n >= FLAT_SLOTS and flat_v != 0
-    add("같은 값이 이어짐", flat_flag, f"가장 길게 같은 값이 이어진 구간은 {flat_v:g} ppm으로 {flat_n}칸({flat_n * 30}분), {span(flat_from, flat_to)}입니다. 기준은 {FLAT_SLOTS}칸(6시간) 이상입니다.")
+    add("같은 값이 이어짐", flat_flag, f"가장 길게 같은 값이 이어진 구간은 {flat_v:g} {unit_of(item)}으로 {flat_n}칸({flat_n * 30}분), {span(flat_from, flat_to)}입니다. 기준은 {FLAT_SLOTS}칸(6시간) 이상입니다.")
     add("0이 이어짐", zero_n >= FLAT_SLOTS, f"0 값이 가장 길게 이어진 구간은 {zero_n}칸입니다." + (f" ({span(zero_from, zero_to)})" if zero_n else "") + f" 기준은 {FLAT_SLOTS}칸 이상입니다.")
     add("상태 코드로 빠진 칸", cur_excluded >= STATUS_MIN and cur_excluded >= 2 * prev_excluded, f"이 기간 {cur_excluded}칸, 바로 앞 같은 길이 기간 {prev_excluded}칸입니다. 기준은 {STATUS_MIN}칸 이상이면서 앞 기간의 2배 이상입니다.")
     add("기준의 200%를 넘는 극단값", n_ext >= 1, f"기준의 200%를 넘는 칸이 {n_ext}칸입니다.")

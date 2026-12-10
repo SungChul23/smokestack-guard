@@ -30,7 +30,7 @@ def why_now(db: Db, scope: Scope, item: str, now: datetime, as_of: datetime | No
         last = x.get("latest_at") if x else None
         return ToolResult("why_now", "empty", title, [], [], {"last_ok": last}, meta)
     ratio = x.get("latest_ratio_pct")
-    state = "자료 없음" if ratio is None else ("초과" if ratio >= 100 else ("근접" if ratio >= 90 else "정상"))
+    state = "자료 없음" if ratio is None else ("초과" if x.get("exceeding_since") else ("근접" if ratio >= 90 else "정상"))  # 반올림 전 값으로 가른 것(limit_status)
     start = x.get("exceeding_since") or x["latest_at"]  # 지금 넘은 구간의 시작(넘지 않았으면 최근 값)
     gap = _gap_before(db, scope.stack_key or "", item, start)
     summary = {"state": state, "ratio_pct": ratio, "value": x.get("latest_value"), "limit_value": x.get("limit_value"), "at": x["latest_at"],

@@ -14,8 +14,10 @@ from datetime import datetime, timedelta
 
 from app.tools.core import (
     ALL_ITEMS,
+    EXCEED_SQL,
     ITEM_LABEL,
     ITEMS,
+    NOT_EXCEED_SQL,
     SLOT,
     Db,
     Meta,
@@ -24,6 +26,8 @@ from app.tools.core import (
     ToolResult,
     _slots,
     col,
+    stacks_on,
+    stacks_sql,
     unit_of,
 )
 from app.tools.queries import MAX_ROWS, exceed_history
@@ -39,7 +43,7 @@ from app.tools.report_pdfdata import (
 )
 
 LAG_NOTE = "공개 API 자료는 최소 약 70분 늦게 들어와, 가장 최근 구간은 칸이 적을 수 있습니다."
-BASIS_NOTE = "초과는 허용기준 100% 이상인 30분 칸입니다(90% 이상은 '근접'으로만 봅니다). 허용기준은 자료에 실린 값입니다."
+BASIS_NOTE = "초과는 허용기준 100% 이상인 30분 칸입니다(90% 이상 100% 미만은 '근접'으로만 봅니다). 허용기준은 자료에 실린 값입니다."
 DISCLAIMER = "참고용이며 법적 효력이 없습니다."
 IN_PROGRESS = ("today", "month")  # 아직 끝나지 않은 기간(진행 중 표시)
 SERIES_STACKS = 10  # PDF 그래프용 시계열: 정렬 순서(초과 많은 순) 상위 10곳
@@ -72,32 +76,33 @@ def _aggregate(db: Db, scope: Scope, period: Period, items: tuple[str, ...]) -> 
     where, sp = scope.sql()
     rows = db.query(
         f"""
-        SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, m.item,
+        WITH st AS ({stacks_sql(where)}), a AS (
+        SELECT st.stack_key, st.stack_code, st.site_id, st.display_name, m.item,
                count(m.*) AS n_rows,
                count(m.*) FILTER (WHERE m.status_code = 0 AND m.value IS NOT NULL) AS n_ok,
                max(m.value) FILTER (WHERE m.status_code = 0) AS max_v,
                avg(m.value) FILTER (WHERE m.status_code = 0) AS mean_v,
                max(m.limit_value) FILTER (WHERE m.status_code = 0) AS limit_v,
-               count(m.*) FILTER (WHERE m.status_code = 0 AND m.ratio_pct >= 100) AS n_exceed,
-               count(m.*) FILTER (WHERE m.status_code = 0 AND m.ratio_pct >= 90 AND m.ratio_pct < 100) AS n_near,
+               count(m.*) FILTER (WHERE m.status_code = 0 AND m.ratio_pct {EXCEED_SQL}) AS n_exceed,
+               count(m.*) FILTER (WHERE m.status_code = 0 AND m.ratio_pct >= 90 AND m.ratio_pct {NOT_EXCEED_SQL}) AS n_near,
                max(m.measured_at) FILTER (WHERE m.status_code = 0 AND m.value IS NOT NULL) AS last_ok
-        FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id
-        LEFT JOIN obs.measurement_30m m ON m.stack_key = s.stack_key AND m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s
-        WHERE {where}
-        GROUP BY s.stack_key, s.stack_code, si.site_id, si.display_name, m.item
-        """,
-        [list(items), period.start, period.end, *sp],
+        FROM st LEFT JOIN obs.measurement_30m m ON {stacks_on(scope, "m")} AND m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s
+        GROUP BY st.stack_key, st.stack_code, st.site_id, st.display_name, m.item)
+        SELECT * FROM a ORDER BY stack_key COLLATE "default", item
+        """,  # 굴뚝 순서는 언어 순서(묶은 뒤라 줄이 적다)
+        [*sp, list(items), period.start, period.end],
     )
     max_at = {(r["stack_key"], r["item"]): r["measured_at"] for r in db.query(
         f"""
-        SELECT DISTINCT ON (m.stack_key, m.item) m.stack_key, m.item, m.measured_at
-        FROM obs.measurement_30m m JOIN ref.v_stack s ON s.stack_key = m.stack_key JOIN ref.site si ON si.site_id = s.site_id
-        WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s AND m.status_code = 0 AND m.value IS NOT NULL AND {where}
-        ORDER BY m.stack_key, m.item, m.value DESC, m.measured_at
+        WITH st AS ({stacks_sql(where)})
+        SELECT DISTINCT ON (st.stack_key, m.item) st.stack_key, m.item, m.measured_at
+        FROM obs.measurement_30m m JOIN st ON {stacks_on(scope, "m")}
+        WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s AND m.status_code = 0 AND m.value IS NOT NULL
+        ORDER BY st.stack_key, m.item, m.value DESC, m.measured_at
         """,
-        [list(items), period.start, period.end, *sp],
+        [*sp, list(items), period.start, period.end],
     )}
-    gaps = _gap_stats(db, where, sp, period, items)
+    gaps = _gap_stats(db, scope, period, items)
     out: dict[str, dict] = {}
     expected = max(period.slots, 0)
     for r in rows:
@@ -118,14 +123,15 @@ def _aggregate(db: Db, scope: Scope, period: Period, items: tuple[str, ...]) -> 
     return out
 
 
-def _gap_stats(db: Db, where: str, sp: list, period: Period, items: tuple[str, ...]) -> dict[tuple[str, str], dict]:
+def _gap_stats(db: Db, scope: Scope, period: Period, items: tuple[str, ...]) -> dict[tuple[str, str], dict]:
     """굴뚝·물질별 가장 긴 공백(정상 값이 없는 연속 칸)과 공백 수. 기간 앞·뒤의 공백도 센다. 정상 값이 하나도 없는 굴뚝은 여기 없다(호출한 쪽이 기간 전체로 본다)."""
+    where, sp = scope.sql()
     rows = db.query(
         f"""
-        WITH ok AS (
-            SELECT m.stack_key, m.item, m.measured_at, lag(m.measured_at) OVER (PARTITION BY m.stack_key, m.item ORDER BY m.measured_at) AS prev
-            FROM obs.measurement_30m m JOIN ref.v_stack s ON s.stack_key = m.stack_key JOIN ref.site si ON si.site_id = s.site_id
-            WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s AND m.status_code = 0 AND m.value IS NOT NULL AND {where}
+        WITH st AS ({stacks_sql(where)}), ok AS (
+            SELECT st.stack_key, m.item, m.measured_at, lag(m.measured_at) OVER (PARTITION BY st.stack_key, m.item ORDER BY m.measured_at) AS prev
+            FROM obs.measurement_30m m JOIN st ON {stacks_on(scope, "m")}
+            WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s AND m.status_code = 0 AND m.value IS NOT NULL
         ), g AS (
             SELECT stack_key, item, coalesce(prev + interval '30 minutes', %s::timestamp) AS g_from, measured_at AS g_to FROM ok
             WHERE measured_at > coalesce(prev + interval '30 minutes', %s::timestamp)
@@ -136,7 +142,7 @@ def _gap_stats(db: Db, where: str, sp: list, period: Period, items: tuple[str, .
         SELECT DISTINCT ON (stack_key, item) stack_key, item, g_from, g_to, count(*) OVER (PARTITION BY stack_key, item) AS n
         FROM g ORDER BY stack_key, item, (g_to - g_from) DESC, g_from
         """,
-        [list(items), period.start, period.end, *sp, period.start, period.start, period.end, period.end],
+        [*sp, list(items), period.start, period.end, period.start, period.start, period.end, period.end],
     )
     return {(r["stack_key"], r["item"]): {"gap_max": int((r["g_to"] - r["g_from"]) / SLOT), "gap_from": r["g_from"], "gap_to": r["g_to"], "gap_count": int(r["n"])} for r in rows}
 
@@ -444,8 +450,8 @@ def month_card(db: Db, scope: Scope, item: str, period: Period, as_of: datetime 
     prev = prior_period(period)
     cur, prv = _aggregate(db, scope, period, (item,)), _aggregate(db, scope, prev, (item,))
     title = f"{scope.label} {ITEM_LABEL[item]} {period.label} 성적표"
-    cols = [col("subject", "굴뚝"), col("events_now", "초과 횟수"), col("exceed_now", "넘은 칸 수"), col("max_now", "최고값", "ppm"), col("rate_now", "수신률", "%"),
-            col("events_prev", "비교 기간 초과 횟수"), col("max_prev", "비교 기간 최고값", "ppm"), col("rate_prev", "비교 기간 수신률", "%")]
+    cols = [col("subject", "굴뚝"), col("events_now", "초과 횟수"), col("exceed_now", "넘은 칸 수"), col("max_now", "최고값", unit_of(item)), col("rate_now", "수신률", "%"),
+            col("events_prev", "비교 기간 초과 횟수"), col("max_prev", "비교 기간 최고값", unit_of(item)), col("rate_prev", "비교 기간 수신률", "%")]
     meta = _meta(period, as_of)
     if not cur:
         return ToolResult("month_card", "empty", title, cols, [], {}, meta, notices=["이 범위에 굴뚝이 없습니다."])
@@ -482,7 +488,7 @@ def complaint_sheet(db: Db, scope: Scope, item: str, period: Period, as_of: date
     agg = _aggregate(db, scope, period, (item,))
     title = f"{scope.label} {ITEM_LABEL[item]} 민원 대응 자료"
     meta = _meta(period, as_of)
-    cols = [col("subject", "굴뚝"), col("peak_value", "최고값", "ppm"), col("peak_at", "최고값 시각"), col("limit", "허용기준", "ppm"), col("peak_ratio_pct", "기준 대비 최고", "%"),
+    cols = [col("subject", "굴뚝"), col("peak_value", "최고값", unit_of(item)), col("peak_at", "최고값 시각"), col("limit", "허용기준", unit_of(item)), col("peak_ratio_pct", "기준 대비 최고", "%"),
             col("n_ok", "정상 칸"), col("n_excluded", "상태로 빠진 칸"), col("n_missing", "행 없음 칸"), col("last_ok", "마지막 정상 수신")]
     if not agg:
         return ToolResult("complaint", "empty", title, cols, [], {}, meta, notices=["이 사업장에 연결된 굴뚝이 없습니다."])
