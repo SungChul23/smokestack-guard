@@ -3,7 +3,7 @@
 규칙(코드로 지킨다):
 - 물질·집계·방향은 허용 목록만 받는다. 사용자 말은 바인딩 인자로만 SQL에 들어간다.
 - "유효한 값"은 의미 뷰 obs.v_valid_measurement(상태 코드 0)만 쓴다. 상태 행은 0으로 채우지 않고 세어서 알린다.
-- 초과(비율 ≥ 100)·근접(비율 ≥ 기준 %)은 뷰의 정의를 쓴다. 허용기준은 자료에 실린 값이고 법적 판정이 아니다.
+- 초과(비율 ≥ 100)·근접(비율 ≥ 기준 %, < 100)은 core의 정의를 쓴다(12-10). 허용기준은 자료에 실린 값이고 법적 판정이 아니다.
 """
 
 from __future__ import annotations
@@ -12,8 +12,9 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from app.tools.core import (
+    ALL_ITEMS,
+    EXCEED_SQL,
     ITEM_LABEL,
-    ITEMS,
     SLOT,
     Db,
     Meta,
@@ -22,7 +23,9 @@ from app.tools.core import (
     ToolResult,
     col,
     find_sites,
+    is_exceed,
     stack_label,
+    unit_of,
 )
 
 MEASURES = {"mean": "avg", "max": "max", "min": "min"}
@@ -39,7 +42,7 @@ FROM_VALID = (
 
 
 def _check_item(item: str) -> None:
-    if item not in ITEMS:
+    if item not in ALL_ITEMS:  # 실측은 7종(12-10). AI 판정·예측만 core.ITEMS 2종
         raise ValueError(f"지원하지 않는 물질입니다: {item}")
 
 
@@ -107,11 +110,12 @@ def stack_value(db: Db, scope: Scope, item: str, period: Period, measure: str, a
             """,
             p,
         )[0]
-        summary.update(value=_round(row["value"]), ratio_pct=_round(row["ratio_pct"], 1), limit_value=_round(row["limit_value"]), at=row["measured_at"])
+        summary.update(value=_round(row["value"]), ratio_pct=_round(row["ratio_pct"], 1), limit_value=_round(row["limit_value"]), at=row["measured_at"], over=is_exceed(row["ratio_pct"]))
     elif measure in MEASURES:
-        summary.update(value=_round(agg[measure]), ratio_pct=_round(agg[f"{measure}_ratio"] if measure != "min" else None, 1))
+        raw = agg[f"{measure}_ratio"] if measure != "min" else None
+        summary.update(value=_round(agg[measure]), ratio_pct=_round(raw, 1), over=is_exceed(raw))
     elif measure == "median":  # 중앙값(2026-12-05)
-        summary.update(value=_round(agg["median"]), ratio_pct=_round(agg["median_ratio"], 1))
+        summary.update(value=_round(agg["median"]), ratio_pct=_round(agg["median_ratio"], 1), over=is_exceed(agg["median_ratio"]))
     elif measure == "stddev":  # 표준편차: 정상 값이 2건 이상일 때만(1건이면 계산하지 않는다)
         summary.update(value=_round(agg["stddev"]), ratio_pct=None, mean=_round(agg["mean"]))
     elif measure == "ratio":
@@ -129,7 +133,7 @@ def stack_value(db: Db, scope: Scope, item: str, period: Period, measure: str, a
             "SELECT count(*) AS n FROM obs.v_valid_measurement WHERE stack_key = %s AND item = %s AND measured_at >= %s AND measured_at < %s AND value = %s",
             [*p, row["value"]],
         )[0]["n"]
-        summary.update(value=_round(row["value"]), ratio_pct=_round(row["ratio_pct"], 1), at=row["measured_at"], n_same=int(ties))
+        summary.update(value=_round(row["value"]), ratio_pct=_round(row["ratio_pct"], 1), at=row["measured_at"], n_same=int(ties), over=is_exceed(row["ratio_pct"]))
     else:
         raise ValueError(f"지원하지 않는 보기입니다: {measure}")
     r = ToolResult("stack_value", "ok", title, meta=meta, summary=summary)
@@ -149,13 +153,14 @@ def list_by_condition(
     limit = max(1, min(int(limit), MAX_ROWS))
     where, sp = scope.sql()
     low = 100.0 if condition == "exceed" else float(threshold)
+    op = ">" if condition == "exceed" else ">="
     high = None if condition == "exceed" else 100.0
     base = [item, period.start, period.end, *sp]
     latest = period.id == "latest"
     if latest:
         # '지금': 굴뚝마다 기간(가장 최근 한 칸, core.LATEST_LABEL) 안의 정상 값 하나로 가른다(signal·화면 첫 카드 숫자와 같은 정의).
         # 기간 중 한 번이라도 넘은 곳은 '오늘'·'최근 24시간' 같은 기간으로 본다(아래 max 갈래).
-        cond = "lv.ratio_pct >= %s" + (" AND lv.ratio_pct < %s" if high is not None else "")
+        cond = f"lv.ratio_pct {op} %s" + (" AND lv.ratio_pct <= %s" if high is not None else "")
         cond_params = [low] + ([high] if high is not None else [])
         inner = f"""
             WITH lv AS (
@@ -174,14 +179,14 @@ def list_by_condition(
         params = [item, period.start, period.end, *sp, *cond_params]
         order = "ORDER BY max_ratio DESC, stack_key"
     else:
-        having = "max(v.ratio_pct) >= %s" + (" AND max(v.ratio_pct) < %s" if high is not None else "")
+        having = f"max(v.ratio_pct) {op} %s" + (" AND max(v.ratio_pct) <= %s" if high is not None else "")
         having_params = [low] + ([high] if high is not None else [])
         inner = f"""
             SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu,
                    max(v.ratio_pct) AS max_ratio, max(v.value) AS max_value, max(v.limit_value) AS limit_value,
-                   count(*) FILTER (WHERE v.ratio_pct >= %s) AS n_slots, count(*) AS n_used, count(*) FILTER (WHERE v.is_extreme) AS n_extreme,
-                   min(v.measured_at) FILTER (WHERE v.ratio_pct >= %s) AS first_at,
-                   max(v.measured_at) FILTER (WHERE v.ratio_pct >= %s) AS last_at
+                   count(*) FILTER (WHERE v.ratio_pct {op} %s) AS n_slots, count(*) AS n_used, count(*) FILTER (WHERE v.is_extreme) AS n_extreme,
+                   min(v.measured_at) FILTER (WHERE v.ratio_pct {op} %s) AS first_at,
+                   max(v.measured_at) FILTER (WHERE v.ratio_pct {op} %s) AS last_at
             {FROM_VALID}
             WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where}
             GROUP BY s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu
@@ -219,13 +224,13 @@ def list_by_condition(
     ]
     if latest:  # 가장 최근 값 하나: 최대·칸 수·처음/마지막 대신 그 값과 측정 시각
         columns = [
-            col("rank", "순위"), col("subject", "굴뚝"), col("max_ratio_pct", "기준 대비(최근 값)", "%"), col("max_value", "최근 값", "ppm"),
-            col("limit_value", "허용기준", "ppm"), col("last_at", "측정 시각"), col("extreme", "극단값"),
+            col("rank", "순위"), col("subject", "굴뚝"), col("max_ratio_pct", "기준 대비(최근 값)", "%"), col("max_value", "최근 값", unit_of(item)),
+            col("limit_value", "허용기준", unit_of(item)), col("last_at", "측정 시각"), col("extreme", "극단값"),
         ]
     else:
         columns = [
-            col("rank", "순위"), col("subject", "굴뚝"), col("max_ratio_pct", "기준 대비 최대", "%"), col("max_value", "최대값", "ppm"),
-            col("limit_value", "허용기준", "ppm"), col("n_slots", "넘은 칸 수"), col("first_at", "처음"), col("last_at", "마지막"), col("extreme", "극단값"),
+            col("rank", "순위"), col("subject", "굴뚝"), col("max_ratio_pct", "기준 대비 최대", "%"), col("max_value", "최대값", unit_of(item)),
+            col("limit_value", "허용기준", unit_of(item)), col("n_slots", "넘은 칸 수"), col("first_at", "처음"), col("last_at", "마지막"), col("extreme", "극단값"),
         ]
     status = "empty" if int(n_rep) == 0 else "ok"
     r = ToolResult(
@@ -284,7 +289,7 @@ def rank_stacks(
 
 
 def _rank_result(rows: list[dict], scope: Scope, item: str, period: Period, measure: str, metric: str, direction: str, top_n: int, as_of: datetime | None) -> ToolResult:
-    unit = "%" if metric == "ratio" else "ppm"
+    unit = "%" if metric == "ratio" else unit_of(item)
     meta = _meta(item, period, as_of)
     out = [
         {
@@ -307,8 +312,8 @@ def _rank_result(rows: list[dict], scope: Scope, item: str, period: Period, meas
     res = ToolResult(
         "rank_stacks", "ok" if out else "empty",
         f"{scope.label} {ITEM_LABEL[item]} {what}{word} {'높은' if direction == 'high' else '낮은'} 순서",
-        [col("rank", "순위"), col("subject", "굴뚝"), col("score", f"{what}{word}", unit), *([col("ppm", f"{word} 측정값", "ppm")] if metric == "ratio" else []),
-         *([col("at", "측정 시각")] if measure == "last" else [col("n_used", "사용 건수")]), col("limit_value", "허용기준", "ppm"), col("extreme", "극단값")],
+        [col("rank", "순위"), col("subject", "굴뚝"), col("score", f"{what}{word}", unit), *([col("ppm", f"{word} 측정값", unit_of(item))] if metric == "ratio" else []),
+         *([col("at", "측정 시각")] if measure == "last" else [col("n_used", "사용 건수")]), col("limit_value", "허용기준", unit_of(item)), col("extreme", "극단값")],
         out, {"measure": measure, "metric": metric, "direction": direction, "top_n": top_n, "unit": unit}, meta,
     )
     if not out:
@@ -353,7 +358,7 @@ def site_stacks(db: Db, scope: Scope, item: str, period: Period, measure: str, a
     ]
     res = ToolResult(
         "site_stacks", "ok" if out else "empty", f"{scope.label} {ITEM_LABEL[item]} 굴뚝별 {word}",
-        [col("subject", "굴뚝"), col("value", word, "ppm"), col("max_ratio_pct", "기준 대비 최대", "%"), col("n_used", "사용 건수"), col("limit_value", "허용기준", "ppm"), col("note", "비고")],
+        [col("subject", "굴뚝"), col("value", word, unit_of(item)), col("max_ratio_pct", "기준 대비 최대", "%"), col("n_used", "사용 건수"), col("limit_value", "허용기준", unit_of(item)), col("note", "비고")],
         out, {"measure": measure, "n_stacks": len(out)}, _meta(item, period, as_of),
     )
     if not out:
@@ -401,12 +406,13 @@ def site_info(db: Db, scope: Scope) -> ToolResult:
     from app.tools.core import site_screen_codes
 
     screen = {k: c for c, k in site_screen_codes(db, site_id)}  # 겹치는 번호는 '1-2'(화면과 같다)
-    rows = [{"stack": f"굴뚝 {screen.get(x['stack_key'], x['stack_code'])}", "stack_key": x["stack_key"], "nox_limit": limits.get((x["stack_key"], "nox")), "sox_limit": limits.get((x["stack_key"], "sox"))} for x in stacks]
+    shown = [i for i in ALL_ITEMS if i in ("nox", "sox") or any(k[1] == i for k in limits)]  # NOx·SOx 칸은 늘, 나머지는 재는 물질만(12-10)
+    rows = [{"stack": f"굴뚝 {screen.get(x['stack_key'], x['stack_code'])}", "stack_key": x["stack_key"], **{f"{i}_limit": limits.get((x["stack_key"], i)) for i in shown}} for x in stacks]
     region = " ".join(v for v in (s["region_sido"], s["region_sigungu"]) if v)
     notices = [] if s["address"] else ["이 사업장의 주소는 아직 자료에 없습니다."]
     return ToolResult(
         "site_info", "ok", f"{s['display_name']} 사업장 정보",
-        [col("stack", "굴뚝"), col("nox_limit", "NOx 허용기준", "ppm"), col("sox_limit", "SOx 허용기준", "ppm")], rows,
+        [col("stack", "굴뚝"), *(col(f"{i}_limit", f"{ITEM_LABEL[i]} 허용기준", unit_of(i)) for i in shown)], rows,
         {"name": s["display_name"], "region": region or None, "address": s["address"], "n_stacks": len(stacks)}, Meta(), notices=notices,
     )
 
@@ -449,7 +455,7 @@ def signal(db: Db, scope: Scope, item: str, period: Period, as_of: datetime | No
     def level(r: dict) -> str:
         if r["ratio"] is None:
             return "자료 없음"
-        return "초과" if r["ratio"] >= 100 else ("근접" if r["ratio"] >= near_pct else "정상")
+        return "초과" if is_exceed(r["ratio"]) else ("근접" if r["ratio"] >= near_pct else "정상")
 
     counts = {"초과": 0, "근접": 0, "정상": 0, "자료 없음": 0}
     for r in rows:
@@ -563,7 +569,7 @@ def exceed_history(db: Db, scope: Scope, item: str, period: Period, as_of: datet
         f"""
         SELECT s.stack_key, s.stack_code, si.display_name, v.measured_at, v.ratio_pct
         {FROM_VALID}
-        WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where} AND v.ratio_pct >= 100
+        WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND {where} AND v.ratio_pct {EXCEED_SQL}
         ORDER BY s.stack_key, v.measured_at
         """,
         [item, period.start, period.end, *sp],
@@ -599,7 +605,7 @@ def exceed_duration(db: Db, scope: Scope, item: str, period: Period, as_of: date
     if scope.kind != "stack":
         raise ValueError("굴뚝 하나를 정해야 합니다.")
     rows = db.query(
-        "SELECT measured_at, ratio_pct FROM obs.v_valid_measurement WHERE stack_key = %s AND item = %s AND measured_at >= %s AND measured_at < %s AND ratio_pct >= 100 ORDER BY measured_at",
+        f"SELECT measured_at, ratio_pct FROM obs.v_valid_measurement WHERE stack_key = %s AND item = %s AND measured_at >= %s AND measured_at < %s AND ratio_pct {EXCEED_SQL} ORDER BY measured_at",
         [scope.stack_key, item, period.start, period.end],
     )
     runs = _exceed_runs(rows)
@@ -861,7 +867,7 @@ def trend(db: Db, scope: Scope, item: str, period: Period, grain: str, as_of: da
     res = ToolResult(
         "trend", "ok" if rows else "empty", f"{stack_label(db, scope.stack_key or '')} {ITEM_LABEL[item]} {names[grain]} 추이",
         # 1시간·하루 단위: 값은 평균, 기준 대비는 그 단위 안 30분 값의 최대다(평균 40 ppm 옆에 120%가 보여 어긋나 보이던 표시. 12-03 브릿지 요약 시험에서 발견)
-        [col("t", "시각"), col("value", "값" if grain == "slot" else "평균값", "ppm"), col("ratio_pct", "기준 대비" if grain == "slot" else "기준 대비(그 안 최대)", "%"), col("status", "상태")],
+        [col("t", "시각"), col("value", "값" if grain == "slot" else "평균값", unit_of(item)), col("ratio_pct", "기준 대비" if grain == "slot" else "기준 대비(그 안 최대)", "%"), col("status", "상태")],
         rows, {"grain": grain, "n_points": len(rows), "max_ratio_pct": max((r["ratio_pct"] for r in rows if r.get("ratio_pct") is not None), default=None)},  # max_ratio_pct: 꼬리물기가 '넘은 적 있나'를 본다
         _meta(item, period, as_of),
     )
@@ -934,7 +940,7 @@ def hour_pattern(db: Db, scope: Scope, item: str, period: Period, as_of: datetim
     lo = min(out, key=lambda x: x["mean"] if x["mean"] is not None else 1e18)
     return ToolResult(
         "hour_pattern", "ok", title,
-        [col("hour", "시각"), col("mean", "평균", "ppm"), col("mean_ratio", "기준 대비 평균", "%"), col("max", "최고", "ppm"), col("n", "값 수")], out,
+        [col("hour", "시각"), col("mean", "평균", unit_of(item)), col("mean_ratio", "기준 대비 평균", "%"), col("max", "최고", unit_of(item)), col("n", "값 수")], out,
         {"peak_hour": hi["hour"], "peak_mean": hi["mean"], "low_hour": lo["hour"], "low_mean": lo["mean"], "n_values": sum(x["n"] for x in out),
          "n_stacks": max(int(r["n_stacks"]) for r in rows), "n_hours": len(out)},
         _meta(item, period, as_of),

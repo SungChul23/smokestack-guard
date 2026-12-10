@@ -731,7 +731,7 @@ def test_grades_have_one_level_per_value_and_a_grade_column(pgdb):
     """12-07 결정: 등급제. 값 하나는 넘은 가장 높은 등급 하나(85% = 경고). 표에 등급 칸."""
     from app.tools.core import grade_of, grade_range
 
-    assert [grade_of(v) for v in (None, 69.9, 70, 85, 90, 99.99, 100, 250)] == [None, "정상", "주의", "경고", "위험", "위험", "초과", "초과"]
+    assert [grade_of(v) for v in (None, 69.99, 70, 79.99, 80, 89.99, 90, 99.99, 100.0, 250)] == [None, "정상", "주의", "주의", "경고", "경고", "위험", "위험", "초과", "초과"]  # 정확히 100%도 초과(12-10 결정)
     assert (grade_range("주의", False), grade_range("주의", True), grade_range("초과", False)) == ("70~80%", "70% 이상", "100% 이상")
     base = {"scope": "national", "look": "now", "period": "latest", "condition": "near", "threshold": 80}
     r = _tool(pgdb, "limit_status", {**base, "grade": "경고"})

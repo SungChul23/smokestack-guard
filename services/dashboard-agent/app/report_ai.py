@@ -20,7 +20,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from app.tools.core import SLOT
+from app.tools.core import SLOT, is_exceed
 from app.tools.ml_labels import rule_ko
 
 TIMEOUT_S = 10.0
@@ -234,7 +234,8 @@ def flow(db: Any, keys: list[str], start: datetime, end: datetime, as_of: dateti
                     name = f"{_hm(b)}~{_hm(b + step) if (b + step).time() != datetime.min.time() else '24:00'}" if fmt == "hm" else f"{b:%m-%d}"
                     blocks.append((name, math.floor(float(top["ratio_pct"]))))
                 b += step
-            pcts = [math.floor(float(r["ratio_pct"])) for r in cur if r["ratio_pct"] is not None]
+            raw = [float(r["ratio_pct"]) for r in cur if r["ratio_pct"] is not None]
+            pcts = [math.floor(p) for p in raw]
             last = cur[-1]
             empty, runs, longest = _gaps({r["measured_at"] for r in cur}, start, cap)
             p_empty = _gaps({r["measured_at"] for r in prev}, pstart, start)[0]
@@ -242,8 +243,8 @@ def flow(db: Any, keys: list[str], start: datetime, end: datetime, as_of: dateti
                 "blocks": blocks, "kind": _kind([p for _, p in blocks]),
                 "lo": min(pcts) if pcts else None, "hi": max(pcts) if pcts else None,
                 "last_at": last["measured_at"], "last_pct": None if last["ratio_pct"] is None else math.floor(float(last["ratio_pct"])),
-                "near": sum(1 for p in pcts if 90 <= p < 100), "exceed": sum(1 for p in pcts if p >= 100),
-                "exceed_at": [r["measured_at"] for r in cur if r["ratio_pct"] is not None and float(r["ratio_pct"]) >= 100],
+                "near": sum(1 for p in raw if p >= 90 and not is_exceed(p)), "exceed": sum(1 for p in raw if is_exceed(p)),
+                "exceed_at": [r["measured_at"] for r in cur if is_exceed(r["ratio_pct"])],
                 "empty": empty, "runs": runs, "longest": longest, "prev_empty": p_empty if prev else None,
                 "prev_hi": max((math.floor(float(r["ratio_pct"])) for r in prev if r["ratio_pct"] is not None), default=None),
             }

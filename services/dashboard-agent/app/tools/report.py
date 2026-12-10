@@ -14,8 +14,10 @@ from datetime import datetime, timedelta
 
 from app.tools.core import (
     ALL_ITEMS,
+    EXCEED_SQL,
     ITEM_LABEL,
     ITEMS,
+    NOT_EXCEED_SQL,
     SLOT,
     Db,
     Meta,
@@ -39,7 +41,7 @@ from app.tools.report_pdfdata import (
 )
 
 LAG_NOTE = "공개 API 자료는 최소 약 70분 늦게 들어와, 가장 최근 구간은 칸이 적을 수 있습니다."
-BASIS_NOTE = "초과는 허용기준 100% 이상인 30분 칸입니다(90% 이상은 '근접'으로만 봅니다). 허용기준은 자료에 실린 값입니다."
+BASIS_NOTE = "초과는 허용기준 100% 이상인 30분 칸입니다(90% 이상 100% 미만은 '근접'으로만 봅니다). 허용기준은 자료에 실린 값입니다."
 DISCLAIMER = "참고용이며 법적 효력이 없습니다."
 IN_PROGRESS = ("today", "month")  # 아직 끝나지 않은 기간(진행 중 표시)
 SERIES_STACKS = 10  # PDF 그래프용 시계열: 정렬 순서(초과 많은 순) 상위 10곳
@@ -78,8 +80,8 @@ def _aggregate(db: Db, scope: Scope, period: Period, items: tuple[str, ...]) -> 
                max(m.value) FILTER (WHERE m.status_code = 0) AS max_v,
                avg(m.value) FILTER (WHERE m.status_code = 0) AS mean_v,
                max(m.limit_value) FILTER (WHERE m.status_code = 0) AS limit_v,
-               count(m.*) FILTER (WHERE m.status_code = 0 AND m.ratio_pct >= 100) AS n_exceed,
-               count(m.*) FILTER (WHERE m.status_code = 0 AND m.ratio_pct >= 90 AND m.ratio_pct < 100) AS n_near,
+               count(m.*) FILTER (WHERE m.status_code = 0 AND m.ratio_pct {EXCEED_SQL}) AS n_exceed,
+               count(m.*) FILTER (WHERE m.status_code = 0 AND m.ratio_pct >= 90 AND m.ratio_pct {NOT_EXCEED_SQL}) AS n_near,
                max(m.measured_at) FILTER (WHERE m.status_code = 0 AND m.value IS NOT NULL) AS last_ok
         FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id
         LEFT JOIN obs.measurement_30m m ON m.stack_key = s.stack_key AND m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s
@@ -444,8 +446,8 @@ def month_card(db: Db, scope: Scope, item: str, period: Period, as_of: datetime 
     prev = prior_period(period)
     cur, prv = _aggregate(db, scope, period, (item,)), _aggregate(db, scope, prev, (item,))
     title = f"{scope.label} {ITEM_LABEL[item]} {period.label} 성적표"
-    cols = [col("subject", "굴뚝"), col("events_now", "초과 횟수"), col("exceed_now", "넘은 칸 수"), col("max_now", "최고값", "ppm"), col("rate_now", "수신률", "%"),
-            col("events_prev", "비교 기간 초과 횟수"), col("max_prev", "비교 기간 최고값", "ppm"), col("rate_prev", "비교 기간 수신률", "%")]
+    cols = [col("subject", "굴뚝"), col("events_now", "초과 횟수"), col("exceed_now", "넘은 칸 수"), col("max_now", "최고값", unit_of(item)), col("rate_now", "수신률", "%"),
+            col("events_prev", "비교 기간 초과 횟수"), col("max_prev", "비교 기간 최고값", unit_of(item)), col("rate_prev", "비교 기간 수신률", "%")]
     meta = _meta(period, as_of)
     if not cur:
         return ToolResult("month_card", "empty", title, cols, [], {}, meta, notices=["이 범위에 굴뚝이 없습니다."])
@@ -482,7 +484,7 @@ def complaint_sheet(db: Db, scope: Scope, item: str, period: Period, as_of: date
     agg = _aggregate(db, scope, period, (item,))
     title = f"{scope.label} {ITEM_LABEL[item]} 민원 대응 자료"
     meta = _meta(period, as_of)
-    cols = [col("subject", "굴뚝"), col("peak_value", "최고값", "ppm"), col("peak_at", "최고값 시각"), col("limit", "허용기준", "ppm"), col("peak_ratio_pct", "기준 대비 최고", "%"),
+    cols = [col("subject", "굴뚝"), col("peak_value", "최고값", unit_of(item)), col("peak_at", "최고값 시각"), col("limit", "허용기준", unit_of(item)), col("peak_ratio_pct", "기준 대비 최고", "%"),
             col("n_ok", "정상 칸"), col("n_excluded", "상태로 빠진 칸"), col("n_missing", "행 없음 칸"), col("last_ok", "마지막 정상 수신")]
     if not agg:
         return ToolResult("complaint", "empty", title, cols, [], {}, meta, notices=["이 사업장에 연결된 굴뚝이 없습니다."])

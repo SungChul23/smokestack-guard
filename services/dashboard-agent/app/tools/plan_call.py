@@ -39,6 +39,7 @@ from app.tools.core import (
     resolve_period,
     site_screen_codes,
     stack_key_of,
+    unit_of,
 )
 
 SCOPE_KEYS = {"scope", "target", "name", "region", "ids"}  # ids: 앞 단계 결과의 사업장·굴뚝(코드가 넣는다, 12-09)
@@ -264,9 +265,10 @@ def _stack_of_site(db: Db, tool: str, site_id: str, name: str, code: str | None,
 
 # ── 카드별 호출 ───────────────────────────────────────────────
 def _item(args: dict) -> str:
-    item = str(args.get("pollutant") or "nox")
-    if item not in ITEMS:
-        raise PlanError(f"지금 조회할 수 있는 물질은 {', '.join(ITEM_LABEL[i] for i in ITEMS)}입니다.")
+    """실측 물질(7종, 12-10). 먼지는 dust로도 받는다. AI 예측은 _card_decision·_card_forecast가 2종만 받는다."""
+    item = POLLUTANT_CODE.get(str(args.get("pollutant") or "nox"), str(args.get("pollutant") or "nox"))
+    if item not in ALL_ITEMS:
+        raise PlanError(f"지금 조회할 수 있는 물질은 {', '.join(ITEM_LABEL[i] for i in ALL_ITEMS)}입니다.")
     return item
 
 
@@ -403,6 +405,8 @@ def _card_compose(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
                               period.end - timedelta(days=1), period.slots)
         else:
             period_b = _period(ctx, {"period": pb}, pb)
+        if kw["metric"] != "grade":  # 비교 쪽은 거르기·상위 N 없이 모두(이번에 고른 곳이 그때 상위가 아니어도 값을 찾게)
+            kw.update(top_n=None, every=True)
         return compare_results(res, compose(ctx.db, scope, items, period_b, _asof(ctx), **kw), period_b)
     except ComposeError as e:
         raise PlanError(str(e)) from e
@@ -424,6 +428,19 @@ def compare_results(a: ToolResult, b: ToolResult, period_b: Period) -> ToolResul
         cols += [col("v_b", f"{vcol['label']} — {period_b.label}", vcol.get("unit")), col("dv", "차이", vcol.get("unit"))]
     out = ToolResult(a.tool, a.status if a.rows or b.rows else "empty", f"{a.title} · {period_b.label}과 비교", cols, rows, s, a.meta, notices=list(a.notices))
     return out
+
+
+def _card_now_status(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    """굴뚝·사업장 하나의 지금 상태(12-10): 재는 물질마다 최신 값·기준 대비·단계·측정 상태."""
+    from app.tools.queries_status import now_status
+
+    return now_status(ctx.db, scope, [_item(a)] if a.get("pollutant") else list(ALL_ITEMS), _asof(ctx))
+
+
+def _card_place_counts(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    from app.tools.queries_status import place_counts
+
+    return place_counts(ctx.db, scope)
 
 
 def _card_screen(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -459,7 +476,7 @@ def _card_stack_summary(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
         rows.append({"label": label, "value": s.get("value"), "ratio_pct": s.get("ratio_pct"), "n_used": s.get("n_used"), "n_excluded": s.get("n_excluded"), "n_missing": s.get("n_missing"), "at": s.get(extra) if extra else None})
     out = ToolResult(
         "stack_summary", "ok" if any(r.status == "ok" for r in (now_r, today_max, yday_mean)) else "empty", scope.label + f" {ITEM_LABEL[item]} 한 장 요약",
-        [col("label", "구분"), col("value", "값", "ppm"), col("ratio_pct", "기준 대비", "%"), col("n_used", "사용"), col("n_excluded", "제외"), col("n_missing", "행 없음"), col("at", "시각")],
+        [col("label", "구분"), col("value", "값", unit_of(item)), col("ratio_pct", "기준 대비", "%"), col("n_used", "사용"), col("n_excluded", "제외"), col("n_missing", "행 없음"), col("at", "시각")],
         rows, {"limit_value": now_r.summary.get("limit_value")}, now_r.meta,
     )
     out.meta.period_label = "지금 · 오늘 · 어제"
@@ -629,6 +646,8 @@ def _card_decision(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_forecast(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    if _item(a) not in ITEMS:
+        return ToolResult("forecast", "empty", notices=[f"AI 예측은 {', '.join(ITEM_LABEL[i] for i in ITEMS)}만 있습니다."])
     return qml.forecast(ctx.db, scope, _item(a), int(a.get("top_n") or 10), _asof(ctx), now=ctx.now)
 
 
@@ -683,12 +702,14 @@ CARD_ONLY: dict[str, Handler] = {
     "complaint": _h(_card_complaint, "site", "pollutant", "period", "date"),
     "why_now": _h(_card_why_now, "stack", "pollutant"),  # 측정값 판단 근거(12-08: 데이터 Agent 도구, 정해진 말투 고정 계획은 지움)
     "screen": _h(_card_screen, "any", "show"),
+    "now_status": _h(_card_now_status, "site", "pollutant"),  # 반복형 에이전트의 data_status(12-10)
+    "place_counts": _h(_card_place_counts, "any"),  # 반복형 에이전트의 data_info(지역의 사업장·굴뚝 수)
     "compose": _h(_card_compose, "any", "items", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to", "metric", "agg", "by",
                   "grade", "or_above", "at_least", "empty_reason", "sort", "top_n", "limit_scale", "period_b"),  # 조립 조회(12-09)  # 화면과 같은 묶음(12-08 C-2, 데이터 Agent 도구)
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}
-AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status", "surge", "why_now", "screen", "compose"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
+AGENT_ONLY = frozenset({"hour_pattern", "empty_cells", "limit_status", "surge", "why_now", "screen", "compose", "now_status", "place_counts"})  # 카드가 아직 없는 도구(자유 입력으로만, 2026-12-05·06). 카드를 만들면 여기서 뺀다
 
 
 FILTERABLE = frozenset({"attention", "rank", "reception", "site_view", "signal", "exceed_history"})

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from app.tools.core import ITEM_LABEL, SLOT, Db, Period, Scope, ToolResult, _slots, col
+from app.tools.core import ITEM_LABEL, SLOT, Db, Period, Scope, ToolResult, _slots, col, unit_of
 from app.tools.queries import MAX_ROWS, _check_item, _meta, _round
 
 RISE = 1.5  # 앞 칸의 몇 배 이상이면 급등
@@ -89,7 +89,7 @@ def surge(db: Db, scope: Scope, item: str, hours: int | None, now: datetime, as_
                      "value": _round(s["value"].get(top["at"])), "n_jumps": len(jumps)})
     hits.sort(key=lambda x: (not isinstance(x["times"], str), -(x["times"] if isinstance(x["times"], float | int) else 0), -(x["after_pct"] or 0), x["subject"]))
     cols = [col("subject", "굴뚝"), col("at", "급등 시각"), col("gap", "비교"), col("before_pct", "앞 칸 기준 대비", "%"), col("after_pct", "그 칸 기준 대비", "%"),
-            col("delta_pp", "오른 폭", "%p"), col("times", "배"), col("value", "그 칸 값", "ppm"), col("n_jumps", "창 안 급등 칸"), col("region", "지역")]
+            col("delta_pp", "오른 폭", "%p"), col("times", "배"), col("value", "그 칸 값", unit_of(item)), col("n_jumps", "창 안 급등 칸"), col("region", "지역")]
     summary = {"n_stacks": len(stacks), "n_matched": len(hits), "n_uncomputed": n_uncomputed, "hours": int(round((period.end - period.start).total_seconds() / 3600)),
                "rise": RISE, "now_min": NOW_MIN}
     status = "ok" if hits else "empty"

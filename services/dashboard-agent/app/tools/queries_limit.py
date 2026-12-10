@@ -4,7 +4,7 @@
 조각내 갖고 있어, 모델이 '넘은 곳·몇 번·얼마나 오래·밤사이'가 어느 조각인지 맞혀야 했다. 사실을 넉넉히 돌려주고, 무엇을 볼지는
 focus(줄 세우기·거르기)만 바뀐다. 실행·정의는 기존과 같다:
 - '지금'(period=latest): 굴뚝마다 기간 안 가장 최근 정상 값(list_by_condition·signal과 같은 정의). 그 밖의 기간: 기간 중 최대.
-- 초과 = 비율 ≥ 100, 근접 = threshold(기본 90) 이상 100 미만, 극단값 > 200(측정 이상일 수 있다).
+- 초과 = 비율 ≥ 100(core.is_exceed), 근접 = threshold(기본 90) 이상 100 미만, 극단값 > 200(측정 이상일 수 있다).
 - 초과 횟수 = 이어진 초과 칸 묶음 수(30분 간격이면 이어짐). 지금 이어지는 초과 = 기간의 가장 최근 정상 값이 초과이고, 그 칸이 속한 묶음의 시작.
 - 새로 넘음(new) = 창 시작 직전 24시간 안 마지막 정상 값이 기준 미만(또는 없음)인데 창 안에 넘은 칸이 있다(overnight와 같은 정의).
 넘은 칸만 가져와 묶음을 계산하고, 나머지는 DB가 굴뚝별로 집계한다(전국 한 달도 가볍다).
@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from app.tools.core import (
+    EXCEED_SQL,
     GRADE_RANK,
     ITEM_LABEL,
     SLOT,
@@ -25,6 +26,8 @@ from app.tools.core import (
     col,
     grade_of,
     grade_range,
+    is_exceed,
+    unit_of,
 )
 from app.tools.queries import (
     EXTREME_NOTE,
@@ -95,7 +98,7 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
           SELECT v.* FROM obs.v_valid_measurement v JOIN st ON st.stack_key = v.stack_key
           WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND v.ratio_pct IS NOT NULL
         ), agg AS (
-          SELECT stack_key, max(ratio_pct) AS max_ratio, count(*) AS n_valid, count(*) FILTER (WHERE ratio_pct >= 100) AS n_exceed,
+          SELECT stack_key, max(ratio_pct) AS max_ratio, count(*) AS n_valid, count(*) FILTER (WHERE ratio_pct {EXCEED_SQL}) AS n_exceed,
                  count(*) FILTER (WHERE is_extreme) AS n_extreme, max(limit_value) AS limit_value
           FROM w GROUP BY stack_key
         ), lt AS (
@@ -120,7 +123,7 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
         f"""
         SELECT v.stack_key, v.measured_at, v.ratio_pct
         FROM obs.v_valid_measurement v JOIN ref.v_stack s ON s.stack_key = v.stack_key JOIN ref.site si ON si.site_id = s.site_id
-        WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND v.ratio_pct >= 100 AND {where}
+        WHERE v.item = %s AND v.measured_at >= %s AND v.measured_at < %s AND v.ratio_pct {EXCEED_SQL} AND {where}
         ORDER BY v.stack_key, v.measured_at
         """,
         [*base, *sp],
@@ -135,10 +138,10 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
         runs = _exceed_runs(runs_by.get(r["stack_key"], []))
         longest = max(runs, key=lambda x: (x["slots"], x["start"]), default=None)
         lr, mr = r["latest_ratio"], r["max_ratio"]
-        raw[r["stack_key"]] = (lr, mr)
-        cur = runs[-1] if runs and lr is not None and lr >= 100 and runs[-1]["last"] == r["latest_at"] else None
+        raw[r["stack_key"]] = (lr, mr, r["before_ratio"])
+        cur = runs[-1] if runs and is_exceed(lr) and runs[-1]["last"] == r["latest_at"] else None
         basis = lr if latest_basis else mr
-        state = "자료 없음" if basis is None else ("초과" if basis >= 100 else ("근접" if basis >= near else "정상"))
+        state = "자료 없음" if basis is None else ("초과" if is_exceed(basis) else ("근접" if basis >= near else "정상"))
         level = grade_of(basis)  # 등급 칸(12-07): 굴뚝마다 하나
         x = {
             "subject": f"{r['display_name']} 굴뚝 {r['stack_code']}", "stack_key": r["stack_key"], "site_id": r["site_id"], "site_name": r["display_name"], "stack_code": r["stack_code"],
@@ -160,21 +163,21 @@ def limit_status(db: Db, scope: Scope, item: str, period: Period, focus: str | N
                 return False
             k, want = GRADE_RANK[grade_of(v)], GRADE_RANK[grade]
             return k >= want if or_above else k == want
-        return v is not None and v >= low and (high is None or v < high)
+        return is_exceed(v) if condition == "exceed" else v is not None and v >= low and (high is None or v <= high)
 
     pick = {
         "now": (lambda x: hit(raw[x["stack_key"]][0]), lambda x: (-(x["latest_ratio_pct"] or 0), x["subject"])),
         "any": (lambda x: hit(raw[x["stack_key"]][1]), lambda x: (-(x["max_ratio_pct"] or 0), x["subject"])),
         "count": (lambda x: x["n_events"] > 0, lambda x: (-x["n_events"], -x["n_exceed_slots"], x["subject"])),
         "duration": (lambda x: x["longest_minutes"] > 0, lambda x: (-x["longest_minutes"], x["subject"])),
-        "new": (lambda x: x["n_exceed_slots"] > 0 and (x["before_ratio_pct"] is None or x["before_ratio_pct"] < 100), lambda x: (x["first_exceed_at"], x["subject"])),
+        "new": (lambda x: x["n_exceed_slots"] > 0 and not is_exceed(raw[x["stack_key"]][2]), lambda x: (x["first_exceed_at"], x["subject"])),
     }[focus]
     matched = sorted((x for x in out if pick[0](x)), key=pick[1])
     listed = matched[:MAX_ROWS]
     cols_by = {
-        "now": [col("subject", "굴뚝"), col("latest_ratio_pct", "지금 기준 대비", "%"), col("grade", "등급"), col("latest_value", "지금 값", "ppm"), col("latest_at", "측정 시각"),
-                col("exceeding_since", "넘은 상태 시작"), col("limit_value", "허용기준", "ppm")],
-        "any": [col("subject", "굴뚝"), col("max_ratio_pct", "기간 최대 기준 대비", "%"), col("grade", "등급"), col("max_value", "최대값", "ppm"), col("max_at", "최대 시각"),
+        "now": [col("subject", "굴뚝"), col("latest_ratio_pct", "지금 기준 대비", "%"), col("grade", "등급"), col("latest_value", "지금 값", unit_of(item)), col("latest_at", "측정 시각"),
+                col("exceeding_since", "넘은 상태 시작"), col("limit_value", "허용기준", unit_of(item))],
+        "any": [col("subject", "굴뚝"), col("max_ratio_pct", "기간 최대 기준 대비", "%"), col("grade", "등급"), col("max_value", "최대값", unit_of(item)), col("max_at", "최대 시각"),
                 col("n_exceed_slots", "넘은 칸"), col("n_events", "초과 횟수"), col("latest_ratio_pct", "지금 기준 대비", "%")],
         "count": [col("subject", "굴뚝"), col("n_events", "초과 횟수"), col("n_exceed_slots", "넘은 칸"), col("n_days", "넘은 날"), col("longest_minutes", "가장 긴 초과", "분"),
                   col("max_ratio_pct", "기간 최대 기준 대비", "%"), col("last_exceed_at", "마지막")],

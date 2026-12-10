@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 from datetime import datetime, timedelta
 
-from app.tools.core import ALL_ITEMS, ITEM_LABEL, ITEMS, SLOT, Db, Period, unit_of
+from app.tools.core import ALL_ITEMS, EXCEED_SQL, ITEM_LABEL, ITEMS, SLOT, Db, Period, unit_of
 
 GAP_FLAG_SLOTS = 6  # 연속 3시간 이상 비면 '공백'(렌더러와 같다)
 WEEK = "월화수목금토일"
@@ -201,10 +201,10 @@ def chart_points(db: Db, keys: list[str], subjects: dict[str, str], period: Peri
     if not keys:
         return []
     got = {(r["stack_key"], r["item"], r["b"]): r for r in db.query(
-        """
+        f"""
         SELECT stack_key, item, date_trunc(%s, measured_at) AS b,
                max(ratio_pct) FILTER (WHERE status_code = 0 AND value IS NOT NULL) AS max_pct,
-               count(*) FILTER (WHERE status_code = 0 AND ratio_pct >= 100) AS ex,
+               count(*) FILTER (WHERE status_code = 0 AND ratio_pct {EXCEED_SQL}) AS ex,
                count(*) FILTER (WHERE status_code = 0 AND value IS NOT NULL) AS ok
         FROM obs.measurement_30m
         WHERE stack_key = ANY(%s) AND item = ANY(%s) AND measured_at >= %s AND measured_at < %s
