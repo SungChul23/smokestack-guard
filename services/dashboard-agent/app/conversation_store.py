@@ -156,6 +156,8 @@ def _result_text(ev: dict) -> str:
         f = ev["form"]
         known = ", ".join(f"{k}={v}" for k, v in (f.get("known") or {}).items())
         asked = f"(폼으로 물음: {f.get('card')}, 빈 칸 {', '.join(map(str, f.get('missing') or [])) or '-'}{', 말한 값 ' + known if known else ''})"
+        if ev.get("waiting"):  # 폼 대신 이름을 글로 말해도 앞 질문을 이어 답하게
+            asked = "(어느 사업장·굴뚝인지 되물음. 다음 말이 이름뿐이면 그 이름으로 위 질문에 답한다)"
         return "\n    ".join([asked, *answered])
     pick = ev.get("pick") or {}
     if pick.get("options") and not pick.get("chosen"):

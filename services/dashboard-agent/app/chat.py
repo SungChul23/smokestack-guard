@@ -285,10 +285,10 @@ def _pick_plan(plan: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 
-def _converse(client: Any, model_id: str, system: str, messages: list, tools: list, temp: float = 0.0, must_use_tool: bool = False) -> dict:
+def _converse(client: Any, model_id: str, system: str, messages: list, tools: list, temp: float = 0.0, must_use_tool: bool = False, max_tokens: int = 700) -> dict:
     """Converse 한 번. 시스템·도구 목록은 프롬프트 캐시(변하지 않는 앞부분)로 둔다. 캐시 설정이 거부되면 없이 다시 부른다.
     must_use_tool: 도구 하나는 꼭 고르게 한다(toolChoice any). 분야 Agent는 글로 답하지 않고 도구나 pass를 고른다(spec 326)."""
-    base = {"modelId": model_id, "messages": messages, "inferenceConfig": {"maxTokens": 700, "temperature": temp}}
+    base = {"modelId": model_id, "messages": messages, "inferenceConfig": {"maxTokens": max_tokens, "temperature": temp}}
     choice = {"any": {}} if must_use_tool else {"auto": {}}
     cached = {"system": [{"text": system}, {"cachePoint": {"type": "default"}}], "toolConfig": {"tools": [*tools, {"cachePoint": {"type": "default"}}], "toolChoice": choice}}
     plain = {"system": [{"text": system}], "toolConfig": {"tools": tools, "toolChoice": choice}}

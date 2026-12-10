@@ -50,7 +50,9 @@ def _jumps(series: dict[datetime, float], window_start: datetime) -> tuple[list[
     return out, computed
 
 
-def surge(db: Db, scope: Scope, item: str, hours: int | None, now: datetime, as_of: datetime | None) -> ToolResult:
+def surge(db: Db, scope: Scope, item: str, hours: int | None, now: datetime, as_of: datetime | None, *, now_stage: dict[str, str] | None = None, grade: str | None = None,
+          or_above: bool = False, top_n: int | None = None) -> ToolResult:
+    """now_stage·grade: 굴뚝 → 지금 단계, 그 단계(or_above면 그 이상)인 굴뚝만."""
     _check_item(item)
     period = surge_window(hours, now, as_of)
     where, sp = scope.sql()
@@ -74,6 +76,11 @@ def surge(db: Db, scope: Scope, item: str, hours: int | None, now: datetime, as_
         if r["measured_at"] is not None:
             s["series"][r["measured_at"]] = float(r["ratio_pct"])
             s["value"][r["measured_at"]] = r["value"]
+    if grade:
+        from app.tools.queries_facts import STAGES
+
+        want = STAGES[: STAGES.index(grade) + 1] if or_above else (grade,)
+        stacks = {k: s for k, s in stacks.items() if (now_stage or {}).get(k) in want}
     hits, n_uncomputed = [], 0
     for key, s in stacks.items():
         jumps, computed = _jumps(s["series"], period.start)
@@ -90,10 +97,19 @@ def surge(db: Db, scope: Scope, item: str, hours: int | None, now: datetime, as_
     hits.sort(key=lambda x: (not isinstance(x["times"], str), -(x["times"] if isinstance(x["times"], float | int) else 0), -(x["after_pct"] or 0), x["subject"]))
     cols = [col("subject", "굴뚝"), col("at", "급등 시각"), col("gap", "비교"), col("before_pct", "앞 칸 기준 대비", "%"), col("after_pct", "그 칸 기준 대비", "%"),
             col("delta_pp", "오른 폭", "%p"), col("times", "배"), col("value", "그 칸 값", unit_of(item)), col("n_jumps", "창 안 급등 칸"), col("region", "지역")]
-    summary = {"n_stacks": len(stacks), "n_matched": len(hits), "n_uncomputed": n_uncomputed, "hours": int(round((period.end - period.start).total_seconds() / 3600)),
+    n_hits = len(hits)
+    if grade:
+        cols.insert(1, col("stage", "지금 단계"))
+        hits = [{**h, "stage": now_stage[h["stack_key"]]} for h in hits]
+    hits = hits[: int(top_n)] if top_n else hits
+    summary = {"n_stacks": len(stacks), "n_matched": n_hits, "n_uncomputed": n_uncomputed, "hours": int(round((period.end - period.start).total_seconds() / 3600)),
                "rise": RISE, "now_min": NOW_MIN}
     status = "ok" if hits else "empty"
     res = ToolResult("surge", status, f"{scope.label} {ITEM_LABEL[item]} 급등 굴뚝", cols, hits[:MAX_ROWS], summary, _meta(item, period, as_of), notices=[RULE_NOTE])
+    if grade:
+        res.summary["condition"] = f"지금 {grade}{' 이상' if or_above else ''}"
+        res.title = f"{scope.label} 지금 {grade}{' 이상' if or_above else ''}인 굴뚝 중 {ITEM_LABEL[item]} 급등"
+        res.notices.append(f"지금 {grade}{' 이상' if or_above else ''}인 굴뚝 {len(stacks)}곳 중 급등한 곳은 {n_hits}곳입니다.")
     if len(hits) > MAX_ROWS:
         res.notices.append(f"급등한 굴뚝 {len(hits)}곳 중 크게 오른 순으로 {MAX_ROWS}곳만 보여 드립니다.")
     if hours and int(hours) > HOURS_MAX:

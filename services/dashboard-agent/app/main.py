@@ -179,6 +179,7 @@ def catalog_version(user: CurrentUser) -> dict:
 def run_card(req: CardRequest, user: CurrentUser, conn: Annotated[object, Depends(get_conn)], docs: Annotated[object, Depends(get_docs)]) -> dict:
     """카드 계획 실행. 검사·엔진 선택은 app/tools/card_runner.py, 카드 정의는 app/catalog/cards.json.
     에이전트가 낸 폼·후보를 채운 것이고 기다리는 질문이 있으면 처음 질문의 남은 부분까지 모델이 이어 답한다(_go_on, app/form_chain.py)."""
+    from app import form_chain
     from app.activity_log import emit
     from app.guardrail import get_guardrail
     from app.tools.card_runner import follow_up
@@ -197,6 +198,8 @@ def run_card(req: CardRequest, user: CurrentUser, conn: Annotated[object, Depend
         return made[0]
 
     t0 = time.perf_counter()
+    w = _waiting(conn, user, req)
+    req = req.model_copy(update={"plan": form_chain.fill_plan(req.plan, w)})
     result, prep = run(req.plan, ctx=ctx, docs=docs, guardrail=get_guardrail)
     nxt = follow_up(result, prep, frozenset(str(s) for s in req.seen[-50:]), made[0].db if made else None)
     emit(
@@ -220,28 +223,38 @@ def run_card(req: CardRequest, user: CurrentUser, conn: Annotated[object, Depend
         "plan_key": prep.key or None,  # 화면이 seen에 모은다
         "next": nxt,  # 꼬리물기 카드 1장: {title, reason, plan, key} 또는 null
     }
-    more = _go_on(conn, user, req, result, prep, out, docs)
+    more = _go_on(conn, user, req, result, prep, out, docs, w) if w else None
     _record_card_turn(conn, user, req, prep, out, int((time.perf_counter() - t0) * 1000), more)
     return out
 
 
-def _go_on(conn, user: dict, req: CardRequest, result, prep, out: dict, docs) -> dict | None:  # noqa: ANN001
+def _waiting(conn, user: dict, req: CardRequest) -> dict | None:  # noqa: ANN001
+    """이 카드가 에이전트가 낸 폼·후보를 채운 것이면, 기다리는 처음 질문."""
+    from app import form_chain, loop_agent
+    from app.conversation_store import last_waiting, store_enabled
+
+    if not loop_agent.enabled():
+        return None
+    sub = user.get("sub")
+    w = (last_waiting(conn, req.conversation_id, sub) if req.conversation_id else None) if store_enabled(sub) else form_chain.take_local(sub)
+    return w if w and req.source in form_chain.SOURCES else None
+
+
+def _go_on(conn, user: dict, req: CardRequest, result, prep, out: dict, docs, w: dict) -> dict | None:  # noqa: ANN001
     """폼 체이닝(12-10): 채운 결과로 처음 질문의 남은 부분을 이어 답해 out의 글·결과를 바꾼다. 돌려주는 것은 대화 기록에 쓸 답 전체.
-    기다리는 질문이 없거나(처음부터 카드로 물음) 모델을 못 부르면 카드 답 그대로다."""
-    from app import form_chain, loop_agent, ratelimit, targets
+    모델을 못 부르면 카드 답 그대로다."""
+    from app import form_chain, ratelimit, targets
     from app.chat import AskInput, ask
-    from app.conversation_store import last_waiting, load_context, open_conversation, store_enabled
+    from app.conversation_store import load_context, open_conversation, store_enabled
     from app.guardrail import get_guardrail
     from app.tools.core import PsycopgDb
 
     sub = user.get("sub")
     stored = store_enabled(sub)
-    if not loop_agent.enabled():
-        return None
-    w = (last_waiting(conn, req.conversation_id, sub) if req.conversation_id else None) if stored else form_chain.take_local(sub)
-    if not w or req.source not in form_chain.SOURCES:
-        return None
-    if result.status == "needs_input":  # 채운 이름이 여러 곳: 고른 뒤에 이어 답한다
+    unknown = result.status == "error" and req.source == "model" and prep.tool == "now_status"  # 이름을 못 찾았다: 같은 폼을 다시 내고 기다린다
+    if unknown:
+        out["form"] = {"card": "value", "args": {"period": "latest", **({"pollutant": w["item"]} if w.get("item") else {})}, "missing": ["name"], "message": out["text"]}
+    if unknown or result.status == "needs_input":  # 채운 이름이 여러 곳: 고른 뒤에 이어 답한다
         w = {**w, "turns": int(w.get("turns") or 0) + 1}
         if not stored:
             form_chain.keep_local(sub, w, w.get("history"))

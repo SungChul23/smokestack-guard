@@ -396,7 +396,12 @@ def _card_surge(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     """급등(12-07): 최근 N시간(기본 3, 최대 24)."""
     from app.tools.queries_surge import surge
 
-    return surge(ctx.db, scope, _item(a), a.get("hours"), ctx.now, _asof(ctx))
+    stage_of = None
+    if a.get("grade"):  # 지금 그 단계인 굴뚝 중 급등한 곳(12-10): 단계는 다른 '지금 단계'와 같은 계산(재는 물질 중 가장 높은 단계)
+        from app.tools.queries_facts import stack_stages
+
+        stage_of = {r["stack_key"]: r["stage"] for r in stack_stages(ctx.db, scope, list(ALL_ITEMS), _period(ctx, {}, "latest"), peak=False)}
+    return surge(ctx.db, scope, _item(a), a.get("hours"), ctx.now, _asof(ctx), now_stage=stage_of, grade=a.get("grade"), or_above=bool(a.get("or_above")), top_n=a.get("top_n"))
 
 
 def _card_compose(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -750,7 +755,7 @@ HANDLERS: dict[str, Handler] = {
     "last_ok": _h(_card_last_ok, "stack", "pollutant", "view"),
     "limit_status": _h(_card_limit_status, "any", "pollutant", "period", "date", "look", "condition", "threshold", "since", "date_from", "date_to", "time_from", "time_to", "at_least", "grade", "or_above"),
     "empty_cells": _h(_card_empty_cells, "any", "pollutant", "period", "date", "focus", "top_n", "date_from", "date_to", "time_from", "time_to"),
-    "surge": _h(_card_surge, "any", "pollutant", "hours"),
+    "surge": _h(_card_surge, "any", "pollutant", "hours", "grade", "or_above", "top_n"),
     "hour_pattern": _h(_card_hour_pattern, "any", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to"),
     "margin": _h(_card_margin, "stack", "pollutant", "period"),
     "stack_summary": _h(_card_stack_summary, "stack", "pollutant"),

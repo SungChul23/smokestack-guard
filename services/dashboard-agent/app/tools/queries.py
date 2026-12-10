@@ -385,6 +385,9 @@ def find(db: Db, query: str) -> ToolResult:
 # ── 사업장 정보 ───────────────────────────────────────────────
 def site_info(db: Db, scope: Scope) -> ToolResult:
     """사업장 하나의 정보: 지역·주소·굴뚝 수와 굴뚝별 허용기준(자료에 실린 가장 최근 값)."""
+    if scope.kind == "stack":  # 굴뚝을 가리켜 물어도 그 사업장의 정보다(12-10: '그중 두 번째 굴뚝은 어느 지역이야?')
+        own = db.query("SELECT site_id FROM ref.v_stack WHERE stack_key = %s", [scope.stack_key])
+        scope = Scope("site", scope.label, site_ids=[r["site_id"] for r in own], stack_key=scope.stack_key)
     if scope.kind != "site" or not scope.site_ids:
         raise ValueError("사업장 하나를 정해야 합니다.")
     site_id = scope.site_ids[0]
@@ -408,6 +411,7 @@ def site_info(db: Db, scope: Scope) -> ToolResult:
     screen = {k: c for c, k in site_screen_codes(db, site_id)}  # 겹치는 번호는 '1-2'(화면과 같다)
     shown = [i for i in ALL_ITEMS if i in ("nox", "sox") or any(k[1] == i for k in limits)]  # NOx·SOx 칸은 늘, 나머지는 재는 물질만(12-10)
     rows = [{"stack": f"굴뚝 {screen.get(x['stack_key'], x['stack_code'])}", "stack_key": x["stack_key"], **{f"{i}_limit": limits.get((x["stack_key"], i)) for i in shown}} for x in stacks]
+    rows.sort(key=lambda r: r["stack_key"] != scope.stack_key)  # 가리킨 굴뚝이 있으면 맨 앞(나머지 순서는 그대로)
     region = " ".join(v for v in (s["region_sido"], s["region_sigungu"]) if v)
     notices = [] if s["address"] else ["이 사업장의 주소는 아직 자료에 없습니다."]
     return ToolResult(

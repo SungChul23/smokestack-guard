@@ -35,7 +35,7 @@ BY = ["stack", "site", "sido", "sigungu", "day", "hour_of_day", "time"]
 _TIME_BY = ("time", "day", "hour_of_day")
 COMPARE = ["yesterday_same_time", "yesterday", "last_week", "last_month"]
 GUIDE = ["how_to", "stages", "ratio", "now_lag", "hold", "near", "status_codes", "exceed_vs_violation", "ai_prediction", "prediction_limits", "tms"]
-NO_LOOKUP = ["ask_back", "greeting", "out_of_scope", "about_previous"]
+NO_LOOKUP = ["need_target", "unclear", "greeting", "out_of_scope", "about_previous"]
 
 
 def _s(desc: str, enum: list[str] | None = None) -> dict[str, Any]:
@@ -52,7 +52,7 @@ _FAV = {"type": "boolean", "description": "'내 즐겨찾기'를 말했을 때�
 _ITEM = _s("측정 물질. dust는 먼지. 말하지 않으면 비운다(모두 본다).", ITEMS)
 _ITEM2_ALL = _s("측정 물질.", ITEMS)
 _ITEM2 = _s("예측 물질. 비우면 둘 다.", ["nox", "sox"])
-_PERIOD = _s("기간. latest=가장 최근 30분 칸('지금'), week='일주일'(어제까지 7일), last_week=지난주 월~일, month=이번 달. "
+_PERIOD = _s("기간. latest=가장 최근 30분 칸('지금'), week='일주일'·'최근 7일'(어제까지 7일), last_week='지난주'(월~일), month=이번 달. "
              "날짜를 말하면 date_from을 쓴다.", PERIODS)
 _FROM = _s("시작 날짜 YYYY-MM-DD. 하루면 이것만 쓴다.")
 _TO = _s("끝 날짜(그날 포함) YYYY-MM-DD. 한 번에 최대 31일.")
@@ -71,7 +71,7 @@ TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
      "'지금 초과한 곳'은 latest_ratio에 stage=초과, '어제 초과한 곳'·'경고 몇 번'은 events에 stage다. '가장 높은 곳'은 ratio 지표로 본다(허용기준이 굴뚝마다 다르다). "
      "한 곳의 현재는 data_status, 앞으로 넘을 곳은 ai_prediction이다. 두 장소 비교는 장소마다 한 번씩 부른다. "
      "표는 최대 40행이고 전체 개수는 counts에 온다.\n"
-     '예: 지난주 경기도에서 초과가 잦은 사업장 5곳 → {"region":"경기도","period":"last_week","metric":"events","stage":"초과","by":"site","limit":5}\n'
+     '예: 일주일 동안 경기도에서 초과가 잦은 굴뚝 5곳 → {"region":"경기도","period":"week","metric":"events","stage":"초과","limit":5}\n'
      '예: 지금 정상인 굴뚝 → {"metric":"latest_ratio","stage":"정상"}\n'
      '예: 가나에너지 1번 굴뚝 3일 NOx 추이 → {"target":"가나에너지 1번 굴뚝","item":"nox","last_hours":72,"metric":"avg_ratio","by":"time"}',
      {"metric": _s("*_ratio=허용기준 대비 %, *_value=농도(latest=최신 칸, avg=평균, max=최고, lowest=최저). stage_count=단계별 굴뚝 수. "
@@ -81,7 +81,7 @@ TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
       "time_from": _s("시작 시각 HH:MM(30분 단위)."), "time_to": _s("끝 시각. 시각 하나('어제 오후 3시')면 time_from과 같게 쓴다."),
       "last_hours": {"type": "integer", "minimum": 1, "maximum": 168, "description": "최근 몇 시간(3일이면 72). period 대신 쓴다."},
       "by": _s("묶는 단위. 비우면 굴뚝별. site는 사업장을 물었을 때. time=시간 흐름(추이), hour_of_day=0~23시별.", BY),
-      "stage": _s("이 단계인 곳만. ratio 지표와 events에 쓴다. 정상=재는 물질이 모두 정상.", STAGES),
+      "stage": _s("이 단계인 곳만. ratio 지표·events·surge에 쓴다. 정상=재는 물질이 모두 정상.", STAGES),
       "at_least_pct": {"type": "number", "description": "기준 대비 이 % 이상. 숫자를 말했을 때만."},
       "below_pct": {"type": "number", "description": "기준 대비 이 % 미만. max_ratio와 쓰면 기간 내내 미만이던 곳."},
       "order_by": _s("events·missing의 순서. times=횟수, total=칸 수, longest=가장 긴 구간.", ORDER),
@@ -92,8 +92,8 @@ TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
      ["metric"]),
     ("data_info",
      "변하지 않는 기준 정보를 본다. 주소, 허용기준, 사업장·굴뚝의 목록과 수, 자료가 언제부터 있는지를 돌려준다. "
-     "'허용기준이 얼마야?', '이천에 어떤 사업장이 있어?', '경기도에 굴뚝 몇 개야?'에 쓴다. 측정값이나 초과 여부는 없으니 data_status나 data_query를 쓴다. "
-     "법이 정한 배출허용기준 조문은 doc_search_law다. "
+     "'허용기준이 얼마야?', '이천에 어떤 사업장이 있어?', '경기도에 굴뚝 몇 개야?'처럼 물을 때 쓴다. 측정값이나 초과 여부는 없으니 data_status나 data_query를 쓴다. "
+     ""
      '예: {"about":"site","target":"가나에너지"}',
      {"about": _s("site=사업장 하나의 주소·굴뚝·허용기준(target 필요), list=사업장 목록과 굴뚝 수, count=사업장·굴뚝 수(장소를 비우면 전국), first_data=굴뚝 자료의 시작 시각(target 필요).",
                   ["site", "list", "count", "first_data"]),
@@ -103,7 +103,7 @@ TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
      "AI 모델이 판정 시각부터 60분 안에 위험 단계에 들어설지 예측한 결과를 본다. 물질은 NOx와 SOx뿐이다. "
      "target을 쓰면 그곳의 최신 판정이고, 비우면 곧 위험해질 것으로 예측된 곳의 목록이다. "
      "'곧 넘을 것 같은 곳', 'AI는 어떻게 봐?', '예측 근거가 뭐야?', '예측이 맞았어?'에 쓴다. 이미 넘은 곳은 예측이 아니라 실측이니 data_query를 쓴다. "
-     "다른 물질, 60분보다 먼 앞날, 주의·경고 진입은 예측이 없다. 예측은 참고값이고 단계는 실측으로 정한다. "
+     "다른 물질, 60분보다 먼 앞날, 주의·경고 진입은 예측이 없다. "
      '예: {"region":"울산"} 또는 {"target":"가나에너지 1번 굴뚝","view":"cause"}',
      {"target": _TARGET2, "region": _REGION2, "favorites": _FAV, "item": _ITEM2,
       "view": _s("now=최신 판정(기본), cause=모델이 본 근거, history=판정이 바뀐 흐름, check=예측과 그 뒤 실측 비교. now가 아니면 target이 필요하다.", ["now", "cause", "history", "check"]),
@@ -111,7 +111,7 @@ TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
     ("doc_search_law",
      "대기환경보전법령과 굴뚝 자동측정기기 업무편람에서 근거를 찾아 요약과 출처를 돌려준다. "
      "신고 기한, 개선명령, 과태료, 측정기기 관리 의무, 초과했을 때 해야 할 일처럼 법이나 지침이 정한 것을 물을 때 쓴다. "
-     "이 서비스의 말뜻(주의·경고 단계, 자료 지연)은 service_guide를, 실제 측정값은 data 도구를 쓴다. 찾은 근거에 없는 조문이나 금액은 말하지 않는다. "
+     "이 서비스의 말뜻(주의·경고 단계, 자료 지연)은 service_guide를, 실제 측정값은 data 도구를 쓴다. "
      '예: {"question":"자동측정기기 고장 시 신고 기한"}',
      {"question": _s("찾을 내용을 한 문장으로. '그럼 과태료는?'처럼 줄인 말은 앞 대화의 주제를 넣어 풀어 쓴다.")}, ["question"]),
     ("service_guide",
@@ -131,13 +131,13 @@ TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
       "date_from": _FROM, "date_to": _TO,
       "items": {"type": "array", "items": {"type": "string", "enum": ITEMS}, "maxItems": 2, "description": "표에 넣을 물질. 사용자가 물질을 골랐을 때만."}}, []),
     ("no_lookup",
-     "조회 없이 답할 때만 쓴다. message가 사용자에게 그대로 보이고 대화 차례가 끝난다. "
-     "인사, 이 서비스와 상관없는 질문, 앞 답을 다시 설명하거나 줄여 달라는 말, 무엇을 묻는지 정말 알 수 없을 때가 해당한다. "
-     "측정값·순위·예측·법령·용어를 물으면 쓰지 않고 해당 도구를 부른다. 장소·물질·기간이 빠진 것은 되물을 이유가 아니다. "
+     "조회 없이 답하거나, 어느 곳인지 몰라 물어야 할 때 쓴다. message가 사용자에게 그대로 보이고 차례가 끝난다. "
+     "'이 굴뚝'·'특정 사업장'처럼 한 곳을 가리키는데 앞 대화에 이름이 없으면 need_target이다. 화면이 폼으로 묻는다. 함께 물은 다른 것은 그 도구를 같이 부른다. "
+     "측정값·법령·용어를 물으면 쓰지 않는다. "
      "앞 대화에 없는 숫자나 사실을 message에 쓰지 않는다. "
      '예: {"reason":"greeting","message":"안녕하세요. 어떤 굴뚝이 궁금하십니까?"}',
-     {"reason": _s("ask_back=뜻을 알 수 없어 되물음, greeting=인사·감사, out_of_scope=볼 수 없거나 못 하는 것(배출량·합계·영상, 값·기록을 바꾸거나 지우기), about_previous=앞 답에 대한 말.", NO_LOOKUP),
-      "message": _s("사용자에게 보일 한국어 답. 되물을 때는 같은 질문을 반복하지 않고 고를 수 있는 예를 든다.")}, ["reason", "message"]),
+     {"reason": _s("need_target=가리킨 굴뚝·사업장의 이름을 모름, unclear=뜻을 알 수 없음, greeting=인사·감사뿐, out_of_scope=볼 수 없거나 조회·안내가 아닌 부탁(배출량·합계·영상, 값·기록 바꾸기), about_previous=앞 답에 대한 말.", NO_LOOKUP),
+      "message": _s("사용자에게 보일 한국어 답. need_target이면 비운다.")}, ["reason"]),
 ]
 _BY_NAME = {t[0]: t for t in TOOLS}
 
@@ -233,8 +233,8 @@ def _fit(a: dict[str, Any]) -> None:
         a["metric"] = "stage_count" if a.get("compare_to") else "latest_ratio"
     m, by = a["metric"], a.get("by", "")
     cond = [k for k in ("stage", "at_least_pct", "below_pct") if a.get(k) is not None]
-    if cond and not (m.endswith("_ratio") or m == "events" or m == "stage_count" and cond == ["stage"]):
-        raise BadCall(f"{'·'.join(cond)}는 ratio 지표와 events에만 쓴다. 지금 그 단계인 곳의 수와 목록은 latest_ratio에 stage를 쓴다.")
+    if cond and not (m.endswith("_ratio") or m == "events" or m in ("stage_count", "surge") and cond == ["stage"]):
+        raise BadCall(f"{'·'.join(cond)}는 ratio 지표와 events에만 쓴다(stage는 surge에도). 지금 그 단계인 곳의 수와 목록은 latest_ratio에 stage를 쓴다.")
     if a.get("stage") and (len(cond) > 1 or m == "lowest_ratio"):
         raise BadCall("stage는 at_least_pct·below_pct나 lowest_ratio와 함께 쓰지 않는다.")
     if a.get("stage") in ("정상", "값 없음") and (m not in ("latest_ratio", "max_ratio", "stage_count") or by not in ("", "stack")):
@@ -304,7 +304,8 @@ def _data_query(a: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     scope = _scope(a)
     if agg == "rise":
         hours = {"hours": a["last_hours"]} if a.get("last_hours") else ({"hours": 24} if a.get("period") == "today" else {})
-        return [("surge", {**scope, "pollutant": i, **hours}) for i in ([a["item"]] if a.get("item") else ["nox", "sox"])]
+        top = {"top_n": a["limit"]} if a.get("limit") else {}
+        return [("surge", {**scope, "pollutant": i, **hours, **_stage(a), **top}) for i in ([a["item"]] if a.get("item") else ["nox", "sox"])]
     code = {"dust": "tsp"}.get(a.get("item", ""), a.get("item"))
     if metric in FACTS:
         return _facts_call(metric, a, {**scope, "items": [code] if code else list(ALL_ITEMS), **_when(a)})
@@ -338,11 +339,11 @@ _REPORT_KIND = {"yesterday": "daily", "today": "today", "week": "weekly", "month
 
 
 def inner_calls(name: str, raw: Any) -> list[tuple[str, dict[str, Any]]]:
-    """모델 도구 호출 → [(기존 도구, 칸)]. 칸이 틀리면 BadCall. no_lookup은 조회가 없어 빈 목록."""
+    """모델 도구 호출 → [(기존 도구, 칸)]. 칸이 틀리면 BadCall. no_lookup은 조회가 없어 빈 목록(need_target만 대상을 묻는 폼)."""
     a = check(name, raw)
     pol = {"pollutant": a["item"]} if a.get("item") else {}
     if name == "no_lookup":
-        return []
+        return _ask_target(a) if a["reason"] == "need_target" else []
     if name == "data_status":
         return [("now_status", {**_scope(a), **pol})] if a.get("target") else _ask_target(a)
     if name == "data_query":

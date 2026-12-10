@@ -108,7 +108,7 @@ def test_one_time_is_one_slot_and_last_hours_ends_at_the_latest_slot(pgdb):
 def test_a_trend_shows_the_peak_hidden_by_the_average(pgdb):
     r = call(pgdb, "compose", scope="stack_named", name="가나에너지(주) 굴뚝 1", items=["nox"], metric="ratio", agg="mean", by="time", period="yesterday", peaks=True)
     at12 = next(x for x in r.rows if x["g0"] == datetime(2026, 11, 11, 12))
-    assert (at12["v"], at12["top"], at12["n_over"]) == (80.0, 120.0, 1) and "grade" not in at12
+    assert (at12["v"], at12["top"], at12["n_over"]) == (80.0, 120.0, 1) and (at12["grade"], at12["top_grade"]) == ("경고", "초과")
 
 
 @pytest.mark.parametrize(("v", "want"), [(69.96, 69.9), (70.0, 70.0), (99.97, 99.9), (120.04, 120.0), (None, None)])

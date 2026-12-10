@@ -92,6 +92,13 @@ def _tu(name, i=0, **a):
     return {"toolUse": {"toolUseId": f"{name}{i}", "name": name, "input": a}}
 
 
+class Cut:
+    """길이 상한에서 끊긴 응답."""
+
+    def __init__(self, *parts):
+        self.parts = list(parts)
+
+
 class Fake:
     """정해 둔 응답을 차례로 돌려준다. 받은 메시지를 남긴다."""
 
@@ -101,6 +108,8 @@ class Fake:
     def converse(self, **kw):
         self.seen.append(kw)
         content = self.turns.pop(0)
+        if isinstance(content, Cut):
+            return {"output": {"message": {"role": "assistant", "content": content.parts}}, "usage": {}, "stopReason": "max_tokens"}
         return {"output": {"message": {"role": "assistant", "content": content}}, "usage": {"inputTokens": 10, "outputTokens": 5}}
 
 
@@ -234,7 +243,7 @@ def test_time_flow_fits_the_table_and_keeps_the_latest(pgdb):
     for when in ({"period": "today"}, {"last_hours": 24}, {"last_hours": 72}, {"period": "week"}, {"period": "month"}):
         r = ask_data(pgdb, metric="avg_ratio", by="time", target="가나에너지 1번 굴뚝", **when)
         assert 1 < len(r.rows) <= 40, when
-        assert {"top", "n_over"} <= set(r.rows[0]) and "grade" not in r.rows[0]  # 평균 옆에 최고와 초과 칸 수
+        assert {"top", "n_over", "grade", "top_grade"} <= set(r.rows[0])  # 평균 옆에 최고와 초과 칸 수, 단계는 평균과 최고를 나란히
     assert r.rows[-1]["g0"] > r.rows[0]["g0"]
 
 
@@ -415,3 +424,79 @@ def test_prediction_result_starts_with_what_is_predicted():
 
     body = json.loads(loop_agent._for_model(ToolResult("forecast", "ok", "곧 넘을 곳", summary={"n_ai_warn": 2}), "표"))
     assert body["answer"].startswith("예측한 것: 60분 안에") and "60분 안 위험 진입을 예측한 곳" in body["counts"]
+
+
+# ── 실제 Haiku가 한 호출(12-10 확인 27문항, 이름만 가상으로) ──
+def test_long_answer_is_never_sent_cut(pgdb, loop_on):
+    q = _tu("data_query", metric="events")
+    bd = Fake([q], Cut({"text": "- 첫째 곳\n- 둘째 곳은 어"}), [{"text": "짧은 답입니다."}])
+    assert _run(pgdb, bd, "오늘 넘은 곳 다 알려줘")["text"] == "짧은 답입니다."
+    assert bd.seen[0]["inferenceConfig"]["maxTokens"] == loop_agent.ANSWER_TOKENS
+    assert [m["role"] for m in bd.seen[2]["messages"]] == ["user", "assistant"] * 2 + ["user"]
+    again = _run(pgdb, Fake([q], Cut({"text": "긴 글"}), Cut({"text": "- 첫째 곳\n- 둘째 곳은 어"})), "오늘 넘은 곳 다 알려줘")["text"]
+    assert again.startswith("- 첫째 곳\n\n") and "둘째" not in again
+    one_line = _run(pgdb, Fake([q], Cut({"text": "긴 글"}), Cut({"text": "끊긴 한 줄"})), "오늘 넘은 곳 다 알려줘")["text"]
+    assert one_line and "끊긴" not in one_line  # 온전한 줄이 없으면 코드 문장
+
+
+def test_cut_tool_call_is_not_run(pgdb, loop_on):
+    out = _run(pgdb, Fake(Cut(q := _tu("data_query", metric="events")), [q], [{"text": "표와 같습니다."}]), "오늘 넘은 곳")
+    assert len(out["results"]) == 1 and out["text"] == "표와 같습니다."
+
+
+def test_week_is_the_last_seven_days():
+    assert '"period":"week"' in loop_tools._BY_NAME["data_query"][1] and "last_week" not in loop_tools._BY_NAME["data_query"][1]
+    assert "by" not in one("data_query", metric="missing", period="week", limit=5, order_by="times")[1]  # 비우면 굴뚝별
+
+
+def test_surge_among_stacks_in_a_stage(pgdb):
+    calls = loop_tools.inner_calls("data_query", {"metric": "surge", "stage": "주의", "sort": "high", "limit": 4})
+    assert [(t, a["grade"], a["or_above"], a["top_n"]) for t, a in calls] == [("surge", "주의", False, 4)] * 2
+    every = call(pgdb, "surge", {"scope": "national", "pollutant": "nox", "hours": 24})
+    counts = call(pgdb, "stages", {"scope": "national", "items": list(ALL_ITEMS), "period": "latest"}).summary
+    total = 0
+    for g in ("초과", "위험", "경고", "주의", "정상"):
+        r = call(pgdb, "surge", {"scope": "national", "pollutant": "nox", "hours": 24, "grade": g})
+        assert r.summary["n_stacks"] == counts[f"n_{g}"] and all(x["stage"] == g for x in r.rows)  # 다른 '지금 단계'와 같은 수
+        total += r.summary["n_matched"]
+    assert total <= every.summary["n_matched"]
+
+
+def test_every_ratio_row_carries_its_stage(pgdb):
+    from app.tools.core import grade_of
+
+    for metric in ("avg_ratio", "max_ratio", "lowest_ratio", "latest_ratio"):
+        for by in ("stack", "day") if metric != "latest_ratio" else ("stack",):
+            r = call(pgdb, *one("data_query", metric=metric, by=by, item="nox", **({} if metric == "latest_ratio" else {"period": "today"})))
+            assert r.rows and all(x["grade"] == grade_of(x["v"]) for x in r.rows if x["v"] is not None), (metric, by)
+            if metric == "avg_ratio":
+                assert all(x["top_grade"] == grade_of(x["top"]) for x in r.rows) and {"평균의 단계", "최고의 단계"} <= {c["label"] for c in r.columns}
+
+
+def test_site_info_answers_for_a_stack(pgdb):
+    site = call(pgdb, "site_info", {"scope": "site_named", "name": "가나에너지"})
+    last = site.rows[-1]
+    r = call(pgdb, "site_info", {"scope": "stack_named", "name": f"가나에너지 {last['stack'].removeprefix('굴뚝 ')}번 굴뚝"})
+    assert r.status == "ok" and r.summary == site.summary and r.rows[0] == last
+
+
+def test_facts_that_must_not_be_dropped_are_listed():
+    say = loop_agent.must_say
+    row = {"subject": "가나 굴뚝 1", "grade": "주의"}
+    got = say({"tool": "now_status", "summary": {"stage_counts": {"주의": 2, "정상": 1, "값 없음": 9, "일부 확인 불가": 0}},
+               "rows": [row, {**row, "grade": "정상"}, {"subject": "가나 굴뚝 2", "grade": "주의"}, {"subject": "가나 굴뚝 3", "grade": "정상"}]})
+    assert got == ["정상이라고 할 수 없는 굴뚝: 값 없음 9곳", "주의 굴뚝 2곳: 가나 굴뚝 1, 가나 굴뚝 2"]
+    rep = say({"tool": "period_report", "summary": {"items": [{"id": "nox"}, {"id": "sox"}], "sections": {"overview": {"n_exceed_stacks": 1}}},
+               "rows": [{"subject": "가", "nox_exceed": 2, "sox_exceed": 0}, {"subject": "나", "nox_exceed": 0, "sox_exceed": 0, "co_exceed": 3}]})
+    assert rep[0].startswith("표의 물질로 기준을 넘은 굴뚝 1곳: 가.")
+    law = say({"tool": "search_law", "summary": {"text": "부과금은 초과율로 정합니다. 지속 시간 기준은 찾은 근거에서는 확인되지 않습니다.\n근거:\n[1] 법"}})
+    assert law == ["문서에서 확인하지 못한 것: 지속 시간 기준은 찾은 근거에서는 확인되지 않습니다."]
+    assert say({"tool": "data", "summary": {}, "rows": []}) == []
+
+
+def test_answer_markdown_fits_the_narrow_glass_window(pgdb, loop_on):
+    raw = "## **넘은 곳**\n- 첫째 **초과**\n\n---\n\n06:00~07:30, 08:00~09:00에 넘음\n| 가 | 나 |\n|---|---|"
+    assert loop_agent.tidy(raw) == "**넘은 곳**\n\n- 첫째 **초과**\n\n06:00–07:30, 08:00–09:00에 넘음\n| 가 | 나 |\n|---|---|"
+    plain = "**가나 굴뚝 1**은 -3.2%p, #1 굴뚝입니다.\n- 하나\n- 둘"
+    assert loop_agent.tidy(plain) == plain
+    assert _run(pgdb, Fake([_tu("data_query", metric="events")], [{"text": "# 오늘\n표와 같습니다."}]), "오늘 넘은 곳")["text"] == "**오늘**\n\n표와 같습니다."

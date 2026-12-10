@@ -183,7 +183,7 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
             if k in r:
                 row[k] = r[k]
         if peaks:
-            row.update(top=None if r["top"] is None else round(float(r["top"]), 1), n_over=int(r["n_over"]))
+            row.update(top=None if r["top"] is None else round(float(r["top"]), 1), n_over=int(r["n_over"]), top_grade=grade_of(None if r["top"] is None else float(r["top"])))
         if r.get("peak") is not None and metric == "exceed":
             row["peak"] = round(float(r["peak"]), 1)
         raw_item = r[f"g{by.index('pollutant')}"] if "pollutant" in by else items[0]
@@ -191,7 +191,7 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
             row["conc"] = f"{round(float(r['conc']), 2):g} {unit_of(raw_item)}"
         if metric == "value" and len(items) > 1:
             row["unit"] = unit_of(raw_item)
-        if metric in ("ratio",) and agg in (("latest", "max") if peaks else ("latest", "max", "mean")) and row["v"] is not None:  # 평균에 붙은 단계는 그 안의 초과를 정상처럼 보이게 한다
+        if metric in ("ratio",) and agg in ("latest", "max", "mean", "min") and row["v"] is not None:  # 비율에는 늘 단계를 붙인다(모델이 %를 보고 정하지 않게). 평균의 단계는 최고의 단계와 나란히(그 안의 초과를 가리지 않게)
             if grade_of(round(float(r["v"]), 1)) != grade_of(float(r["v"])):  # 79.96%를 '80.0% 주의'로 보이지 않게
                 row["v"] = _pct(r["v"])
             row["grade"] = grade_of(float(r["v"]))  # 반올림 전 값으로(99.996%는 초과가 아니다)
@@ -211,8 +211,10 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         cols += [col("top", "그동안 최고 기준 대비", "%"), col("n_over", "초과 칸 수", "칸")]
     if out and "n" in out[0] and "stack" not in by and many:
         cols.append(col("n", "굴뚝 수"))
-    if out and "grade" in out[0]:
-        cols.append(col("grade", "단계"))
+    if any("grade" in x for x in out):
+        cols.append(col("grade", "평균의 단계" if peaks else "단계"))
+    if peaks:
+        cols.append(col("top_grade", "최고의 단계"))
     names = items_label(items)
     what = f"{names} {METRIC_LABEL.get(metric, metric)} {'그 시각' if then else AGG_LABEL.get(agg, agg)}"
     title = f"{scope.label} {what}" + (f" — {'·'.join(heads)}별" if heads else "")
