@@ -160,3 +160,10 @@ def test_is_abuse():
     assert is_abuse({"status": "blocked", "text": "이 요청은 처리할 수 없습니다.", "trace": {"steps": [{"detail": "차단: CUSTOM_WORDS · 380ms"}]}})
     assert not is_abuse({"status": "blocked", "text": "x", "trace": {"steps": [{"detail": "차단: prompt_extraction"}]}})
     assert not is_abuse({"status": "ok", "text": "가나에너지 …"})
+
+
+def test_default_is_five_per_minute(limits, monkeypatch):
+    monkeypatch.delenv("AGENT_RATE_PER_MIN")
+    monkeypatch.delenv("AGENT_RATE_PER_DAY")
+    got = [ratelimit.check("user-a", None, NOW, use_db=False, question=f"질문 {i}") for i in range(6)]
+    assert got[:5] == [None] * 5 and "초 뒤" in got[5]
