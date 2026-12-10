@@ -294,6 +294,13 @@ def _period(ctx: Ctx, args: dict, default: str, key: str = "period", date_key: s
     return resolve_period(str(args.get(key) or default), ctx.now, latest_as_of(ctx.db, ctx.now), args.get(date_key))
 
 
+def _day_before(p: Period) -> Period:
+    """같은 길이의 창을 하루 앞으로('어제 같은 시각', '어제 이 시각까지')."""
+    d = timedelta(days=1)
+    label = f"하루 전 같은 시각({p.start - d:%m-%d %H:%M}{'' if p.slots <= 1 else f' ~ {p.end - d:%m-%d %H:%M}'})"
+    return Period("same_time_yesterday", label, p.start - d, p.end - d, p.slots)
+
+
 def _asof(ctx: Ctx) -> datetime | None:
     return latest_as_of(ctx.db, ctx.now)
 
@@ -403,7 +410,7 @@ def _card_compose(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     period = _period(ctx, a, "latest" if agg == "latest" else ("h24" if agg == "series" else "today"))
     by = a.get("by") or []
     kw = {"metric": str(a.get("metric") or "ratio"), "agg": agg, "by": [by] if isinstance(by, str) else list(by), "grade": a.get("grade") or None,
-          "or_above": bool(a.get("or_above")), "at_least": a.get("at_least"), "empty_reason": a.get("empty_reason") or None,
+          "or_above": bool(a.get("or_above")), "at_least": a.get("at_least"), "below": a.get("below"), "empty_reason": a.get("empty_reason") or None,
           "sort": str(a.get("sort") or "high"), "top_n": a.get("top_n"), "limit_scale": a.get("limit_scale"), "peaks": bool(a.get("peaks"))}
     try:
         res = compose(ctx.db, scope, items, period, _asof(ctx), **kw)
@@ -411,8 +418,7 @@ def _card_compose(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
         if not pb:
             return res
         if pb == "yesterday_same_time":  # '어제 같은 시각'(12-09): 같은 길이의 창을 하루 앞으로
-            period_b = Period("same_time_yesterday", f"하루 전 같은 시각({(period.start - timedelta(days=1)):%m-%d %H:%M})", period.start - timedelta(days=1),
-                              period.end - timedelta(days=1), period.slots)
+            period_b = _day_before(period)
         else:
             period_b = _period(ctx, {"period": pb}, pb)
         if kw["metric"] != "grade":  # 비교 쪽은 거르기·상위 N 없이 모두(이번에 고른 곳이 그때 상위가 아니어도 값을 찾게)
@@ -453,6 +459,11 @@ def _card_place_counts(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     return place_counts(ctx.db, scope)
 
 
+def _fact_period(ctx: Ctx, a: dict) -> Period:
+    p = _period(ctx, a, "today")
+    return _day_before(p) if a.get("day_before") else p
+
+
 def _fact_items(a: dict) -> list[str]:
     return [i for i in (a.get("items") or []) if i in ALL_ITEMS] or ([_item(a)] if a.get("pollutant") else list(ALL_ITEMS))
 
@@ -461,7 +472,7 @@ def _card_events(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     """발생(12-10): 조건에 든 적이 몇 번·몇 칸·얼마나 오래."""
     from app.tools import queries_facts as qf
 
-    return qf.events(ctx.db, scope, _fact_items(a), _period(ctx, a, "today"), _asof(ctx), grade=a.get("grade") or None, or_above=bool(a.get("or_above")), at_least=a.get("at_least"),
+    return qf.events(ctx.db, scope, _fact_items(a), _fact_period(ctx, a), _asof(ctx), grade=a.get("grade") or None, or_above=bool(a.get("or_above")), at_least=a.get("at_least"),
                      below=a.get("below"), by=str(a.get("by") or "stack"), order=str(a.get("order") or "times"), top_n=a.get("top_n"))
 
 
@@ -469,7 +480,7 @@ def _card_missing(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     """끊김(12-10): 끊긴 횟수·빈 칸 수·비율·가장 긴 구간."""
     from app.tools import queries_facts as qf
 
-    return qf.missing(ctx.db, scope, _fact_items(a), _period(ctx, a, "today"), _asof(ctx), reason=a.get("empty_reason") or None, by=str(a.get("by") or "stack"),
+    return qf.missing(ctx.db, scope, _fact_items(a), _fact_period(ctx, a), _asof(ctx), reason=a.get("empty_reason") or None, by=str(a.get("by") or "stack"),
                       order=str(a.get("order") or "total"), top_n=a.get("top_n"))
 
 
@@ -480,7 +491,7 @@ def _card_stages(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     period = _period(ctx, a, "latest")
     pb = str(a.get("period_b") or "")
     if pb == "yesterday_same_time":
-        period_b = Period(pb, f"하루 전 같은 시각({period.start - timedelta(days=1):%m-%d %H:%M})", period.start - timedelta(days=1), period.end - timedelta(days=1), period.slots)
+        period_b = _day_before(period)
     else:
         period_b = _period(ctx, {"period": pb}, pb) if pb else None
     return qf.stages(ctx.db, scope, _fact_items(a), period, _asof(ctx), by=str(a.get("by") or ""), stage=a.get("grade") or None, below=a.get("below"), period_b=period_b,
@@ -762,13 +773,13 @@ CARD_ONLY: dict[str, Handler] = {
     "now_status": _h(_card_now_status, "site", "pollutant"),  # 반복형 에이전트의 data_status(12-10)
     "place_counts": _h(_card_place_counts, "any"),  # 반복형 에이전트의 data_info(지역의 사업장·굴뚝 수)
     # 반복형 에이전트의 사실 조회(12-10, app/tools/queries_facts.py)
-    "events": _h(_card_events, "any", "items", "pollutant", *WHEN_KEYS, "grade", "or_above", "at_least", "below", "by", "order", "top_n"),
-    "missing": _h(_card_missing, "any", "items", "pollutant", *WHEN_KEYS, "empty_reason", "by", "order", "top_n"),
+    "events": _h(_card_events, "any", "items", "pollutant", *WHEN_KEYS, "grade", "or_above", "at_least", "below", "by", "order", "top_n", "day_before"),
+    "missing": _h(_card_missing, "any", "items", "pollutant", *WHEN_KEYS, "empty_reason", "by", "order", "top_n", "day_before"),
     "stages": _h(_card_stages, "any", "items", "pollutant", *WHEN_KEYS, "grade", "below", "by", "period_b", "sort", "top_n"),
     "needs_check": _h(_card_needs_check, "any", "items", "pollutant"),
     "place_list": _h(_card_place_list, "any", "min_stacks"),
     "compose": _h(_card_compose, "any", "items", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to", "metric", "agg", "by",
-                  "grade", "or_above", "at_least", "empty_reason", "sort", "top_n", "limit_scale", "period_b", "peaks", "at_time", "last_hours"),  # 조립 조회(12-09)  # 화면과 같은 묶음(12-08 C-2, 데이터 Agent 도구)
+                  "grade", "or_above", "at_least", "empty_reason", "sort", "top_n", "limit_scale", "period_b", "peaks", "below", "at_time", "last_hours"),  # 조립 조회(12-09)  # 화면과 같은 묶음(12-08 C-2, 데이터 Agent 도구)
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}

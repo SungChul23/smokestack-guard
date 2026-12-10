@@ -36,6 +36,7 @@ from app.tools.queries_empty import REASONS
 
 MAX_ROWS = 40
 SEEN = timedelta(days=7)
+ARRIVED_MIN = 80  # 와야 할 자료가 이 %보다 적게 왔으면 횟수를 다른 기간과 견주지 않는다
 VALID = "(m.status_code = 0 AND m.value IS NOT NULL)"
 PLACES = {"site": ("사업장", lambda r: r["display_name"]), "sido": ("시·도", lambda r: r["region_sido"] or "지역 없음"),
           "sigungu": ("시·군·구", lambda r: " ".join(x for x in (r["region_sido"], r["region_sigungu"]) if x) or "지역 없음")}
@@ -114,6 +115,17 @@ def _sorted(rows: list[dict], order: str, low: bool = False) -> list[dict]:
     return sorted(rows, key=lambda r: (sign * int(r[first]), *(-int(r[k]) for k in rest), str(r.get("place") or r.get("stack_key")), str(r.get("item"))))
 
 
+def _arrived(db: Db, scope: Scope, items: list[str], period: Period) -> float | None:
+    """기간에 와야 할 칸 중 실제로 온 칸의 비율(%). 상태가 비정상인 칸도 온 것이다. 많이 비면 횟수가 실제보다 적게 나온다."""
+    where, sp = scope.sql()
+    n_pairs = sum(1 for p in _pairs(db, scope, items, period.end, period.start) if p["item"])
+    if not n_pairs or not period.slots:
+        return None
+    n = db.query(f"""WITH st AS ({stacks_sql(where)}) SELECT count(*) AS n FROM obs.measurement_30m m JOIN st ON {stacks_on(scope, "m")}
+                     WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s""", [*sp, items, period.start, period.end])[0]["n"]
+    return round(100 * int(n) / (n_pairs * period.slots), 1)
+
+
 def events(db: Db, scope: Scope, items: list[str], period: Period, as_of: datetime | None, *, grade: str | None = None, or_above: bool = False,
            at_least: float | None = None, below: float | None = None, by: str = "stack", order: str = "times", top_n: int | None = None) -> ToolResult:
     """발생: 조건에 든 적이 몇 번·몇 칸·얼마나 오래."""
@@ -123,14 +135,16 @@ def events(db: Db, scope: Scope, items: list[str], period: Period, as_of: dateti
     title = f"{scope.label} {_items_label(items)} {label} 발생"
     meta = _meta(items, period, as_of)
     notice = "이어진 구간 하나를 1번으로 셌습니다(한 칸은 30분). 값이 빈 칸의 상태는 알 수 없어 세지 않았습니다."
+    got = _arrived(db, scope, items, period)
+    gap = f"이 기간은 와야 할 자료의 {got:g}%만 들어와 횟수가 실제보다 적을 수 있고, 다른 기간과 횟수로 견줄 수 없습니다. " if got is not None and got < ARRIVED_MIN else ""
     if not rows:
-        return ToolResult("events", "empty", title, [], [], {"line": f"{period.label}에 {label}인 칸이 없습니다.", "n_times": 0, "n_slots": 0, "n_hit_stacks": 0}, meta, notices=[notice])
+        return ToolResult("events", "empty", title, [], [], {"line": f"{gap}{period.label}에 {label}인 칸이 없습니다.", "n_times": 0, "n_slots": 0, "n_hit_stacks": 0}, meta, notices=[notice])
     if dim:
         out = [{"d": r["d"] if dim == "day" else f"{r['d']:02d}시", "n_times": int(r["n_times"]), "n_stacks": int(r["n_stacks"]), "peak": _pct(r["peak"])} for r in rows]
         total = sum(x["n_times"] for x in out)
         top = max(out, key=lambda x: x["n_times"])
         cols = [col("d", "날짜" if dim == "day" else "시간대"), col("n_times", "시작된 횟수", "번"), col("n_stacks", "굴뚝 수"), col("peak", "최고 기준 대비", "%")]
-        return ToolResult("events", "ok", title, cols, out, {"line": f"{label} 구간이 모두 {total}번 시작됐고, 가장 많은 {cols[0]['label']}는 {top['d']}({top['n_times']}번)입니다.",
+        return ToolResult("events", "ok", title, cols, out, {"line": f"{gap}{label} 구간이 모두 {total}번 시작됐고, 가장 많은 {cols[0]['label']}는 {top['d']}({top['n_times']}번)입니다.",
                                                              "n_times": total, "n_rows_total": len(out)}, meta, notices=[notice, "시작된 때를 기준으로 나눴습니다."])
     n_times, n_slots = sum(int(r["n_times"]) for r in rows), sum(int(r["n_slots"]) for r in rows)
     n_st, n_si = len({r["stack_key"] for r in rows}), len({r["site_id"] for r in rows})
@@ -144,7 +158,7 @@ def events(db: Db, scope: Scope, items: list[str], period: Period, as_of: dateti
             col("peak", "최고 기준 대비", "%"), col("last_at", "마지막 시각")]
     x = out[0]
     how = {"times": "가장 잦은", "total": "칸이 가장 많은", "longest": "가장 오래 이어진"}[order]
-    line = (f"{label}: 모두 {n_times}번({n_slots}칸), 굴뚝 {n_st}곳·사업장 {n_si}곳입니다. {how} 곳은 {x['place']}{' ' + x['item'] if 'item' in x else ''}로 "
+    line = (f"{gap}{label}: 모두 {n_times}번({n_slots}칸), 굴뚝 {n_st}곳·사업장 {n_si}곳입니다. {how} 곳은 {x['place']}{' ' + x['item'] if 'item' in x else ''}로 "
             f"{x['n_times']}번, {x['n_slots']}칸, 가장 길게 {_hours(x['longest'])}입니다.")
     return ToolResult("events", "ok", title, cols, out, {"line": line, "n_times": n_times, "n_slots": n_slots, "n_hit_stacks": n_st, "n_hit_sites": n_si, "n_rows_total": len(groups)}, meta, notices=[notice])
 

@@ -2,7 +2,7 @@
 
 모델이 보는 것은 SYSTEM과 도구 정의(app/loop_tools.py)가 전부다. 길이는 tests/test_loop_agent.py가 묶는다.
 틀린 답은 여기 문장을 늘려 고치지 않는다. 도구 이름·칸·돌려주는 결과를 고친다.
-조회는 기존 함수(chat._run_tool)를 그대로 쓴다. 답의 숫자는 도구 결과와 값으로 대조하고(unsupported), 어긋나면 코드 문장으로 답한다.
+조회는 기존 함수(chat._run_tool)를 그대로 쓴다. 답의 숫자는 도구 결과와 값으로 대조하고(unsupported), 어긋나면 이유를 주고 한 번 다시 쓰게 한 뒤, 그래도 어긋나면 코드 문장으로 답한다.
 첫 호출은 도구를 꼭 고르게 한다(toolChoice any, 12-10): 조회하지 않고 답하거나 되묻던 것을 막는다. 조회가 필요 없는 말은 no_lookup으로 한 번에 끝낸다.
 """
 
@@ -17,7 +17,7 @@ from typing import Any
 from app.loop_tools import BadCall, inner_calls, tool_specs
 
 MAX_TURNS = 4  # 모델 호출
-MAX_TOOLS = 6  # 도구 실행
+MAX_TOOLS = 8  # 도구 실행
 SHOW_ROWS = 40  # 화면 표와 모델이 보는 행 수(같게 둔다)
 HISTORY = 30  # 모델에게 넘기는 직전 대화 턴(최대)
 HISTORY_STEP = 20  # 30턴을 넘으면 앞을 20턴씩 한꺼번에 뺀다: 앞부분이 그대로라 연속 질문이 캐시를 읽는다
@@ -36,9 +36,9 @@ SYSTEM = (
 # 결과와 함께 모델에게 주는 배경 사실(결과 종류마다 한 줄). 답 글이 아니라 결과를 읽는 법이다
 _MEASURE = ("기준 대비 %는 그 굴뚝의 허용기준에 댄 값이다(굴뚝마다 기준이 다르다). 단계: 70% 이상 주의, 80% 이상 경고, 90% 이상 위험, 100% 이상 초과. "
             "정상이 아닌 상태의 칸은 판정에서 뺀다. 값이 없는 칸은 0이 아니라 없음이다.")
-_AI = ("AI 예측은 NOx·SOx만, 판정 시각부터 60분 뒤까지 본다. 경고가 아니라 참고이며, 단계는 실측 규칙이 정한다.")
-BACKGROUND = {**dict.fromkeys(("now_status", "data", "surge", "period_report"), _MEASURE),
-              **dict.fromkeys(("decision_status", "decision_history", "decision_check", "forecast"), _AI)}
+_AI = ("AI 예측은 NOx·SOx만, 판정 시각부터 60분 안에 기준의 90%(위험)에 들어설지만 본다. 주의·경고에 들어설지는 예측하지 않는다. 경고가 아니라 참고이며, 단계는 실측 규칙이 정한다.")
+BACKGROUND = {**dict.fromkeys(("now_status", "data", "surge", "period_report", "events", "missing", "stages"), _MEASURE),
+              **dict.fromkeys(("decision_status", "decision_history", "decision_check", "forecast"), _AI), "needs_check": f"{_MEASURE} {_AI}"}
 
 
 def enabled() -> bool:
@@ -46,6 +46,7 @@ def enabled() -> bool:
 
 
 _NUM = re.compile(r"\d+(?:[.,:\-]\d+)*")
+_LIST_NO = re.compile(r"^[\s>*\-#]*\d{1,2}[.)](?=\s)", re.M)  # 줄 앞의 목록 번호('6. ')는 값이 아니다
 
 
 def _parts(tok: str) -> set[float]:
@@ -69,7 +70,7 @@ def unsupported(answer: str, facts: str) -> list[str]:
         except ValueError:
             pass
     bad = []
-    for t in _NUM.findall(answer):
+    for t in _NUM.findall(_LIST_NO.sub("", answer)):
         c = t.replace(",", "")
         try:
             if round(float(c), 2) in vals:
@@ -101,6 +102,8 @@ def _for_model(res: Any, text: str) -> str:
     sm = d.get("summary") or {}
     if counts := {k: sm[v] for k, v in (("조건에 맞는 굴뚝 수", "n_hit_stacks"), ("조건에 맞는 사업장 수", "n_hit_sites"), ("조회한 굴뚝 수", "n_stacks"), ("사업장 수", "n_sites")) if sm.get(v) is not None}:
         body["counts"] = counts
+    if sm.get("condition"):
+        body["condition"] = f"{sm['condition']}인 것만 본 결과"
     if notes := [str(n) for n in d.get("notices") or [] if str(n) not in text]:
         body["notes"] = notes
     s = json.dumps(body, ensure_ascii=False, default=str)
@@ -194,7 +197,7 @@ def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: An
     past_text = [c["text"] for m in past for c in m["content"] if "text" in c]
     facts: list[str] = [when, g_text, SYSTEM, *past_text[-6:]]  # 최근 세 턴의 값은 '아까보다'처럼 다시 말할 수 있다
     errors: list[str] = []  # 조회하지 못한 이유(마지막까지 결과가 없으면 이것이 답이다)
-    answer, n_tools, stop, said_without = "", 0, False, False
+    answer, n_tools, stop, said_without, rewritten = "", 0, False, False, False
     for turn in range(MAX_TURNS):
         if turn and time.perf_counter() - t0 > time_budget_s():
             tr.add("code", "시간 상한", "모델을 더 부르지 않음")
@@ -226,6 +229,13 @@ def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: An
                                     "out": int(u.get("outputTokens", 0))}})
         tr.add("bedrock", f"모델 {turn + 1}", f"{shown} · {int((time.perf_counter() - t1) * 1000)}ms · 입력 {u.get('inputTokens', '?')}(캐시 {u.get('cacheReadInputTokens', 0)})")
         if not uses:
+            bad = unsupported(text, "\n".join(facts))
+            if text and bad and not rewritten and not last:
+                rewritten = True
+                tr.add("code", "답 검사", f"결과에 없는 숫자 {', '.join(bad[:5])} → 다시 쓰게 함")
+                messages += [{"role": "assistant", "content": [{"text": text}]},
+                             {"role": "user", "content": [{"text": f"[답 검사] 조회 결과에 없는 숫자가 있다: {', '.join(bad[:5])}. 결과에 있는 숫자만 써서 처음 질문의 답을 다시 쓴다. 검사 이야기는 하지 않는다."}]}]
+                continue
             answer = text
             break
         if len(uses) == 1 and uses[0]["name"] == "no_lookup":

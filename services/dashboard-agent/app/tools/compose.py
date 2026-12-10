@@ -35,6 +35,7 @@ from app.tools.core import (
     unit_of,
 )
 from app.tools.queries_empty import REASONS
+from app.tools.queries_facts import _pct, condition
 
 MAX_ROWS = 40
 MAX_SERIES_GROUPS = 10
@@ -86,7 +87,7 @@ def _bucket(grain: str) -> str:
 
 
 def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datetime | None, *, metric: str = "ratio", agg: str = "latest",
-            by: list[str] | None = None, grade: str | None = None, or_above: bool = False, at_least: float | None = None,
+            by: list[str] | None = None, grade: str | None = None, or_above: bool = False, at_least: float | None = None, below: float | None = None,
             empty_reason: str | None = None, sort: str = "high", top_n: int | None = None, limit_scale: float | None = None, every: bool = False, peaks: bool = False) -> ToolResult:
     """every: 거르기·40행 한도 없이 모든 묶음(두 시점 비교의 비교 쪽). limit_scale: 허용기준을 이 배율로 바꿨다고 가정(0.9 = 기준 10% 낮춤). 비율을 처음 읽을 때 한 번 나눠 초과·단계·순위가 모두 따른다."""
     by = [b for b in (by or []) if b]
@@ -129,6 +130,9 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         raise ComposeError("값이 빈 칸은 굴뚝·사업장·지역별로 셉니다(시각·날짜별로는 세지 않습니다).")
     unit = unit_of(items[0]) if len(items) == 1 else "값"
     vlabel, vunit = _value_label(metric, agg, unit)
+    then = agg == "latest" and period.id == "at_time"  # 지난 시각 하나의 값을 '지금'이라 부르지 않는다
+    if then:
+        vlabel = vlabel.replace(AGG_LABEL[agg], "그 시각")
     got = _value_sql(metric, agg, empty_reason, period, items, stacks_on(scope, "o"))
     sel_val, extra_ctes, src = got[0], got[1], got[2]
     peaks = peaks and metric == "ratio" and agg == "mean"
@@ -139,11 +143,16 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     if at_least is not None and metric in ("ratio", "value", "change", "stacks", "exceed", "empty"):
         having.append("v >= %s")
         hargs.append(float(at_least))
+    if below is not None and metric == "ratio":
+        having.append("v < %s")
+        hargs.append(float(below))
     if grade and metric in ("ratio",) and agg in ("latest", "max", "mean"):
         having.append(grade_sql("v", grade, or_above))
     if metric in ("exceed", "empty") and at_least is None:  # '초과가 있던 곳'은 초과가 있는 묶음만(0인 묶음은 목록·다음 단계 대상이 아니다)
         having.append("v > 0")
     order = "v DESC NULLS LAST" if sort != "low" else "v ASC NULLS LAST"
+    if metric == "exceed" and agg == "new":  # 40행으로 잘라도 높았던 곳이 남게
+        order += ", peak DESC NULLS LAST"
     if metric == "value" and len(items) > 1:  # 물질마다 농도 단위가 달라 섞어 줄 세우지 않는다
         order = f"g{by.index('pollutant')}, {order}"
     if every:
@@ -182,6 +191,8 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         if metric == "value" and len(items) > 1:
             row["unit"] = unit_of(raw_item)
         if metric in ("ratio",) and agg in (("latest", "max") if peaks else ("latest", "max", "mean")) and row["v"] is not None:  # 평균에 붙은 단계는 그 안의 초과를 정상처럼 보이게 한다
+            if grade_of(round(float(r["v"]), 1)) != grade_of(float(r["v"])):  # 79.96%를 '80.0% 주의'로 보이지 않게
+                row["v"] = _pct(r["v"])
             row["grade"] = grade_of(float(r["v"]))  # 반올림 전 값으로(99.996%는 초과가 아니다)
         out.append(row)
     if top_n and not timed:
@@ -202,10 +213,14 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     if out and "grade" in out[0]:
         cols.append(col("grade", "단계"))
     names = items_label(items)
-    what = f"{names} {METRIC_LABEL.get(metric, metric)} {AGG_LABEL.get(agg, agg)}"
+    what = f"{names} {METRIC_LABEL.get(metric, metric)} {'그 시각' if then else AGG_LABEL.get(agg, agg)}"
     title = f"{scope.label} {what}" + (f" — {'·'.join(heads)}별" if heads else "")
     summary = {"n_rows": len(out), "n_stacks": int(total["n_stacks"]), "n_ok": int(total["n_ok"]), "n_excluded": int(total["n_bad"]),
                "metric": metric, "agg": agg, "by": by, "sort": sort}
+    if metric == "ratio" and (grade or at_least is not None or below is not None):  # 무엇만 봤는지(빈 결과를 거꾸로 읽지 않게)
+        summary["condition"] = condition(grade, or_above, at_least, below)[1]
+        if not rows and not timed:
+            summary.update(n_rows_total=0, **({"n_hit_stacks": 0, "n_hit_sites": 0} if "stack" in by else {}))
     if rows and not timed:  # 40행·상위 N으로 자르기 전 개수('몇 곳'의 답)
         summary["n_rows_total"] = int(rows[0]["n_all"])
         if "stack" in by:
@@ -215,7 +230,7 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     notices = [f"허용기준을 {scale:g}배로 바꿨다고 가정한 계산입니다(실제 기준·판정이 아닙니다)."] if scale else []
     if total["n_bad"] and metric != "empty":
         notices.append(f"값이 없는 칸(점검·미수신 등 상태 이상) {int(total['n_bad'])}칸은 0이 아니라 빼고 계산했습니다.")
-    if agg == "latest":
+    if agg == "latest" and not then:
         notices.append("'지금'은 굴뚝·물질마다 기간 안 가장 최근 정상 값이며, 여러 굴뚝을 묶으면 그중 가장 높은 값입니다.")
     if timed and int(total["n_stacks"]) > 1 and "stack" not in by:
         notices.append(f"시각마다 굴뚝 {int(total['n_stacks'])}곳의 값을 함께 모은 것입니다.")

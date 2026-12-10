@@ -450,6 +450,10 @@ def _compose_lines(r: ToolResult) -> list[str]:
     if s.get("agg") == "series" or "time" in (s.get("by") or []):
         return [f"{'·'.join(heads[1:]) or '대상'}의 {vcol['label']} 추이입니다(시각 {len({x['g0'] for x in rows})}개).", *r.notices]
     x = rows[0]
+    if s.get("agg") == "new" and "n_hit_stacks" in s:  # 새로 넘은 목록: 줄마다 1이라 '가장 높은 곳'이 뜻이 없다
+        top = max(rows, key=lambda y: y.get("peak") or 0)
+        return [f"새로 넘은 굴뚝은 모두 {s['n_hit_stacks']}곳, 사업장 {s['n_hit_sites']}곳입니다. 표에서 가장 높았던 곳은 {' · '.join(str(top[f'g{i}']) for i in range(len(heads)))}"
+                f"(최고 {_n(top.get('peak'), 1)}%, {_t(top['at'])}에 처음 넘음)입니다.", *r.notices]
     unit = vcol.get("unit") or ""
     val = _t(x["v"]) if isinstance(x["v"], datetime) else f"{_n(x['v'], 1)}{unit if unit in ('%', '%p') else (' ' + unit if unit else '')}"
     where = " · ".join(str(x[f"g{i}"]) for i in range(len(heads)))

@@ -479,7 +479,10 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     out: dict[str, Any] = {"status": "ok", "text": "", "results": [], "plan": None, "pick": None, "form": None, "trace": {"steps": tr.steps}}
 
     # ── 입력 ────────────────────────────────────────────────
-    g = check_input(inp.message)
+    from app import loop_agent
+
+    # 반복형 에이전트에는 쓰는 도구가 없다: '조건을 바꿔서 다시 조회해줘'를 막던 tamper 규칙은 보지 않고 모델이 못 한다고 답한다(12-10)
+    g = check_input(inp.message, skip=frozenset({"tamper"}) if loop_agent.enabled() else frozenset())
     masked = g.text != normalize(inp.message)
     tr.add("code", "입력", f"{len(inp.message)}자" + (" · 개인정보를 가렸습니다" if masked else ""))
     # 로컬 가드 시험 모드: AGENT_GUARD_ONLY=1 입력 검사까지만(모델 호출 없음) · =aws 거기에 더해 정규식은 판정만 기록하고 막지 않아 AWS 가드레일까지 보낸다
@@ -533,7 +536,6 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     if load is not None:
         inp = replace(inp, **load())
     tr.add("code", "대화 불러오기", f"직전 대화 {min(len(inp.history), MAX_HISTORY_TURNS)}턴")
-    from app import loop_agent
 
     if loop_agent.enabled():  # 반복형 에이전트(12-09, AGENT_LOOP=1): 모델이 결과를 보고 다음 도구를 고르고 답을 쓴다
         return loop_agent.run(g_text=g.text, inp=inp, out=out, tr=tr, led=led, db=db, bedrock=bedrock, now=now, favorites=favorites,
