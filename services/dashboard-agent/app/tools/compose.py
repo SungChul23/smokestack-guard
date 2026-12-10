@@ -87,7 +87,7 @@ def _bucket(grain: str) -> str:
 
 def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datetime | None, *, metric: str = "ratio", agg: str = "latest",
             by: list[str] | None = None, grade: str | None = None, or_above: bool = False, at_least: float | None = None,
-            empty_reason: str | None = None, sort: str = "high", top_n: int | None = None, limit_scale: float | None = None, every: bool = False) -> ToolResult:
+            empty_reason: str | None = None, sort: str = "high", top_n: int | None = None, limit_scale: float | None = None, every: bool = False, peaks: bool = False) -> ToolResult:
     """every: 거르기·40행 한도 없이 모든 묶음(두 시점 비교의 비교 쪽). limit_scale: 허용기준을 이 배율로 바꿨다고 가정(0.9 = 기준 10% 낮춤). 비율을 처음 읽을 때 한 번 나눠 초과·단계·순위가 모두 따른다."""
     by = [b for b in (by or []) if b]
     stage_count = metric == "grade" and agg == "count"  # 굴뚝마다 가장 높은 단계 하나로 센다: 물질로 나누지 않는다
@@ -131,6 +131,9 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     vlabel, vunit = _value_label(metric, agg, unit)
     got = _value_sql(metric, agg, empty_reason, period, items, stacks_on(scope, "o"))
     sel_val, extra_ctes, src = got[0], got[1], got[2]
+    peaks = peaks and metric == "ratio" and agg == "mean"
+    if peaks:  # 평균 옆에 최고와 초과 칸 수(12-10: 시간 평균 80%가 그 안의 120% 초과를 가렸다)
+        sel_val += f", max(m.ratio_pct) FILTER (WHERE {_VALID}) AS top, count(*) FILTER (WHERE {_VALID} AND m.ratio_pct {EXCEED_SQL}) AS n_over"
     cte_args = list(got[3]) if len(got) > 3 else []
     having, hargs = [], []
     if at_least is not None and metric in ("ratio", "value", "change", "stacks", "exceed", "empty"):
@@ -169,6 +172,8 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         for k in ("who", "n", "site_id", "stack_key", "at"):
             if k in r:
                 row[k] = r[k]
+        if peaks:
+            row.update(top=None if r["top"] is None else round(float(r["top"]), 1), n_over=int(r["n_over"]))
         if r.get("peak") is not None and metric == "exceed":
             row["peak"] = round(float(r["peak"]), 1)
         raw_item = r[f"g{by.index('pollutant')}"] if "pollutant" in by else items[0]
@@ -176,7 +181,7 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
             row["conc"] = f"{round(float(r['conc']), 2):g} {unit_of(raw_item)}"
         if metric == "value" and len(items) > 1:
             row["unit"] = unit_of(raw_item)
-        if metric in ("ratio",) and agg in ("latest", "max", "mean") and row["v"] is not None:
+        if metric in ("ratio",) and agg in (("latest", "max") if peaks else ("latest", "max", "mean")) and row["v"] is not None:  # 평균에 붙은 단계는 그 안의 초과를 정상처럼 보이게 한다
             row["grade"] = grade_of(float(r["v"]))  # 반올림 전 값으로(99.996%는 초과가 아니다)
         out.append(row)
     if top_n and not timed:
@@ -190,6 +195,8 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     for k, label, u in (("conc", "그때 측정값", None), ("peak", "초과 중 최고 기준 대비", "%"), ("at", AT_LABEL.get((metric, agg), "측정 시각"), None)):
         if any(k in x for x in out):
             cols.append(col(k, label, u))
+    if peaks:
+        cols += [col("top", "그동안 최고 기준 대비", "%"), col("n_over", "초과 칸 수", "칸")]
     if out and "n" in out[0] and "stack" not in by and many:
         cols.append(col("n", "굴뚝 수"))
     if out and "grade" in out[0]:

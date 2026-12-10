@@ -551,6 +551,8 @@ def render(r: ToolResult) -> str:
             if len(r.rows) > 5:
                 lines.append(f"나머지는 표에 있습니다(모두 {s['n_rows_total']}행).")
         lines += [n for n in r.notices if n not in lines]
+    elif r.tool in ("events", "missing", "stages", "needs_check", "place_list"):  # 반복형 에이전트의 사실 조회: 첫 문장은 조회가 만든다
+        lines += [s["line"], *r.notices]
     elif r.tool == "place_counts":
         if r.status == "ok":
             lines.append(f"사업장 {s['n_sites']}곳, 굴뚝 {s['n_stacks']}곳입니다.")
