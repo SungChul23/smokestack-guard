@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from itertools import pairwise
 
 from app.tools.core import (
     ALL_ITEMS,
@@ -249,6 +250,58 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     if not out:
         notices.insert(0, "조건에 맞는 값이 없습니다.")
     return ToolResult("data", "ok" if out else "empty", title, cols, out, summary, meta, notices=notices)
+
+
+def spans(rows: list[dict]) -> list[str]:
+    """시간 흐름에서 초과가 든 칸이 이어진 구간. 사이에 초과 없는 칸이나 값 없는 칸이 있으면 끊는다(12-10: 중간에 내려온 밤을 '계속 초과'라고 했다).
+    평균의 흐름이면 구간마다 평균의 범위도 적는다(모델이 여러 칸에서 최저를 잘못 골랐다)."""
+    if any(not hasattr(r["g0"], "hour") and len(str(r["g0"])) < 16 for r in rows):  # 날짜별·시간대별은 그 이름 그대로
+        return [str(r["g0"]) for r in rows if r.get("n_over")]
+    ts = [r["g0"] if isinstance(r["g0"], datetime) else datetime.fromisoformat(str(r["g0"])) for r in rows]
+    step = min((b - a for a, b in pairwise(ts) if b > a), default=None)
+    runs: list[list[int]] = []
+    for i, r in enumerate(rows):
+        if not r.get("n_over"):
+            continue
+        if runs and runs[-1][1] == i - 1 and ts[i] - ts[i - 1] == step:
+            runs[-1][1] = i
+        else:
+            runs.append([i, i])
+    out, f = [], "%m-%d %H시"
+    for a, b in runs:
+        vs = [r["v"] for r in rows[a : b + 1] if isinstance(r.get("v"), (int, float)) and "top" in r]
+        rng = f"(평균 {min(vs):.1f}" + (f"–{max(vs):.1f}" if max(vs) > min(vs) else "") + "%)" if vs else ""
+        out.append(f"{ts[a]:{f}}" + (f"–{ts[b]:{f}}" if b > a else "") + rng)
+    return out
+
+
+def by_item(r: ToolResult) -> ToolResult:
+    """시간과 물질로 묶은 긴 표 → 시각마다 한 줄, 물질마다 한 칸. 물질별 최고·초과 구간은 summary["by_item"]에 둔다(12-10: 물질을 말하지 않은 추이를 NOx만 보고 다른 물질을 지어냈다)."""
+    if r.status != "ok":
+        return r
+    code = {v: k for k, v in ITEM_LABEL.items()}
+    ratio, agg = r.summary["metric"] == "ratio", r.summary["agg"]
+    lines: dict[str, list[dict]] = {}
+    for x in r.rows:
+        lines.setdefault(x["g1"], []).append(x)
+    lines = {k: lines[k] for k in ITEM_LABEL.values() if any(x["v"] is not None for x in lines.get(k, []))}
+    rows: dict = {}
+    for name, xs in lines.items():
+        for x in xs:
+            rows.setdefault(x["g0"], {"g0": x["g0"]})[f"{code[name]}_v"] = x["v"]
+    facts = []
+    for name, xs in lines.items():
+        seq = [{"g0": x["g0"], "v": x["v"] if ratio else None, **({"top": x["top"], "n_over": x["n_over"]} if "top" in x else {"n_over": int(ratio and agg == "max" and x.get("grade") == "초과")})} for x in xs]
+        if not ratio:
+            seq = [{k: v for k, v in x.items() if k != "v"} for x in seq]
+        tops = [t for x in xs if (t := x.get("top", x["v"] if ratio and agg == "max" else None)) is not None]
+        facts.append({"code": code[name], "item": name, "top_pct": max(tops) if tops else None, "over": spans(seq) if tops else []})
+    word = {"mean": "평균", "max": "최고", "min": "최저"}.get(agg, "")
+    r.columns = [next(c for c in r.columns if c["key"] == "g0"), *(col(f"{code[n]}_v", f"{n} {'기준 대비 ' if ratio else ''}{word}".strip(), "%" if ratio else unit_of(code[n])) for n in lines)]
+    r.rows = [rows[k] for k in sorted(rows)]
+    r.summary = {**r.summary, "by_item": facts, "n_rows": len(rows)}
+    r.title = r.title.replace("·물질별", "별")
+    return r
 
 
 AT_LABEL = {("exceed", "count"): "마지막 초과 시각", ("exceed", "longest"): "그 초과의 시작", ("exceed", "new"): "처음 넘은 시각"}

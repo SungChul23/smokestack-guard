@@ -337,9 +337,12 @@ def _data_query(a: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         return [("stages", {**scope, "items": [code] if code else list(ALL_ITEMS), **({} if _when(a) else {"period": "today"}), **_when(a), **pick, **more})]
     # 물질을 말하지 않으면 모두. 여러 곳의 농도·시간 흐름은 물질을 섞을 수 없어 NOx로 본다(결과 제목에 물질이 나온다)
     one = by in _TIME_BY or metric == "value" and not a.get("target")
-    out: dict[str, Any] = {**scope, "items": [code] if code else (["nox"] if one else list(ALL_ITEMS)), "metric": metric, "agg": agg, **_when(a), "by": by or "stack", **_stage(a)}
+    wide = by in _TIME_BY and not code and bool(a.get("target")) and not any(a.get(k) is not None for k in ("stage", "at_least_pct", "below_pct", "compare_to"))  # 이름을 말한 곳의 흐름은 재는 물질을 나란히
+    out: dict[str, Any] = {**scope, "items": [code] if code else (["nox"] if one and not wide else list(ALL_ITEMS)), "metric": metric, "agg": agg, **_when(a), "by": by or "stack", **_stage(a)}
     if by == "time" and out.get("period") in (None, "latest") and not _when(a).keys() - {"period"}:
         out["period"] = "h24"
+    if wide:
+        out["wide"] = True
     if a["metric"] in ("avg_ratio", "avg_value", "max_value", "latest_value"):  # 평균과 농도만으로는 초과가 보이지 않는다: 기준 대비 최고와 초과 칸 수를 늘 함께
         out["peaks"] = True
     listing = any(a.get(k) is not None for k in ("stage", "at_least_pct", "below_pct")) and not a.get("limit")  # 조건에 든 곳의 목록은 든 물질을 모두 보인다

@@ -81,9 +81,9 @@ def test_unclear_words_are_asked_in_text(pgdb, loop_on):  # noqa: F811
 
 def test_form_takes_a_whole_site(chat):
     ask(chat, Fake([NEED]), "특정 사업장의 전체 굴뚝과 지난 7일 추이를 보여줘")
-    bd = Fake([{"text": "모든 굴뚝은 표와 같습니다."}])
+    bd = Fake([{"text": "굴뚝 1은 NOx 40.0%이고 나머지는 표와 같습니다."}])
     out = fill(chat, bd, {"card": "value", "args": {**FILL["args"], "name": "가나에너지"}})
-    assert out["text"] == "모든 굴뚝은 표와 같습니다." and out["result"]["tool"] == "now_status"
+    assert out["text"] == "굴뚝 1은 NOx 40.0%이고 나머지는 표와 같습니다." and out["result"]["tool"] == "now_status"
     assert len({r["stack_key"] for r in out["result"]["rows"]}) > 1 and len({r["item"] for r in out["result"]["rows"]}) > 1  # 물질을 말하지 않았으면 모두
 
 
@@ -92,9 +92,9 @@ def test_unknown_name_asks_again_and_keeps_the_question(chat):
     none = Fake()
     out = fill(chat, none, {"card": "value", "args": {**FILL["args"], "name": "없는이름공장"}})
     assert not none.seen and "찾지 못했습니다" in out["text"] and out["form"]["missing"] == ["name"]
-    bd = Fake([{"text": "그 굴뚝은 표와 같습니다."}])
+    bd = Fake([{"text": "그 굴뚝은 NOx 40.0%입니다."}])
     out = fill(chat, bd)
-    assert out["text"] == "그 굴뚝은 표와 같습니다." and "이 굴뚝 지금 값" in bd.seen[0]["messages"][-1]["content"][0]["text"]
+    assert out["text"] == "그 굴뚝은 NOx 40.0%입니다." and "이 굴뚝 지금 값" in bd.seen[0]["messages"][-1]["content"][0]["text"]
 
 
 def test_name_typed_in_the_chat_instead_of_the_form(chat):
@@ -110,12 +110,12 @@ def test_name_typed_in_the_chat_instead_of_the_form(chat):
 def test_filling_the_form_finishes_the_first_question(chat):
     first = ask(chat, Fake([EVENTS, NO_TARGET], [{"text": "오늘 넘은 곳은 표와 같습니다."}]))
     assert first["form"] and "waiting" not in first and "answered" not in first
-    bd = Fake([TREND], [{"text": "정한 굴뚝의 값과 추이는 표와 같습니다."}])
+    bd = Fake([TREND], [{"text": "정한 굴뚝은 NOx 40.0%이고 추이는 표와 같습니다."}])
     out = fill(chat, bd)
     start = bd.seen[0]["messages"][0]["content"][0]["text"]
     assert Q in start and "이미 답한 것] 오늘 넘은 곳은 표와 같습니다." in start and "정한 대상] 가나에너지" in start and '"status": "ok"' in start
     assert bd.seen[0]["toolConfig"]["toolChoice"] == {"auto": {}}  # 이미 결과가 있어 도구를 강제하지 않는다
-    assert out["text"] == "정한 굴뚝의 값과 추이는 표와 같습니다." and len(out["results"]) == 2 and not out["form"]
+    assert out["text"] == "정한 굴뚝은 NOx 40.0%이고 추이는 표와 같습니다." and len(out["results"]) == 2 and not out["form"]
     stages = [s["stage"] for s in out["trace"]["steps"]]
     assert stages[0] == "폼 이어 답하기" and "모델 1" in stages and "_ledger" not in out
     if chat.stored:
@@ -127,11 +127,11 @@ def test_filling_the_form_finishes_the_first_question(chat):
 
 def test_second_missing_element_is_asked_after_the_first(chat):
     ask(chat, Fake([NO_TARGET]))
-    out = fill(chat, Fake([_tu("data_status", 3)], [{"text": "첫 굴뚝은 표와 같습니다."}]))
-    assert out["form"] and out["text"].startswith("첫 굴뚝은 표와 같습니다.")
-    bd = Fake([{"text": "둘째 굴뚝도 표와 같습니다."}])
-    assert fill(chat, bd)["text"] == "둘째 굴뚝도 표와 같습니다."
-    assert "이미 답한 것] 첫 굴뚝은 표와 같습니다." in bd.seen[0]["messages"][-1]["content"][0]["text"]
+    out = fill(chat, Fake([_tu("data_status", 3)], [{"text": "첫 굴뚝은 NOx 40.0%입니다."}]))
+    assert out["form"] and out["text"].startswith("첫 굴뚝은 NOx 40.0%입니다.")
+    bd = Fake([{"text": "둘째 굴뚝도 NOx 40.0%입니다."}])
+    assert fill(chat, bd)["text"] == "둘째 굴뚝도 NOx 40.0%입니다."
+    assert "이미 답한 것] 첫 굴뚝은 NOx 40.0%입니다." in bd.seen[0]["messages"][-1]["content"][0]["text"]
 
 
 def test_candidates_after_the_form_still_finish_the_question(chat):
@@ -176,3 +176,13 @@ def test_model_failure_keeps_the_looked_up_answer(chat):
 def test_flow_shows_tools_and_conditions(pgdb, loop_on):  # noqa: F811
     out = _run(pgdb, Fake([EVENTS], [{"text": "표와 같습니다."}]), "오늘 넘은 곳 있어?")
     assert any(s["stage"] == "모델 1" and s["detail"].startswith("data_query(metric=events)") for s in out["trace"]["steps"])
+
+
+def test_the_chosen_stack_is_never_left_out(chat):
+    """폼으로 정한 굴뚝의 지금 값을 빠뜨리면 다시 쓰게 하고, 또 빠뜨리면 코드가 앞에 붙인다(12-10)."""
+    ask(chat, Fake([NEED]), "이 굴뚝 지금 값")
+    bd = Fake([{"text": "위반은 아닙니다."}], [{"text": "그 굴뚝은 NOx 40.0%입니다."}])
+    assert fill(chat, bd)["text"] == "그 굴뚝은 NOx 40.0%입니다." and "지금 값을 아직 말하지 않았다" in bd.seen[1]["messages"][-1]["content"][0]["text"]
+    ask(chat, Fake([NEED]), "이 굴뚝 지금 값")
+    text = fill(chat, Fake([{"text": "위반은 아닙니다."}], [{"text": "위반은 아닙니다."}]))["text"]
+    assert "40.0%" in text and text.endswith("위반은 아닙니다.")
