@@ -26,6 +26,9 @@ coverage.xml
 *.tfvars
 !*.tfvars.example
 crash.log
+# terraform plan -out 결과: 변수값이 평문으로 들어갈 수 있다
+tfplan
+*.tfplan
 
 # Claude Code 개인 설정
 .claude/settings.local.json
