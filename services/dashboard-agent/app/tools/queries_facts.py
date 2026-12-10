@@ -183,13 +183,20 @@ def events(db: Db, scope: Scope, items: list[str], period: Period, as_of: dateti
 
 
 def _pairs(db: Db, scope: Scope, items: list[str], end: datetime, since: datetime) -> list[dict]:
-    """재는 굴뚝·물질: 기간 끝 앞 7일(기간이 더 길면 기간) 안에 한 번이라도 자료를 보낸 것. 자료가 없는 굴뚝은 item이 null인 한 줄."""
+    """재는 굴뚝·물질: 기간 끝 앞 7일(기간이 더 길면 기간) 안에 자료를 보낸 것. 자료가 없는 굴뚝은 item이 null인 한 줄.
+    있는지만 보면 되므로 다 읽지 않는다(7일치 211만 줄을 읽어 운영에서 '수원' 17초, '값이 끊긴 곳' 21초, 12-10).
+    전국은 기간 끝부터 2시간 간격의 칸만 읽는다(값이 없어도 칸마다 줄이 있어, 실제 자료 6,782쌍이 전부 읽은 것과 같았다). 나머지는 굴뚝·물질마다 색인에서 한 줄만 찾는다."""
     where, sp = scope.sql()
-    return db.query(
-        f"""WITH st AS ({stacks_sql(where)}),
-            p AS (SELECT st.stack_key, m.item FROM obs.measurement_30m m JOIN st ON {stacks_on(scope, "m")}
-                  WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s GROUP BY st.stack_key, m.item)
-            SELECT {_ST}, p.item FROM st LEFT JOIN p ON p.stack_key = st.stack_key""", [*sp, items, min(since, end - SEEN), end])
+    start = min(since, end - SEEN)
+    if scope.kind == "national":
+        slots = [end - SLOT - k * 4 * SLOT for k in range((end - start) // (4 * SLOT) + 1)]
+        seen = 'SELECT DISTINCT m.stack_key COLLATE "C" AS stack_key, m.item FROM obs.measurement_30m m WHERE m.item = ANY(%s) AND m.measured_at = ANY(%s)'
+        args = [items, [t for t in slots if t >= start]]
+    else:
+        seen = """SELECT st.stack_key, i.item FROM st CROSS JOIN unnest(%s::text[]) AS i(item) CROSS JOIN LATERAL (
+                      SELECT 1 FROM obs.measurement_30m m WHERE m.stack_key = st.raw_key AND m.item = i.item AND m.measured_at >= %s AND m.measured_at < %s LIMIT 1) AS x"""
+        args = [items, start, end]
+    return db.query(f"WITH st AS ({stacks_sql(where)}), p AS ({seen}) SELECT {_ST}, p.item FROM st LEFT JOIN p ON p.stack_key = st.stack_key", [*sp, *args])
 
 
 def missing(db: Db, scope: Scope, items: list[str], period: Period, as_of: datetime | None, *, reason: str | None = None, by: str = "stack",
@@ -448,7 +455,7 @@ def place_list(db: Db, scope: Scope, min_stacks: int | None = None) -> ToolResul
     cond = f" 중 굴뚝이 {min_stacks}개 이상인 사업장" if min_stacks else ("" if named else " 사업장")
     return ToolResult("place_list", "ok" if rows else "empty", f"{scope.label}{cond} 목록", [col("place", "사업장"), col("region", "지역"), col("n_stacks", "굴뚝 수", "개")], out,
                       {"line": f"{scope.label}{cond}: 사업장 {len(rows)}곳, 굴뚝 {n}개입니다." if rows else f"{scope.label}{cond}: 해당하는 곳이 없습니다.", "n_hit_sites": len(rows), "n_hit_stacks": n, "n_rows_total": len(rows)}, Meta(),
-                      notices=[*(["굴뚝이 많은 순서입니다."] if len(rows) > 1 else []), *(["이름으로 찾은 사업장입니다(업종 분류 자료는 없습니다)."] if scope.label.startswith("'") else [])])
+                      notices=[*(["굴뚝 수가 많은 순서입니다. 굴뚝의 높이나 크기 자료는 없습니다."] if len(rows) > 1 else []), *(["이름으로 찾은 사업장입니다(업종 분류 자료는 없습니다)."] if scope.label.startswith("'") else [])])
 
 
 __all__ = ["ORDERS", "PLACES", "SLOT", "STAGES", "events", "missing", "needs_check", "place_list", "stages"]

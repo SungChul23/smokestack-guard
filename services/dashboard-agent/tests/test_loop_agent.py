@@ -554,6 +554,32 @@ def test_fines_are_a_law_search():
     assert "물어 주시면" not in TERMS["exceed_vs_violation"] and "doc_search_law" in loop_agent.BACKGROUND["explain"]
 
 
+@pytest.mark.parametrize("said,name", [("서울시", "서울특별시"), ("부산시", "부산광역시"), ("세종시", "세종특별자치시"), ("전북", "전라북도"), ("전북특별자치도", "전라북도"),
+                                       ("강원특별자치도", "강원도"), ("제주도", "제주특별자치도"), ("경기", "경기도"), ("서울특별시", "서울특별시")])
+def test_spoken_region_names_match_the_data(said, name):
+    from app.tools.core import region_cond
+
+    assert name.startswith(region_cond(said)[1][0].rstrip("%"))
+    assert name.startswith(region_cond(f"{said} 가나구")[1][2].rstrip("%"))
+
+
+def test_measured_items_are_the_same_for_wide_and_narrow_scopes(pgdb):
+    """재는 물질 찾기: 전국(2시간 간격 칸)과 지역(색인 한 줄)이 모두 다 읽은 것과 같다."""
+    from datetime import datetime, timedelta
+
+    from app.tools.core import ALL_ITEMS, Scope
+    from app.tools.queries_facts import SEEN, _pairs
+
+    end = pgdb.query("SELECT max(measured_at) AS t FROM obs.measurement_30m")[0]["t"] + timedelta(minutes=30)
+    assert isinstance(end, datetime)
+    full = {(r["stack_key"], r["item"]) for r in pgdb.query("SELECT DISTINCT stack_key, item FROM obs.measurement_30m WHERE measured_at >= %s AND measured_at < %s", [end - SEEN, end])}
+    wide = {(r["stack_key"], r["item"]) for r in _pairs(pgdb, Scope("national", "전국"), list(ALL_ITEMS), end, end) if r["item"]}
+    narrow = set()
+    for r in pgdb.query("SELECT DISTINCT region_sido AS x FROM ref.site WHERE region_sido IS NOT NULL"):
+        narrow |= {(p["stack_key"], p["item"]) for p in _pairs(pgdb, Scope("region", r["x"], region=r["x"]), list(ALL_ITEMS), end, end) if p["item"]}
+    assert wide and wide == narrow and wide <= full
+
+
 def test_rising_means_still_up_now():
     from datetime import datetime, timedelta
 

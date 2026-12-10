@@ -198,7 +198,7 @@ def resolve_scope(ctx: Ctx, args: dict, tool: str, *, want: str) -> Scope | Tool
                 if at:
                     where_ = ", ".join(f"{x['sgg']}({x['sido']})" for x in at)
                     return ToolResult(tool, "error", notices=[f"'{_short(region)}' 지역은 없습니다. {where_}에 있습니다. 시·군·구 이름만으로 물어보셔도 됩니다."])
-            return ToolResult(tool, "error", notices=[f"'{_short(region)}' 지역의 사업장을 찾지 못했습니다. 시·도 또는 시·군·구 이름으로 입력해 주십시오."])
+            return ToolResult(tool, "error", notices=[f"'{_short(region)}' 지역의 사업장을 찾지 못했습니다. 이 자료에 그 지역의 굴뚝이 없거나 지역 이름이 다릅니다. 거리로 가까운 곳을 찾지는 못하며, 시·도처럼 더 넓은 지역으로는 볼 수 있습니다."])
         return sc
     if kind == "national":
         return Scope("national", "전국")
