@@ -4,6 +4,7 @@
 - 발생: 조건(단계나 %)에 든 30분 칸이 이어진 구간 하나를 1번으로 센다(2시간 이어진 초과 = 1번, 4칸). 값이 빈 칸을 만나면 구간이 끊긴다.
 - 끊김: 값이 있다가 비는 것을 1번으로 센다(12-07 결정). 이유를 고르면 그 측정 상태가 이어진 구간을 1번으로 센다.
 - 굴뚝 단계: 굴뚝마다 물질 중 가장 높은 단계 하나. 정상은 재는 물질이 모두 정상일 때만. 일부 물질의 값(또는 허용기준)이 없고 나머지가 정상이면 '일부 확인 불가'.
+- 굴뚝별(by=stack)은 굴뚝마다 한 줄이다. 발생은 물질별 횟수를 더하고, 끊김은 같은 끊김이 물질마다 겹쳐 세이지 않게 그 굴뚝에서 가장 심한 물질로 센다. 물질별로 나누려면 stack_item.
 - 재는 물질: 기간 끝 앞 7일 안에 한 번이라도 자료를 보낸 물질.
 - 확인 요망: 실측 위험 이상(90% 이상) + AI 사전 예측(60분 안에 90% 진입 예측).
 """
@@ -98,6 +99,22 @@ def _runs(db: Db, scope: Scope, items: list[str], period: Period, cond: str, dim
         [*sp, items, period.start, period.end])
 
 
+def _per_stack(rows: list[dict], order: str, add: bool) -> list[dict]:
+    """굴뚝·물질별 줄 → 굴뚝마다 한 줄. add면 횟수·칸을 더하고(발생), 아니면 가장 심한 물질의 줄(끊김)."""
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for r in _sorted(rows, order):
+        groups[r["stack_key"]].append(r)
+    out = []
+    for v in groups.values():
+        r = {**v[0], "items": " · ".join(ITEM_LABEL[x["item"]] + (f" {x['n_times']}번" if add and len(v) > 1 else "") for x in v)}
+        if add:
+            top = max(v, key=lambda x: int(x["longest"]))
+            r.update(n_times=sum(int(x["n_times"]) for x in v), n_slots=sum(int(x["n_slots"]) for x in v), longest=top["longest"], longest_from=top["longest_from"],
+                     peak=max(x["peak"] for x in v), last_at=max(x["last_at"] for x in v))
+        out.append(r)
+    return out
+
+
 def _by_place(rows: list[dict], by: str) -> list[dict]:
     """굴뚝·물질별 줄을 장소별로 더한다(횟수·칸은 합, 최장·최고는 그중 가장 큰 것)."""
     groups: dict[str, list[dict]] = defaultdict(list)
@@ -148,9 +165,11 @@ def events(db: Db, scope: Scope, items: list[str], period: Period, as_of: dateti
                                                              "n_times": total, "n_rows_total": len(out)}, meta, notices=[notice, "시작된 때를 기준으로 나눴습니다."])
     n_times, n_slots = sum(int(r["n_times"]) for r in rows), sum(int(r["n_slots"]) for r in rows)
     n_st, n_si = len({r["stack_key"] for r in rows}), len({r["site_id"] for r in rows})
-    groups = _sorted(rows if by == "stack" else _by_place(rows, by), order)
+    merged = by == "stack"
+    by = "stack" if by == "stack_item" else by
+    groups = _sorted(_per_stack(rows, order, add=True) if merged else (rows if by == "stack" else _by_place(rows, by)), order)
     shown = groups[: min(int(top_n or MAX_ROWS), MAX_ROWS)]
-    out = [{"place": _name(r) if by == "stack" else r["place"], **({"item": ITEM_LABEL[r["item"]], "stack_key": r["stack_key"], "site_id": r["site_id"]} if by == "stack" else {"n_stacks": r["n_stacks"]}),
+    out = [{"place": _name(r) if by == "stack" else r["place"], **({"item": r["items"] if merged else ITEM_LABEL[r["item"]], "stack_key": r["stack_key"], "site_id": r["site_id"]} if by == "stack" else {"n_stacks": r["n_stacks"]}),
             "n_times": int(r["n_times"]), "n_slots": int(r["n_slots"]), "longest": int(r["longest"]), "peak": _pct(r["peak"]), "last_at": r["last_at"],
             **({"longest_from": r["longest_from"]} if by == "stack" else {})} for r in shown]
     cols = [col("place", "굴뚝" if by == "stack" else PLACES[by][0]), *([col("item", "물질")] if by == "stack" else [col("n_stacks", "굴뚝 수")]),
@@ -158,7 +177,7 @@ def events(db: Db, scope: Scope, items: list[str], period: Period, as_of: dateti
             col("peak", "최고 기준 대비", "%"), col("last_at", "마지막 시각")]
     x = out[0]
     how = {"times": "가장 잦은", "total": "칸이 가장 많은", "longest": "가장 오래 이어진"}[order]
-    line = (f"{gap}{label}: 모두 {n_times}번({n_slots}칸), 굴뚝 {n_st}곳·사업장 {n_si}곳입니다. {how} 곳은 {x['place']}{' ' + x['item'] if 'item' in x else ''}로 "
+    line = (f"{gap}{label}: 모두 {n_times}번({n_slots}칸), 굴뚝 {n_st}곳·사업장 {n_si}곳입니다. {how} 곳은 {x['place']}{'(' + x['item'] + ')' if 'item' in x else ''}로 "
             f"{x['n_times']}번, {x['n_slots']}칸, 가장 길게 {_hours(x['longest'])}입니다.")
     return ToolResult("events", "ok", title, cols, out, {"line": line, "n_times": n_times, "n_slots": n_slots, "n_hit_stacks": n_st, "n_hit_sites": n_si, "n_rows_total": len(groups)}, meta, notices=[notice])
 
@@ -197,33 +216,43 @@ def missing(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
                    max(greatest(extract(epoch FROM coalesce(nxt, %s::timestamp) - t) / 1800 - 1, CASE WHEN prev IS NULL THEN extract(epoch FROM t - %s::timestamp) / 1800 ELSE 0 END)) AS longest
             FROM ok GROUP BY stack_key, item
             """, [*sp, items, period.start, period.end, period.end, period.end, period.start])}
-        rows = []
+        rows, quiet = [], 0
         for p in _pairs(db, scope, items, period.end, period.start):
             if p["item"] is None:
+                quiet += 1
                 continue
             g = got.get((p["stack_key"], p["item"]))
             n = slots - int(g["n_ok"]) if g else slots
             if n > 0:
                 rows.append({**p, "n_times": int(g["n_times"]) if g else 0, "n_slots": n, "longest": int(g["longest"]) if g else slots, "last_at": g["last_ok"] if g else None})
         notice = "끊긴 횟수는 값이 있다가 빈 횟수입니다(한 칸은 30분). 기간 내내 값이 없던 곳은 0번이며 빈 칸 수로 봅니다."
+        if quiet:
+            notice += f" {'기간 끝 앞 7일' if period.start > period.end - SEEN else '이 기간'}에 {'자료를' if len(items) == len(ALL_ITEMS) else '이 물질 자료를'} 한 번도 보내지 않은 굴뚝 {quiet}곳은 여기에 들어 있지 않습니다."
     if not rows or not slots:
         return ToolResult("missing", "empty", title, [], [], {"line": f"{period.label}에 {word + '인 칸' if reason else word}이 없습니다.", "n_hit_stacks": 0}, meta, notices=[notice])
     silent = [r for r in rows if int(r["n_slots"]) >= slots]
-    groups = _sorted(rows if by == "stack" else _by_place(rows, by), order)
+    merged = by == "stack"
+    by = "stack" if by == "stack_item" else by
+    per = rows if by == "stack" and not merged else _per_stack(rows, order, add=False)
+    groups = _sorted(per if by == "stack" else _by_place(per, by), order)
+    if merged or by != "stack":
+        notice += " 물질이 여럿이면 굴뚝마다 가장 심한 물질로 셌습니다."
     if order == "times":
         groups = [g for g in groups if int(g["n_times"]) > 0]
     shown = groups[: min(int(top_n or MAX_ROWS), MAX_ROWS)]
     n_pairs: dict[str, int] = defaultdict(int)
-    for r in rows:
+    for r in per:
         if by != "stack":
             n_pairs[PLACES[by][1](r)] += 1
     out = [{"place": _name(r) if by == "stack" else r["place"], **({"item": ITEM_LABEL[r["item"]], "stack_key": r["stack_key"], "site_id": r["site_id"]} if by == "stack" else {"n_stacks": r["n_stacks"]}),
             "n_times": int(r["n_times"]), "n_slots": int(r["n_slots"]), "rate": round(100 * int(r["n_slots"]) / (slots * (1 if by == "stack" else n_pairs[r["place"]])), 1),
-            "longest": int(r["longest"]), **({"last_at": r["last_at"]} if not reason and by == "stack" else {})} for r in shown]
+            "longest": int(r["longest"]), **({"last_at": r["last_at"]} if not reason and by == "stack" else {}), **({"items": r["items"]} if merged else {})} for r in shown]
     if by == "stack" and not reason:
         _add_reasons(db, out, shown, period, slots)
     cols = [col("place", "굴뚝" if by == "stack" else PLACES[by][0]), *([col("item", "물질")] if by == "stack" else [col("n_stacks", "굴뚝 수")]),
             col("n_times", "횟수" if reason else "끊긴 횟수", "번"), col("n_slots", "칸 수" if reason else "빈 칸 수", "칸"), col("rate", "기간 중 비율", "%"), col("longest", "가장 오래", "칸")]
+    if merged and len(items) > 1:
+        cols.append(col("items", "해당하는 물질 전부"))
     if by == "stack" and not reason:
         cols += [col("why", "가장 많은 이유"), col("last_at", "기간 안 마지막 정상 값")]
     n_st, n_si = len({r["stack_key"] for r in rows}), len({r["site_id"] for r in rows})
@@ -278,18 +307,25 @@ def stack_stages(db: Db, scope: Scope, items: list[str], period: Period, peak: b
     for s in stacks.values():
         g = grade_of(s["ratio"])
         s["stage"] = "값 없음" if g is None else ("일부 확인 불가" if g == "정상" and s["n_known"] < s["n_items"] else g)
-    return list(stacks.values())
+    every = len(items) == len(ALL_ITEMS)
+    return [s for s in stacks.values() if every or s["n_items"]]  # 물질을 골랐으면 그 물질을 재지 않는 굴뚝은 '값 없음'이 아니라 대상이 아니다
+
+
+def stage_counts(db: Db, scope: Scope, items: list[str], period: Period) -> dict[str, int]:
+    """단계별 굴뚝 수(0곳도 함께). 표가 잘리는 '지금' 결과에 붙인다: 보이는 행을 세어 답하지 않게."""
+    rows = stack_stages(db, scope, items, period, peak=False)
+    return {s: sum(1 for r in rows if r["stage"] == s) for s in STAGES}
 
 
 STAGE_NOTE = "굴뚝마다 재는 물질 중 가장 높은 단계 하나로 봤습니다. 정상은 재는 물질이 모두 정상일 때만이고, 일부 물질의 값이나 허용기준이 없으면 '일부 확인 불가'로 나눴습니다."
 
 
-def stages(db: Db, scope: Scope, items: list[str], period: Period, as_of: datetime | None, *, by: str = "", stage: str | None = None, below: float | None = None,
+def stages(db: Db, scope: Scope, items: list[str], period: Period, as_of: datetime | None, *, by: str = "", stage: str | None = None, or_above: bool = False, below: float | None = None,
            period_b: Period | None = None, sort: str = "high", top_n: int | None = None) -> ToolResult:
     """단계별 굴뚝 수(두 시점 비교 가능), 또는 정상·값 없음·'몇 % 미만이던' 굴뚝 목록."""
     meta = _meta(items, period, as_of)
     rows = stack_stages(db, scope, items, period, peak=below is not None)
-    if stage or below is not None:
+    if (stage or below is not None) and not period_b:
         return _stage_list(rows, scope, items, period, meta, stage, below, sort, top_n)
     old = stack_stages(db, scope, items, period_b, peak=False) if period_b else []
 
@@ -314,6 +350,10 @@ def stages(db: Db, scope: Scope, items: list[str], period: Period, as_of: dateti
         n_now = sum(1 for r in rows if r["ratio"] is not None)
         line = (f"두 시점 모두 값이 있는 굴뚝 {len(both)}곳에서 주의 이상은 {warn_b}곳에서 {warn_a}곳으로 {'같습니다' if warn_a == warn_b else ('늘었습니다' if warn_a > warn_b else '줄었습니다')}. "
                 f"값이 있던 굴뚝은 {period_b.label} {len(known)}곳, 이번 {n_now}곳입니다.")
+        if stage:  # 물은 단계의 두 시점 수를 맨 앞에
+            pick = STAGES[: STAGES.index(stage) + 1] if or_above else (stage,)
+            n_a, n_b = sum(total[s] for s in pick), sum(before[s] for s in pick)
+            line = f"{stage}{' 이상' if or_above else ''}인 굴뚝은 {period_b.label} {n_b}곳, 이번 {n_a}곳입니다. {line}"
         if min(len(known), n_now) < 0.7 * max(len(known), n_now, 1):
             line = f"한쪽 시점에 자료가 크게 비어 전체 개수로는 비교할 수 없습니다. {line}"
         summary.update(n_both=len(both), warn_before=warn_b, warn_now=warn_a)

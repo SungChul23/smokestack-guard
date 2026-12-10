@@ -411,9 +411,13 @@ def _card_compose(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     by = a.get("by") or []
     kw = {"metric": str(a.get("metric") or "ratio"), "agg": agg, "by": [by] if isinstance(by, str) else list(by), "grade": a.get("grade") or None,
           "or_above": bool(a.get("or_above")), "at_least": a.get("at_least"), "below": a.get("below"), "empty_reason": a.get("empty_reason") or None,
-          "sort": str(a.get("sort") or "high"), "top_n": a.get("top_n"), "limit_scale": a.get("limit_scale"), "peaks": bool(a.get("peaks"))}
+          "sort": str(a.get("sort") or "high"), "top_n": a.get("top_n"), "limit_scale": a.get("limit_scale"), "peaks": bool(a.get("peaks")), "per_stack": bool(a.get("per_stack"))}
     try:
         res = compose(ctx.db, scope, items, period, _asof(ctx), **kw)
+        if a.get("with_stages"):
+            from app.tools.queries_facts import stage_counts
+
+            res.summary["stage_counts"] = stage_counts(ctx.db, scope, items, period)
         pb = str(a.get("period_b") or "")
         if not pb:
             return res
@@ -448,9 +452,14 @@ def compare_results(a: ToolResult, b: ToolResult, period_b: Period) -> ToolResul
 
 def _card_now_status(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
     """굴뚝·사업장 하나의 지금 상태(12-10): 재는 물질마다 최신 값·기준 대비·단계·측정 상태."""
+    from app.tools.queries_facts import stage_counts
     from app.tools.queries_status import now_status
 
-    return now_status(ctx.db, scope, [_item(a)] if a.get("pollutant") else list(ALL_ITEMS), _asof(ctx))
+    items = [_item(a)] if a.get("pollutant") else list(ALL_ITEMS)
+    res = now_status(ctx.db, scope, items, _asof(ctx))
+    if res.status == "ok" and res.summary["n_stacks"] > 1:
+        res.summary["stage_counts"] = stage_counts(ctx.db, scope, items, _period(ctx, {}, "latest"))
+    return res
 
 
 def _card_place_counts(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
@@ -494,7 +503,7 @@ def _card_stages(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
         period_b = _day_before(period)
     else:
         period_b = _period(ctx, {"period": pb}, pb) if pb else None
-    return qf.stages(ctx.db, scope, _fact_items(a), period, _asof(ctx), by=str(a.get("by") or ""), stage=a.get("grade") or None, below=a.get("below"), period_b=period_b,
+    return qf.stages(ctx.db, scope, _fact_items(a), period, _asof(ctx), by=str(a.get("by") or ""), stage=a.get("grade") or None, or_above=bool(a.get("or_above")), below=a.get("below"), period_b=period_b,
                      sort=str(a.get("sort") or "high"), top_n=a.get("top_n"))
 
 
@@ -775,11 +784,11 @@ CARD_ONLY: dict[str, Handler] = {
     # 반복형 에이전트의 사실 조회(12-10, app/tools/queries_facts.py)
     "events": _h(_card_events, "any", "items", "pollutant", *WHEN_KEYS, "grade", "or_above", "at_least", "below", "by", "order", "top_n", "day_before"),
     "missing": _h(_card_missing, "any", "items", "pollutant", *WHEN_KEYS, "empty_reason", "by", "order", "top_n", "day_before"),
-    "stages": _h(_card_stages, "any", "items", "pollutant", *WHEN_KEYS, "grade", "below", "by", "period_b", "sort", "top_n"),
+    "stages": _h(_card_stages, "any", "items", "pollutant", *WHEN_KEYS, "grade", "or_above", "below", "by", "period_b", "sort", "top_n"),
     "needs_check": _h(_card_needs_check, "any", "items", "pollutant"),
     "place_list": _h(_card_place_list, "any", "min_stacks"),
     "compose": _h(_card_compose, "any", "items", "pollutant", "period", "date", "date_from", "date_to", "time_from", "time_to", "metric", "agg", "by",
-                  "grade", "or_above", "at_least", "empty_reason", "sort", "top_n", "limit_scale", "period_b", "peaks", "below", "at_time", "last_hours"),  # 조립 조회(12-09)  # 화면과 같은 묶음(12-08 C-2, 데이터 Agent 도구)
+                  "grade", "or_above", "at_least", "empty_reason", "sort", "top_n", "limit_scale", "period_b", "peaks", "per_stack", "with_stages", "below", "at_time", "last_hours"),  # 조립 조회(12-09)  # 화면과 같은 묶음(12-08 C-2, 데이터 Agent 도구)
 }
 
 TOOLS: dict[str, Handler] = {**HANDLERS, **CARD_ONLY}

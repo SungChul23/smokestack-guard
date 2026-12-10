@@ -66,7 +66,8 @@ def test_calls_map_to_existing_queries():
     ("data_query", {"metric": "latest_ratio", "item": "voc"}, "쓸 수 있는 값"),
     ("data_query", {"metric": "latest_ratio", "target": "가나", "region": "경기"}, "하나만"),
     ("data_query", {"metric": "latest_ratio", "by": "time"}, "avg_ratio"),
-    ("data_query", {"metric": "stage_count", "stage": "초과"}, "latest_ratio"),
+    ("data_query", {"metric": "stage_count", "at_least_pct": 80}, "latest_ratio"),
+    ("data_query", {"metric": "max_ratio", "stage": "경고", "compare_to": "yesterday"}, "events"),
     ("data_query", {"metric": "events", "stage": "정상"}, "max_ratio"),
     ("data_query", {"metric": "latest_value", "last_hours": 24}, "by=time"),
     ("data_query", {"metric": "latest_ratio", "period": "yesterday"}, "한 칸|시각 하나"),
@@ -200,8 +201,10 @@ def ask_data(pgdb, **a):
 
 def test_query_without_an_item_sees_all_seven(pgdb, seven):  # noqa: F811
     r = ask_data(pgdb, metric="events", date_from="2026-11-11")
-    assert {(x["place"], x["item"], x["n_slots"], x["peak"]) for x in r.rows} == {("가나에너지(주) 굴뚝 1", "NOx", 2, 120.0), ("가나에너지(주) 굴뚝 1", "HCl", 2, 120.0)}
-    assert r.summary["n_hit_stacks"] == 1 and r.summary["n_rows_total"] == 2  # 물질이 둘이어도 굴뚝은 한 곳
+    assert {(x["place"], x["item"], x["n_slots"], x["peak"]) for x in r.rows} == {("가나에너지(주) 굴뚝 1", "HCl 1번 · NOx 1번", 4, 120.0)}
+    assert r.summary["n_hit_stacks"] == 1 and r.summary["n_rows_total"] == 1  # 물질이 둘이어도 굴뚝은 한 줄
+    r = ask_data(pgdb, metric="events", date_from="2026-11-11", target="가나에너지 1번 굴뚝")  # 이름을 말한 곳은 물질마다
+    assert {(x["item"], x["n_slots"]) for x in r.rows} == {("NOx", 2), ("HCl", 2)}
     r = ask_data(pgdb, metric="latest_ratio", item="dust")
     assert r.rows[0]["conc"] == "10 mg/Sm³" and r.rows[0]["v"] == 50.0
     r = ask_data(pgdb, metric="latest_value", target="가나에너지 2번 굴뚝")
@@ -302,6 +305,9 @@ def test_numbers_compared_by_value():
     assert loop_agent.unsupported("46.00 ppm, 120%, 11.05, 11:30, 50, 2026-11-05", facts) == []
     assert loop_agent.unsupported("987개, 46.5", facts) == ["987", "46.5"]
     assert loop_agent.unsupported("6. 가나 46%\n**7. 다라** 120%\n- 8) 마바", facts) == []  # 목록 번호는 값이 아니다
+    f2 = '{"a": 239.31, "b": 1438.8, "c": 99.96, "d": 45.6, "e": 79.96}'
+    assert loop_agent.unsupported("239.3%, 1,439%, 45.6", f2) == []  # 맞는 반올림
+    assert loop_agent.unsupported("239.4, 100.0%, 46곳, 80.0%", f2) == ["239.4", "100.0", "46", "80.0"]  # 틀린 반올림·단계가 바뀌는 반올림·개수
     assert loop_agent.unsupported("98.7%\n88 ppm", facts) == ["98.7", "88"]
 
 
@@ -371,3 +377,41 @@ def test_counting_over_a_data_gap_says_so(pgdb, monkeypatch):
     assert "8.6%만 들어와" in ask_data(pgdb, metric="events", date_from="2026-11-11").summary["line"]
     monkeypatch.setattr(qf, "_arrived", lambda *_a: 99.4)
     assert "들어와" not in ask_data(pgdb, metric="events", date_from="2026-11-11").summary["line"]
+
+
+def test_now_results_carry_the_whole_stage_counts(pgdb):
+    """표가 잘려도 전체 단계별 수가 온다(12-10 실측: 보이는 40행을 세어 답했다)."""
+    want = {k[2:]: v for k, v in ask_data(pgdb, metric="stage_count").summary.items() if k[2:] in ("초과", "위험", "정상", "값 없음")}
+    body = json.loads(loop_agent._for_model(ask_data(pgdb, metric="latest_ratio"), "표"))
+    assert want.items() <= body["counts"]["단계별 굴뚝 수(전체)"].items() and want["값 없음"] == 1
+    r = call(pgdb, *one("data_status", target="가나에너지"))
+    assert sum(r.summary["stage_counts"].values()) == r.summary["n_stacks"] == 2
+
+
+def test_rankings_show_each_stack_once(pgdb, seven):  # noqa: F811
+    for a in ({"metric": "latest_ratio"}, {"metric": "max_ratio", "period": "yesterday"}, {"metric": "avg_ratio", "period": "yesterday"}, {"metric": "change", "period": "yesterday"},
+              {"metric": "events", "period": "yesterday", "at_least_pct": 1}, {"metric": "missing", "period": "yesterday"}):
+        r = ask_data(pgdb, **a)
+        names = [x.get("place") or x["g0"] for x in r.rows]
+        assert names and len(names) == len(set(names)) == r.summary["n_rows_total"], a
+    top = ask_data(pgdb, metric="latest_ratio").rows[0]
+    assert (top["g0"], top["g1"], top["v"]) == ("가나에너지(주) 굴뚝 2", "NOx", 92.0)
+    assert len(ask_data(pgdb, metric="latest_ratio", target="가나에너지 2번 굴뚝").rows) == 3  # 이름을 말한 곳은 물질마다
+
+
+def test_stage_comparison_gives_both_counts(pgdb):
+    for a in ({"metric": "latest_ratio", "stage": "위험"}, {"metric": "stage_count", "stage": "위험"}, {"metric": "latest_ratio", "stage": "주의 이상"}, {"metric": "latest_ratio", "stage": "정상"}):
+        r = ask_data(pgdb, **a, compare_to="yesterday_same_time")
+        assert r.tool == "stages" and a["stage"] + "인 굴뚝은 하루 전 같은 시각" in r.summary["line"] and {"now", "before"} <= set(r.rows[0]), a
+
+
+def test_stacks_that_do_not_measure_the_item_are_not_missing(pgdb, seven):  # noqa: F811
+    r = ask_data(pgdb, metric="stage_count", item="hcl")
+    assert r.summary["n_stacks"] == 1 and r.summary["n_값 없음"] == 0
+
+
+def test_prediction_result_starts_with_what_is_predicted():
+    from app.tools.core import ToolResult
+
+    body = json.loads(loop_agent._for_model(ToolResult("forecast", "ok", "곧 넘을 곳", summary={"n_ai_warn": 2}), "표"))
+    assert body["answer"].startswith("예측한 것: 60분 안에") and "60분 안 위험 진입을 예측한 곳" in body["counts"]

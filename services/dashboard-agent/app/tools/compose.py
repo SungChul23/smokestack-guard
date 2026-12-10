@@ -88,7 +88,7 @@ def _bucket(grain: str) -> str:
 
 def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datetime | None, *, metric: str = "ratio", agg: str = "latest",
             by: list[str] | None = None, grade: str | None = None, or_above: bool = False, at_least: float | None = None, below: float | None = None,
-            empty_reason: str | None = None, sort: str = "high", top_n: int | None = None, limit_scale: float | None = None, every: bool = False, peaks: bool = False) -> ToolResult:
+            empty_reason: str | None = None, sort: str = "high", top_n: int | None = None, limit_scale: float | None = None, every: bool = False, peaks: bool = False, per_stack: bool = False) -> ToolResult:
     """every: 거르기·40행 한도 없이 모든 묶음(두 시점 비교의 비교 쪽). limit_scale: 허용기준을 이 배율로 바꿨다고 가정(0.9 = 기준 10% 낮춤). 비율을 처음 읽을 때 한 번 나눠 초과·단계·순위가 모두 따른다."""
     by = [b for b in (by or []) if b]
     stage_count = metric == "grade" and agg == "count"  # 굴뚝마다 가장 높은 단계 하나로 센다: 물질로 나누지 않는다
@@ -158,11 +158,12 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     if every:
         having, hargs = [], []
     limit = 2000 if timed or every else MAX_ROWS
+    per_stack = per_stack and by == ["stack", "pollutant"] and not every  # 굴뚝 순위: 굴뚝마다 가장 앞서는 물질 한 줄(같은 굴뚝이 물질 수만큼 나오지 않게)
     n_all = "(SELECT count(*) FROM q WHERE v IS NOT NULL) AS n_all" + (", (SELECT count(DISTINCT stack_key) FROM q WHERE v IS NOT NULL) AS n_all_stacks, (SELECT count(DISTINCT n_site_key) FROM q WHERE v IS NOT NULL) AS n_all_sites" if "stack" in by else "")
     gcols = (gsel + ", ") if gsel else ""
     group = f"GROUP BY {gby}" if gby else ""
     sql = f"""{base}{extra_ctes},
-        q AS (SELECT * FROM (SELECT {gcols}{sel_val} FROM {src} {group}) q0 {"WHERE " + " AND ".join(having) if having else ""})
+        q AS (SELECT {"DISTINCT ON (stack_key) " if per_stack else ""}* FROM (SELECT {gcols}{sel_val} FROM {src} {group}) q0 {"WHERE " + " AND ".join(having) if having else ""}{f" ORDER BY stack_key, {order}, g1" if per_stack else ""})
         SELECT q.*, {n_all} FROM q
         ORDER BY {(gorder + ", ") if timed and gorder else ""}{order}{(", " + gorder) if gorder else ""}
         LIMIT {limit}"""  # 집계 값(v)으로 거르려면 한 겹 감싼다(HAVING은 별칭을 못 쓴다)
@@ -232,6 +233,8 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         notices.append(f"값이 없는 칸(점검·미수신 등 상태 이상) {int(total['n_bad'])}칸은 0이 아니라 빼고 계산했습니다.")
     if agg == "latest" and not then:
         notices.append("'지금'은 굴뚝·물질마다 기간 안 가장 최근 정상 값이며, 여러 굴뚝을 묶으면 그중 가장 높은 값입니다.")
+    if per_stack:
+        notices.append(f"굴뚝마다 기준 대비가 가장 {'낮은' if sort == 'low' else '높은'} 물질 한 줄입니다." if metric == "ratio" else "굴뚝마다 가장 앞서는 물질 한 줄입니다.")
     if timed and int(total["n_stacks"]) > 1 and "stack" not in by:
         notices.append(f"시각마다 굴뚝 {int(total['n_stacks'])}곳의 값을 함께 모은 것입니다.")
     if timed and len(rows) and len({tuple(r[f"g{i}"] for i in range(1, len(by))) for r in rows}) >= MAX_SERIES_GROUPS:

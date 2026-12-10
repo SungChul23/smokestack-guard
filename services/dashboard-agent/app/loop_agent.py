@@ -41,6 +41,11 @@ BACKGROUND = {**dict.fromkeys(("now_status", "data", "surge", "period_report", "
               **dict.fromkeys(("decision_status", "decision_history", "decision_check", "forecast"), _AI), "needs_check": f"{_MEASURE} {_AI}"}
 
 
+# 결과 첫 줄: 무엇을 본 결과인지. 예측하지 않는 것을 '없다'로 읽지 않게(12-10)
+LEAD = {"forecast": "예측한 것: 60분 안에 기준의 90%(위험)에 들어설지. 주의·경고에 들어설지는 예측하지 않으므로 그런 곳이 있는지 없는지 알 수 없다. '판정 때 비율'은 실측이다.\n"}
+LEAD["decision_status"] = LEAD["forecast"]
+
+
 def enabled() -> bool:
     return os.environ.get("AGENT_LOOP", "0") == "1"
 
@@ -57,6 +62,18 @@ def _date_like(tok: str) -> bool:
     """날짜·시각 모양(11-05, 11:30, 11.05): 조각이 모두 두 자리 이하이거나 연도."""
     ps = re.split(r"[.:\-]", tok)
     return len(ps) > 1 and all(len(x) <= 2 or (i == 0 and len(x) == 4) for i, x in enumerate(ps)) and ("." not in tok or len(ps) == 2 and int(ps[0]) <= 12 and len(ps[1]) == 2)
+
+
+def _rounded(tok: str, vals: set[float]) -> bool:
+    """결과의 값을 반올림해 쓴 숫자인가(239.31 → 239.3, 1438.8 → 1,439). 정수로 줄이는 것은 100 이상만, 단계가 바뀌는 반올림(99.96 → 100.0)은 안 된다."""
+    from app.tools.core import grade_of
+
+    try:
+        x = float(tok)
+    except ValueError:
+        return False
+    d = len(tok.split(".")[1]) if "." in tok else 0
+    return (d > 0 or x >= 100) and any(v != int(v) and abs(v - x) <= 0.5 * 10 ** -d + 1e-9 and grade_of(v) == grade_of(x) for v in vals)
 
 
 def unsupported(answer: str, facts: str) -> list[str]:
@@ -77,7 +94,7 @@ def unsupported(answer: str, facts: str) -> list[str]:
                 continue
         except ValueError:
             pass
-        if not _date_like(c) or not _parts(c) <= vals:
+        if not _rounded(c, vals) and (not _date_like(c) or not _parts(c) <= vals):
             bad.append(t)
     return bad
 
@@ -96,11 +113,12 @@ def labeled_rows(d: dict[str, Any], n: int = SHOW_ROWS) -> list[dict[str, Any]]:
 def _for_model(res: Any, text: str) -> str:
     d = res.to_dict()
     rows, total = labeled_rows(d), int((d.get("summary") or {}).get("n_rows_total") or len(d.get("rows") or []))
-    body = {"status": d["status"], "background": BACKGROUND.get(d.get("tool") or ""), "answer": text, "rows": rows, "n_rows": total}
+    body = {"status": d["status"], "background": BACKGROUND.get(d.get("tool") or ""), "answer": LEAD.get(d.get("tool") or "", "") + text, "rows": rows, "n_rows": total}
     meta = d.get("meta") or {}
     body.update({k: meta[v] for k, v in (("item", "item"), ("period", "period_label")) if meta.get(v)})  # 무엇을 어느 기간으로 본 결과인지
     sm = d.get("summary") or {}
-    if counts := {k: sm[v] for k, v in (("조건에 맞는 굴뚝 수", "n_hit_stacks"), ("조건에 맞는 사업장 수", "n_hit_sites"), ("조회한 굴뚝 수", "n_stacks"), ("사업장 수", "n_sites")) if sm.get(v) is not None}:
+    if counts := {k: sm[v] for k, v in (("조건에 맞는 굴뚝 수", "n_hit_stacks"), ("조건에 맞는 사업장 수", "n_hit_sites"), ("조회한 굴뚝 수", "n_stacks"), ("사업장 수", "n_sites"),
+                                                  ("단계별 굴뚝 수(전체)", "stage_counts"), ("60분 안 위험 진입을 예측한 곳", "n_ai_warn")) if sm.get(v) is not None}:
         body["counts"] = counts
     if sm.get("condition"):
         body["condition"] = f"{sm['condition']}인 것만 본 결과"
