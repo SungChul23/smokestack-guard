@@ -471,13 +471,13 @@ def note_seen_table(conn: Any, conversation_id: str, sub: str, result: Any, as_o
     from psycopg.types.json import Jsonb
 
     from app import targets
-    from app.tools.core import PsycopgDb
+    from app.tools.core import PsycopgDb, stack_refs
 
     try:
-        db = PsycopgDb(conn)
-        items = []
-        for i, r in enumerate((result.rows or [])[:SHOWN_MAX], 1):
-            label, target = targets.row_target(db, r)
+        items, shown = [], (result.rows or [])[:SHOWN_MAX]
+        refs = stack_refs(PsycopgDb(conn), [str(r.get("stack_key") or "") for r in shown])
+        for i, r in enumerate(shown, 1):
+            label, target = targets.row_target(refs, r)
             if label:  # 굴뚝·사업장이 아닌 행(추이의 시각 행 등)은 가리킬 대상이 아니다
                 items.append({"rank": i, "label": label, "target": target})
         entry = {"title": result.title, "as_of": f"{as_of:%m-%d %H:%M}", "items": items}

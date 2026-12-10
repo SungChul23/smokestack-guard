@@ -96,6 +96,19 @@ def unsupported_numbers(summary: str, context: str) -> list[str]:
     return [m for m in _NUMTOK.findall(_CITE.sub("", summary)) if _canon(m) not in have]
 
 
+_PCT = re.compile(r"(\d+(?:\.\d+)?)\s*(?:%|퍼센트|프로)")
+
+
+def asked_percents(question: str) -> str:
+    """질문이 말한 %는 요약이 되풀이해도 된다(12-10: '268%면'의 268을 근거에 없는 숫자로 보고 맞는 요약을 버렸다). 금액·기한은 근거에 있어야 한다."""
+    return " ".join(_PCT.findall(question))
+
+
+def over_rate(ratio_pct: float) -> str:
+    """기준 대비 % → 초과율(시행령 별표 4 비고 1: (배출농도 - 기준) ÷ 기준 × 100). 모델이 계산하지 않게 한다."""
+    return f"[기준 대비 {ratio_pct:g}%는 배출허용기준 초과율 {round(ratio_pct - 100, 2):g}%이다]" if ratio_pct >= 100 else f"[기준 대비 {ratio_pct:g}%는 배출허용기준을 넘지 않은 값이다]"
+
+
 def bad_citations(summary: str, n_hits: int) -> list[str]:
     return [c for c in _CITE.findall(summary) if not 1 <= int(c) <= n_hits]
 
@@ -199,7 +212,7 @@ class DocSearch:
         out = _answer(self.br, res, self.model)
         ans.summary, ans.model, ans.tokens_in, ans.tokens_out = out["text"].strip(), out["model"], out["tokens_in"], out["tokens_out"]
         ans.summary = ans.summary.replace("아니습니다", "아닙니다")  # 합쇼체 지시 뒤 '아니다'를 '아니습니다'로 잘못 바꿈(12-07 측정)
-        bad_n, bad_c = unsupported_numbers(ans.summary, ans.context), bad_citations(ans.summary, len(res.hits))
+        bad_n, bad_c = unsupported_numbers(ans.summary, f"{ans.context}\n{asked_percents(res.question)}"), bad_citations(ans.summary, len(res.hits))
         if bad_n or bad_c:
             ans.status = "unverified"
             ans.notes.append("요약의 " + ("숫자 " + ", ".join(bad_n) if bad_n else "인용 번호 " + ", ".join(bad_c)) + "을(를) 근거에서 확인하지 못해 요약은 표시하지 않고 찾은 근거만 보여 드립니다.")
@@ -230,14 +243,15 @@ def _make() -> DocSearch:
     import boto3
     from botocore.config import Config
 
-    cfg = Config(connect_timeout=3, read_timeout=30, retries={"max_attempts": 1})
+    # 검색은 보통 1초 안팎, 요약은 2~5초다. 오래 멈춘 호출을 일찍 끊고 한 번 다시 부른다(12-10: 30초 제한에서 검색 한 번이 61초)
+    cfg, cfg_br = (Config(connect_timeout=3, read_timeout=s, tcp_keepalive=True, retries={"total_max_attempts": 2}) for s in (5, 12))
     kb = os.environ.get("RAG_KB_ID") or boto3.client("ssm", region_name=rq.REGION).get_parameter(Name=SSM_KB_ID)["Parameter"]["Value"]
     rt = boto3.client("bedrock-agent-runtime", region_name=rq.REGION, config=cfg)
     # 권한을 먼저 본다(Retrieve가 거부되면 예외 → 꺼진 채 '연결 전' 안내로 계속한다)
     rt.retrieve(knowledgeBaseId=kb, retrievalQuery={"text": "대기환경보전법"}, retrievalConfiguration={"vectorSearchConfiguration": {"numberOfResults": 1}})
     from app.local_bridge import bridge_from_env
 
-    br = bridge_from_env() or boto3.client("bedrock-runtime", region_name=rq.REGION, config=cfg)  # 로컬 다리: 요약 모델 호출도 대신 답한다
+    br = bridge_from_env() or boto3.client("bedrock-runtime", region_name=rq.REGION, config=cfg_br)  # 로컬 다리: 요약 모델 호출도 대신 답한다
     return DocSearch(rt, br, kb, os.environ.get("RAG_MODEL"))
 
 

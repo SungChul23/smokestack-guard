@@ -488,7 +488,7 @@ def test_facts_that_must_not_be_dropped_are_listed():
     assert got == ["정상이라고 할 수 없는 굴뚝: 값 없음 9곳", "주의 굴뚝 2곳: 가나 굴뚝 1, 가나 굴뚝 2"]
     rep = say({"tool": "period_report", "summary": {"items": [{"id": "nox"}, {"id": "sox"}], "sections": {"overview": {"n_exceed_stacks": 1}}},
                "rows": [{"subject": "가", "nox_exceed": 2, "sox_exceed": 0}, {"subject": "나", "nox_exceed": 0, "sox_exceed": 0, "co_exceed": 3}]})
-    assert rep[0].startswith("표의 물질로 기준을 넘은 굴뚝 1곳: 가.")
+    assert rep[0].startswith("이 기간에 한 번이라도 표의 물질로 기준을 넘은 굴뚝 1곳(지금 넘고 있다는 뜻이 아니다): 가.")
     law = say({"tool": "search_law", "summary": {"text": "부과금은 초과율로 정합니다. 지속 시간 기준은 찾은 근거에서는 확인되지 않습니다.\n근거:\n[1] 법"}})
     assert law == ["문서에서 확인하지 못한 것: 지속 시간 기준은 찾은 근거에서는 확인되지 않습니다."]
     assert say({"tool": "data", "summary": {}, "rows": []}) == []
@@ -639,3 +639,70 @@ def test_lookups_are_kept_for_what_is_still_unseen(pgdb, loop_on):
     out = _run(pgdb, bd, "초과 굴뚝마다 값이랑 예측, 법령까지")
     said = [c["toolResult"]["content"][0]["text"] for c in bd.seen[2]["messages"][4]["content"] if "toolResult" in c]
     assert said.count(loop_agent.RESERVED) == 3 and {"forecast", "search_law"} <= {r["tool"] for r in out["results"]}
+
+
+# ── 네 번째 실행에서 남은 네 가지(12-10) ──
+def test_a_stage_list_tells_what_is_above_it(pgdb):
+    counts = call(pgdb, "stages", {"scope": "national", "items": list(ALL_ITEMS), "period": "latest"}).summary
+    r = call(pgdb, *one("data_query", metric="latest_ratio", stage="주의", sort="high", limit=1))
+    want = {g: counts[f"n_{g}"] for g in ("초과", "위험", "경고") if counts[f"n_{g}"]}
+    assert want and r.summary["higher"] == want and any("더 높은 단계" in m for m in loop_agent.must_say(r.to_dict()))
+    assert "higher" not in call(pgdb, *one("data_query", metric="latest_ratio", stage="정상")).summary
+
+
+def test_law_answer_may_repeat_the_percent_it_was_asked_about():
+    from app.docs_search import DocSearch, over_rate
+    from tests.test_docs_search import FakeBr, FakeRt, hit
+
+    assert over_rate(268) == "[기준 대비 268%는 배출허용기준 초과율 168%이다]" and "넘지 않은" in over_rate(88)
+    ev = [hit("초과율 100% 이상 200% 미만 3.0")]
+    q = f"268%면 계수가 몇 배야? {over_rate(268)}"
+    ok = DocSearch(FakeRt(ev), FakeBr("기준 대비 268%는 초과율 168%라 3.0배입니다 [1]."), "KB1").search("부과계수", question=q)
+    assert ok.status == "ok" and "3.0배" in ok.summary
+    made_up = DocSearch(FakeRt(ev), FakeBr("500만원입니다 [1]."), "KB1").search("과태료", question="과태료가 500만원 맞아?")
+    assert made_up.status == "unverified"  # 금액은 질문에 있어도 근거에 없으면 버린다
+
+
+def test_late_law_search_does_not_hold_the_answer(pgdb, loop_on, monkeypatch):
+    import threading
+    import time as t
+
+    from app import chat
+
+    monkeypatch.setattr(chat, "LAW_LIMIT_S", 0.2)
+    go = threading.Event()
+
+    class Docs:
+        def search(self, *a, **k):
+            go.wait(5)
+
+    bd = Fake([_tu("data_query", metric="events", asked=["law"]), _tu("doc_search_law", question="넘으면", ratio_pct=120)], [{"text": "표와 같습니다. 법령은 확인하지 못했습니다."}])
+    t0 = t.perf_counter()
+    out = ask(AskInput(message="넘은 곳이랑 법령", sub="t"), db=PsycopgDb(pgdb.conn), bedrock=bd, now=NOW, favorites=[], guardrail=None, docs=Docs())
+    took = t.perf_counter() - t0
+    go.set()
+    assert took < 4 and out["answer_by"] == "model" and len(bd.seen) == 2  # 다시 기다리지 않는다
+    assert len(out["trace"]["ms"]) == len(out["trace"]["steps"]) and out["trace"]["ms"] == sorted(out["trace"]["ms"])
+
+
+def test_trend_names_the_spans_that_were_over():
+    def row(h, n, top=120.0):
+        return {"g0": f"2026-12-10T{h:02d}:00", "n_over": n, "top": top if n else 80.0, "top_grade": "초과" if n else "주의"}
+
+    rows = [row(0, 2), row(1, 0), row(2, 1), row(3, 2), row(5, 1, 264.8)]  # 4시는 칸이 없다
+    said = loop_agent.must_say({"tool": "data", "meta": {"item": "NOx"}, "summary": {"by": ["time"], "agg": "mean"}, "rows": rows})
+    assert len(said) == 1 and "12-10 00시, 12-10 02시–12-10 03시, 12-10 05시뿐" in said[0] and "264.8%" in said[0]
+
+
+def test_average_concentration_has_its_own_ratio(pgdb):
+    r = call(pgdb, *one("data_query", metric="avg_value", item="nox", period="today"))
+    avg = {x["stack_key"]: x["v"] for x in call(pgdb, *one("data_query", metric="avg_ratio", item="nox", period="today")).rows}
+    assert r.rows and all(abs(x["mean_pct"] - avg[x["stack_key"]]) < 0.1 for x in r.rows if x["stack_key"] in avg)
+    labels = [c["label"] for c in r.columns]
+    assert labels.index("평균의 기준 대비") < labels.index("가장 높던 한 칸의 기준 대비")
+
+
+def test_no_prediction_is_not_a_good_prediction():
+    row = {"stack": "가나 굴뚝 1", "item": "SOx", "score": "예측 없음(이 판정에 모델 점수 없음)"}
+    said = loop_agent.must_say({"tool": "decision_status", "summary": {}, "rows": [row, {**row, "item": "NOx", "pred_pct": 310.0}, {**row, "item": "NOx", "score": "38%"}]})
+    assert len(said) == 1 and said[0].startswith("AI 예측이 없는 것: 가나 굴뚝 1 SOx.")

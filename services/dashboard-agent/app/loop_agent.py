@@ -13,6 +13,8 @@ import json
 import os
 import re
 import time
+from datetime import datetime
+from itertools import pairwise
 from typing import Any
 
 from app.loop_tools import ASKED, BadCall, covers, inner_calls, tool_specs
@@ -138,11 +140,29 @@ def _names(xs: list[str], n: int = 15, unit: str = "곳") -> str:
     return ", ".join(xs[:n]) + (f" 외 {len(xs) - n}{unit}" if len(xs) > n else "")
 
 
+def _spans(rows: list[dict[str, Any]]) -> list[str]:
+    """시간 흐름에서 초과가 든 칸이 이어진 구간. 사이에 초과 없는 칸이나 값 없는 칸이 있으면 끊는다(12-10: 중간에 내려온 밤을 '계속 초과'라고 했다)."""
+    ts = [datetime.fromisoformat(str(r["g0"])) for r in rows]
+    step = min((b - a for a, b in pairwise(ts) if b > a), default=None)
+    out: list[list[datetime]] = []
+    for i, r in enumerate(rows):
+        if not r.get("n_over"):
+            continue
+        if out and rows[i - 1].get("n_over") and ts[i] - ts[i - 1] == step:
+            out[-1][1] = ts[i]
+        else:
+            out.append([ts[i], ts[i]])
+    f = "%m-%d %H시"
+    return [f"{a:{f}}" + (f"–{b:{f}}" if b > a else "") for a, b in out]
+
+
 def _exceeded(d: dict[str, Any], listed: bool) -> list[str]:
     """초과가 든 줄(12-10: 현재 CO 126.3%를 빼고, 평균 64.2%만 보고 '정상'이라고 했다). listed: 초과 굴뚝 이름은 이미 적었다."""
     rows, meta = d.get("rows") or [], d.get("meta") or {}
     if d.get("tool") == "now_status" and not listed:
         return [f"지금 기준을 넘은 것: {_names(hit, 5, '건')}"] if (hit := [f"{r['subject']} {r['item']} {r['ratio_pct']}%" for r in rows if r.get("grade") == "초과"]) else []
+    if d.get("tool") == "data" and (d.get("summary") or {}).get("by") == ["time"] and (spans := _spans([r for r in rows if r.get("g0")])):
+        return [f"{meta.get('item') or ''} 초과가 든 구간은 {_names(spans, 12, '구간')}뿐이다. 구간과 구간 사이에는 초과가 없거나 값이 없으니 이어서 말하지 않는다. 가장 높던 칸 {max(r['top'] for r in rows if r.get('top') is not None)}%"]
     if d.get("tool") == "data" and any(r.get("top_grade") for r in rows):
         hit = [" ".join(str(r[k]) for k in ("g0", "g1", "g2") if r.get(k)) + f" 최고 {r['top']}%({r['n_over']}칸)" for r in rows if r.get("top_grade") == "초과"]
         lead = "평균과 별개로 " if (d.get("summary") or {}).get("agg") == "mean" else ""
@@ -167,11 +187,15 @@ def must_say(d: dict[str, Any]) -> list[str]:
     n_all, n_seen = int(s.get("n_hit_stacks") or 0), len({r.get("stack_key") for r in rows})
     if s.get("condition") and n_all > n_seen > 0:
         out.append(f"조건({s['condition']})에 맞는 굴뚝은 모두 {n_all}곳이고 이 결과는 그중 {n_seen}곳이다")
+    if s.get("higher"):
+        out.append(f"이 목록에는 더 높은 단계({', '.join(f'{k} {n}곳' for k, n in s['higher'].items())})가 없다. 가장 높은 곳이나 초과한 곳을 물었으면 stage를 비우거나 초과로 다시 조회한다")
+    if d.get("tool") == "decision_status" and (none := [f"{r.get('stack') or ''} {r.get('item') or ''}".strip() for r in rows if str(r.get("score") or "").startswith("예측 없음") and r.get("pred_pct") is None]):
+        out.append(f"AI 예측이 없는 것: {_names(none, 8, '건')}. 예측이 없다고 말하고, 유지된다거나 괜찮을 것이라고 하지 않는다")
     sec = s.get("sections") or {}
     if d.get("tool") == "period_report" and not (sec.get("overview") or {}).get("single"):
         n = int((sec.get("overview") or {}).get("n_exceed_stacks") or 0)
         hit = [r["subject"] for r in rows if any(r.get(f"{i['id']}_exceed") for i in s.get("items") or [])]  # 행에는 7종이 다 있다: 개수와 같은 표시 물질만
-        out.append(f"표의 물질로 기준을 넘은 굴뚝 {n}곳" + (f": {_names(hit)}. 이 밖의 굴뚝은 최고값이 높아도 넘지 않았다" if n and n == len(hit) else ""))
+        out.append(f"이 기간에 한 번이라도 표의 물질로 기준을 넘은 굴뚝 {n}곳(지금 넘고 있다는 뜻이 아니다)" + (f": {_names(hit)}. 이 밖의 굴뚝은 최고값이 높아도 넘지 않았다" if n and n == len(hit) else ""))
     if d.get("tool") == "search_law":
         out += [f"문서에서 확인하지 못한 것: {x.strip()}" for x in re.split(r"(?<=다\.)\s", str(s.get("text") or "").split("\n근거:")[0]) if "확인되지 않" in x]
     return out
@@ -452,6 +476,9 @@ def _run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: A
                 said = render(res)
                 if res.status == "error":  # 모델이 이유를 보고 고쳐 부른다. 화면에는 결과로 내지 않는다
                     failed += 1
+                    if tool == "search_law":  # 늦거나 끊긴 법령 검색을 다시 기다리지 않는다
+                        covered.add("law")
+                        said += " 다시 부르지 않는다. 나머지로 답하고 법령은 이번에 확인하지 못했다고 적는다."
                     errors.append(said)
                     facts.append(said)
                     bodies.append(said)

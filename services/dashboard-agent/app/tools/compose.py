@@ -137,7 +137,7 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     sel_val, extra_ctes, src = got[0], got[1], got[2]
     peaks = peaks and (metric == "ratio" and agg == "mean" or metric == "value" and agg in ("mean", "max", "latest"))
     if peaks:  # 평균 옆에 최고와 초과 칸 수(12-10: 시간 평균 80%가 그 안의 120% 초과를 가렸다)
-        sel_val += f", max(m.ratio_pct) FILTER (WHERE {_VALID}) AS top, count(*) FILTER (WHERE {_VALID} AND m.ratio_pct {EXCEED_SQL}) AS n_over"
+        sel_val += f", max(m.ratio_pct) FILTER (WHERE {_VALID}) AS top, avg(m.ratio_pct) FILTER (WHERE {_VALID}) AS mean_pct, count(*) FILTER (WHERE {_VALID} AND m.ratio_pct {EXCEED_SQL}) AS n_over"
     cte_args = list(got[3]) if len(got) > 3 else []
     having, hargs = [], []
     if at_least is not None and metric in ("ratio", "value", "change", "stacks", "exceed", "empty"):
@@ -183,6 +183,8 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
             if k in r:
                 row[k] = r[k]
         if peaks:
+            if metric == "value" and agg == "mean":
+                row["mean_pct"] = None if r["mean_pct"] is None else round(float(r["mean_pct"]), 1)
             row.update(top=None if r["top"] is None else round(float(r["top"]), 1), n_over=int(r["n_over"]), top_grade=grade_of(None if r["top"] is None else float(r["top"])))
         if r.get("peak") is not None and metric == "exceed":
             row["peak"] = round(float(r["peak"]), 1)
@@ -208,7 +210,9 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         if any(k in x for x in out):
             cols.append(col(k, label, u))
     if peaks:
-        cols += [col("top", "기준 대비" if agg == "latest" else "그동안 최고 기준 대비", "%"), col("n_over", "초과 칸 수", "칸")]
+        if metric == "value" and agg == "mean":  # 평균 농도 옆에 최고 %만 있으면 둘을 한 짝으로 말한다(12-10)
+            cols.append(col("mean_pct", "평균의 기준 대비", "%"))
+        cols += [col("top", "기준 대비" if agg == "latest" else "가장 높던 한 칸의 기준 대비", "%"), col("n_over", "초과 칸 수", "칸")]
     if out and "n" in out[0] and "stack" not in by and many:
         cols.append(col("n", "굴뚝 수"))
     if any("grade" in x for x in out):

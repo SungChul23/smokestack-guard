@@ -387,6 +387,8 @@ def _stage_list(rows: list[dict], scope: Scope, items: list[str], period: Period
         cols.append(col("unknown", "값이나 기준이 없는 물질"))
     summary = {"line": f"굴뚝 {len(rows)}곳 중 {label}인 곳은 {len(hit)}곳입니다. 나머지는 {rest or '없습니다'}.", "n_stacks": len(rows), "n_hit_stacks": len(hit), "n_hit_sites": len({r["site_id"] for r in hit}),
                "n_rows_total": len(hit)}
+    if stage in STAGES[1:4]:  # 이 목록에 없는 더 높은 단계(12-10: 위험만 보고 99.4%를 '가장 초과한 곳'이라고 했다)
+        summary["higher"] = {s: n for s in STAGES[: STAGES.index(stage)] if (n := sum(1 for r in rows if r["stage"] == s))}
     return ToolResult("stages", "ok" if hit else "empty", f"{scope.label} {_items_label(items)} {label} 굴뚝", cols, out, summary, meta, notices=[note])
 
 
