@@ -282,6 +282,18 @@ class Scope:
         return "TRUE", []
 
 
+def stacks_sql(where: str) -> str:
+    """범위의 굴뚝(WITH st AS (...)의 안쪽). 글자 칸을 바이트 순서로 읽는다: 언어 순서로 한글 굴뚝 키를 수십만 줄 정렬하면 운영에서 13초, 바이트 순서는 1.2초다(12-10).
+    여기서 한 번 정하면 st.stack_key를 쓰는 뒤의 묶기·중복 제거·조인이 모두 따른다."""
+    cols = ", ".join(f'{c} COLLATE "C" AS {c.split(".")[1]}' for c in ("s.stack_key", "s.stack_code", "si.site_id", "si.display_name", "si.region_sido", "si.region_sigungu"))
+    return f"SELECT s.stack_key AS raw_key, {cols} FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id WHERE {where}"
+
+
+def stacks_on(scope: Scope, t: str) -> str:
+    """원본 측정 표(별칭 t)와 st를 잇는 식. 넓은 범위는 바이트 순서로(DB가 정렬해 이어도 빠르다), 사업장·굴뚝은 굴뚝 키 색인을 쓰도록 원래 키로."""
+    return f'{t}.stack_key COLLATE "C" = st.stack_key' if scope.kind in ("national", "region") else f"{t}.stack_key = st.raw_key"
+
+
 # 사람들이 줄여 말하는 시·도 이름(충북→충청북도). 나머지(경기·서울·부산·화성…)는 앞부분이 같아 그대로 맞는다.
 REGION_ALIASES = {"충북": "충청북도", "충남": "충청남도", "전남": "전라남도", "경북": "경상북도", "경남": "경상남도"}
 

@@ -30,6 +30,8 @@ from app.tools.core import (
     col,
     grade_of,
     grade_sql,
+    stacks_on,
+    stacks_sql,
     unit_of,
 )
 from app.tools.queries_empty import REASONS
@@ -44,9 +46,9 @@ DIMS = {
     "site": ("st.display_name", "사업장"),
     "sido": ("coalesce(st.region_sido, '지역 없음')", "시·도"),
     "sigungu": ("coalesce(st.region_sido, '') || ' ' || coalesce(st.region_sigungu, '')", "시·군·구"),
-    "pollutant": ("m.item", "물질"),
-    "hour_of_day": ("lpad(extract(hour FROM m.measured_at)::int::text, 2, '0') || '시'", "시간대"),
-    "day": ("to_char(m.measured_at, 'YYYY-MM-DD')", "날짜"),  # 날짜별('초과한 날이 며칠', 12-09)
+    "pollutant": ('m.item COLLATE "C"', "물질"),
+    "hour_of_day": ("(lpad(extract(hour FROM m.measured_at)::int::text, 2, '0') || '시') COLLATE \"C\"", "시간대"),
+    "day": ("to_char(m.measured_at, 'YYYY-MM-DD') COLLATE \"C\"", "날짜"),  # 날짜별('초과한 날이 며칠', 12-09)
 }
 METRIC_LABEL = {"ratio": "기준 대비(%)", "value": "측정값", "grade": "단계", "exceed": "초과", "empty": "빈 칸", "change": "변화(%p)", "stacks": "굴뚝 수"}
 AGG_LABEL = {"latest": "지금", "mean": "평균", "max": "최고", "min": "최저", "median": "중앙값", "stddev": "표준편차", "peak_time": "가장 높던 시각",
@@ -111,11 +113,11 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     if "stack" in by:
         gsel += ", min(st.stack_key) AS stack_key, min(st.site_id) AS n_site_key"
     gby = ", ".join(f"g{i}" for i in range(len(dims_sql)))
+    gorder = ", ".join(f"g{i}" if b == "time" else f'g{i} COLLATE "default"' for i, b in enumerate(by))  # 값이 같은 줄의 순서는 언어 순서(묶은 뒤라 줄이 적다)
     base = f"""
-        WITH st AS (SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, si.region_sido, si.region_sigungu
-                    FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id WHERE {where}),
-        m AS (SELECT m.stack_key, m.item, m.measured_at, m.value, m.ratio_pct{{scaled}} AS ratio_pct, m.status_code FROM obs.measurement_30m m
-              JOIN st ON st.stack_key = m.stack_key WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s)"""
+        WITH st AS ({stacks_sql(where)}),
+        m AS (SELECT st.stack_key, m.item, m.measured_at, m.value, m.ratio_pct{{scaled}} AS ratio_pct, m.status_code FROM obs.measurement_30m m
+              JOIN st ON {stacks_on(scope, "m")} WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s)"""
     args: list = [*sp, items, period.start, period.end]
     scale = None if limit_scale in (None, 1, 1.0) else float(limit_scale)
     if scale is not None and not 0.2 <= scale <= 3:
@@ -127,7 +129,7 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         raise ComposeError("값이 빈 칸은 굴뚝·사업장·지역별로 셉니다(시각·날짜별로는 세지 않습니다).")
     unit = unit_of(items[0]) if len(items) == 1 else "값"
     vlabel, vunit = _value_label(metric, agg, unit)
-    got = _value_sql(metric, agg, empty_reason, period, items)
+    got = _value_sql(metric, agg, empty_reason, period, items, stacks_on(scope, "o"))
     sel_val, extra_ctes, src = got[0], got[1], got[2]
     cte_args = list(got[3]) if len(got) > 3 else []
     having, hargs = [], []
@@ -150,7 +152,7 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     sql = f"""{base}{extra_ctes},
         q AS (SELECT * FROM (SELECT {gcols}{sel_val} FROM {src} {group}) q0 {"WHERE " + " AND ".join(having) if having else ""})
         SELECT q.*, {n_all} FROM q
-        ORDER BY {(gby + ", ") if timed and gby else ""}{order}{(", " + gby) if gby else ""}
+        ORDER BY {(gorder + ", ") if timed and gorder else ""}{order}{(", " + gorder) if gorder else ""}
         LIMIT {limit}"""  # 집계 값(v)으로 거르려면 한 겹 감싼다(HAVING은 별칭을 못 쓴다)
     rows = db.query(sql, [*args, *cte_args, *hargs])
     total = db.query(f"""{base} SELECT count(*) FILTER (WHERE {_VALID}) AS n_ok, count(*) FILTER (WHERE NOT {_VALID}) AS n_bad, count(DISTINCT m.stack_key) AS n_stacks FROM m""", args)[0]
@@ -244,7 +246,7 @@ def _conc(metric: str, way: str, flt: str) -> str:
     return f", (array_agg(m.value ORDER BY m.ratio_pct {way} NULLS LAST, m.measured_at){flt})[1] AS conc" if metric == "ratio" else ""
 
 
-def _value_sql(metric: str, agg: str, empty_reason: str | None, period: Period, items: list[str]) -> tuple:
+def _value_sql(metric: str, agg: str, empty_reason: str | None, period: Period, items: list[str], on_raw: str) -> tuple:
     """→ (값 식 'AS v' 포함, 더할 CTE, FROM 대상). 묶기 식은 st·m 칸을 쓴다(더한 CTE도 st·m 이름으로 낸다)."""
     col_ = "m.ratio_pct" if metric in ("ratio", "grade", "exceed", "change") else "m.value"
     if metric in ("ratio", "value"):
@@ -273,7 +275,7 @@ def _value_sql(metric: str, agg: str, empty_reason: str | None, period: Period, 
         if agg == "new":
             cte = f""", fx AS (SELECT m.stack_key, m.item, min(m.measured_at) AS measured_at, max(m.ratio_pct) AS peak FROM m WHERE {ex} GROUP BY m.stack_key, m.item),
                    nw AS (SELECT fx.* FROM fx WHERE NOT coalesce((SELECT p.ratio_pct {EXCEED_SQL} FROM obs.v_valid_measurement p
-                          WHERE p.stack_key = fx.stack_key AND p.item = fx.item AND p.ratio_pct IS NOT NULL AND p.measured_at < %s AND p.measured_at >= %s
+                          WHERE p.stack_key = fx.stack_key COLLATE "default" AND p.item = fx.item AND p.ratio_pct IS NOT NULL AND p.measured_at < %s AND p.measured_at >= %s
                           ORDER BY p.measured_at DESC LIMIT 1), false))"""
             return ("count(*) AS v, max(m.peak) AS peak, min(m.measured_at) AS at", cte, "nw m JOIN st ON st.stack_key = m.stack_key", [period.start, period.start - timedelta(days=1)])
         if agg == "any":
@@ -282,13 +284,13 @@ def _value_sql(metric: str, agg: str, empty_reason: str | None, period: Period, 
             cte = f""", ex AS (SELECT m.*, m.measured_at - (row_number() OVER (PARTITION BY m.stack_key, m.item ORDER BY m.measured_at)) * interval '30 minutes' AS run
                              FROM m WHERE {ex}),
                    runs AS (SELECT stack_key, item, run, count(*) AS len, min(measured_at) AS measured_at FROM ex GROUP BY stack_key, item, run)"""
-            return ("max(m.len) AS v, (array_agg(st.display_name || ' 굴뚝 ' || st.stack_code ORDER BY m.len DESC))[1] AS who, (array_agg(m.measured_at ORDER BY m.len DESC))[1] AS at", cte, "runs m JOIN st ON st.stack_key = m.stack_key")
+            return ("max(m.len) AS v, (array_agg(st.display_name || ' 굴뚝 ' || st.stack_code ORDER BY m.len DESC, m.measured_at))[1] AS who, (array_agg(m.measured_at ORDER BY m.len DESC, m.measured_at))[1] AS at", cte, "runs m JOIN st ON st.stack_key = m.stack_key")
         raise ComposeError("초과는 칸 수(count)·초과한 굴뚝 수(any)·가장 오래(longest)로 볼 수 있습니다. 새로 넘은 곳은 묶지 않은 목록으로 봅니다.")
     if metric == "empty":
         slots = max(period.slots, 0)
         bad = f"m.status_code IN ({','.join(map(str, REASONS[empty_reason][0]))})" if empty_reason in REASONS else None
         # 기대하는 굴뚝·물질: 기간 안이나 그 앞 7일에 한 번이라도 보낸 것(기간 내내 끊긴 굴뚝이 빠지지 않게)
-        pairs = """, pr AS (SELECT DISTINCT o.stack_key, o.item FROM obs.measurement_30m o JOIN st ON st.stack_key = o.stack_key
+        pairs = f""", pr AS (SELECT DISTINCT st.stack_key, o.item FROM obs.measurement_30m o JOIN st ON {on_raw}
                             WHERE o.item IN (SELECT unnest(%s::text[])) AND o.measured_at >= %s AND o.measured_at < %s)"""
         seen = [items, min(period.start, period.end - timedelta(days=7)), period.end]
         left = f"""{pairs}, em AS (SELECT pr.stack_key, pr.item, NULL::timestamp AS measured_at, {slots} - count(m.stack_key) FILTER (WHERE {_VALID}) AS len

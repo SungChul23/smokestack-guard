@@ -26,6 +26,8 @@ from app.tools.core import (
     ToolResult,
     _slots,
     col,
+    stacks_on,
+    stacks_sql,
     unit_of,
 )
 from app.tools.queries import MAX_ROWS, exceed_history
@@ -74,7 +76,8 @@ def _aggregate(db: Db, scope: Scope, period: Period, items: tuple[str, ...]) -> 
     where, sp = scope.sql()
     rows = db.query(
         f"""
-        SELECT s.stack_key, s.stack_code, si.site_id, si.display_name, m.item,
+        WITH st AS ({stacks_sql(where)}), a AS (
+        SELECT st.stack_key, st.stack_code, st.site_id, st.display_name, m.item,
                count(m.*) AS n_rows,
                count(m.*) FILTER (WHERE m.status_code = 0 AND m.value IS NOT NULL) AS n_ok,
                max(m.value) FILTER (WHERE m.status_code = 0) AS max_v,
@@ -83,23 +86,23 @@ def _aggregate(db: Db, scope: Scope, period: Period, items: tuple[str, ...]) -> 
                count(m.*) FILTER (WHERE m.status_code = 0 AND m.ratio_pct {EXCEED_SQL}) AS n_exceed,
                count(m.*) FILTER (WHERE m.status_code = 0 AND m.ratio_pct >= 90 AND m.ratio_pct {NOT_EXCEED_SQL}) AS n_near,
                max(m.measured_at) FILTER (WHERE m.status_code = 0 AND m.value IS NOT NULL) AS last_ok
-        FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id
-        LEFT JOIN obs.measurement_30m m ON m.stack_key = s.stack_key AND m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s
-        WHERE {where}
-        GROUP BY s.stack_key, s.stack_code, si.site_id, si.display_name, m.item
-        """,
-        [list(items), period.start, period.end, *sp],
+        FROM st LEFT JOIN obs.measurement_30m m ON {stacks_on(scope, "m")} AND m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s
+        GROUP BY st.stack_key, st.stack_code, st.site_id, st.display_name, m.item)
+        SELECT * FROM a ORDER BY stack_key COLLATE "default", item
+        """,  # 굴뚝 순서는 언어 순서(묶은 뒤라 줄이 적다)
+        [*sp, list(items), period.start, period.end],
     )
     max_at = {(r["stack_key"], r["item"]): r["measured_at"] for r in db.query(
         f"""
-        SELECT DISTINCT ON (m.stack_key, m.item) m.stack_key, m.item, m.measured_at
-        FROM obs.measurement_30m m JOIN ref.v_stack s ON s.stack_key = m.stack_key JOIN ref.site si ON si.site_id = s.site_id
-        WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s AND m.status_code = 0 AND m.value IS NOT NULL AND {where}
-        ORDER BY m.stack_key, m.item, m.value DESC, m.measured_at
+        WITH st AS ({stacks_sql(where)})
+        SELECT DISTINCT ON (st.stack_key, m.item) st.stack_key, m.item, m.measured_at
+        FROM obs.measurement_30m m JOIN st ON {stacks_on(scope, "m")}
+        WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s AND m.status_code = 0 AND m.value IS NOT NULL
+        ORDER BY st.stack_key, m.item, m.value DESC, m.measured_at
         """,
-        [list(items), period.start, period.end, *sp],
+        [*sp, list(items), period.start, period.end],
     )}
-    gaps = _gap_stats(db, where, sp, period, items)
+    gaps = _gap_stats(db, scope, period, items)
     out: dict[str, dict] = {}
     expected = max(period.slots, 0)
     for r in rows:
@@ -120,14 +123,15 @@ def _aggregate(db: Db, scope: Scope, period: Period, items: tuple[str, ...]) -> 
     return out
 
 
-def _gap_stats(db: Db, where: str, sp: list, period: Period, items: tuple[str, ...]) -> dict[tuple[str, str], dict]:
+def _gap_stats(db: Db, scope: Scope, period: Period, items: tuple[str, ...]) -> dict[tuple[str, str], dict]:
     """굴뚝·물질별 가장 긴 공백(정상 값이 없는 연속 칸)과 공백 수. 기간 앞·뒤의 공백도 센다. 정상 값이 하나도 없는 굴뚝은 여기 없다(호출한 쪽이 기간 전체로 본다)."""
+    where, sp = scope.sql()
     rows = db.query(
         f"""
-        WITH ok AS (
-            SELECT m.stack_key, m.item, m.measured_at, lag(m.measured_at) OVER (PARTITION BY m.stack_key, m.item ORDER BY m.measured_at) AS prev
-            FROM obs.measurement_30m m JOIN ref.v_stack s ON s.stack_key = m.stack_key JOIN ref.site si ON si.site_id = s.site_id
-            WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s AND m.status_code = 0 AND m.value IS NOT NULL AND {where}
+        WITH st AS ({stacks_sql(where)}), ok AS (
+            SELECT st.stack_key, m.item, m.measured_at, lag(m.measured_at) OVER (PARTITION BY st.stack_key, m.item ORDER BY m.measured_at) AS prev
+            FROM obs.measurement_30m m JOIN st ON {stacks_on(scope, "m")}
+            WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s AND m.status_code = 0 AND m.value IS NOT NULL
         ), g AS (
             SELECT stack_key, item, coalesce(prev + interval '30 minutes', %s::timestamp) AS g_from, measured_at AS g_to FROM ok
             WHERE measured_at > coalesce(prev + interval '30 minutes', %s::timestamp)
@@ -138,7 +142,7 @@ def _gap_stats(db: Db, where: str, sp: list, period: Period, items: tuple[str, .
         SELECT DISTINCT ON (stack_key, item) stack_key, item, g_from, g_to, count(*) OVER (PARTITION BY stack_key, item) AS n
         FROM g ORDER BY stack_key, item, (g_to - g_from) DESC, g_from
         """,
-        [list(items), period.start, period.end, *sp, period.start, period.start, period.end, period.end],
+        [*sp, list(items), period.start, period.end, period.start, period.start, period.end, period.end],
     )
     return {(r["stack_key"], r["item"]): {"gap_max": int((r["g_to"] - r["g_from"]) / SLOT), "gap_from": r["g_from"], "gap_to": r["g_to"], "gap_count": int(r["n"])} for r in rows}
 
