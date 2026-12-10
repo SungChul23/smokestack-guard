@@ -216,11 +216,12 @@ def missing(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
                    max(greatest(extract(epoch FROM coalesce(nxt, %s::timestamp) - t) / 1800 - 1, CASE WHEN prev IS NULL THEN extract(epoch FROM t - %s::timestamp) / 1800 ELSE 0 END)) AS longest
             FROM ok GROUP BY stack_key, item
             """, [*sp, items, period.start, period.end, period.end, period.end, period.start])}
-        rows, quiet = [], 0
+        rows, quiet, n_all = [], 0, 0
         for p in _pairs(db, scope, items, period.end, period.start):
             if p["item"] is None:
                 quiet += 1
                 continue
+            n_all += 1
             g = got.get((p["stack_key"], p["item"]))
             n = slots - int(g["n_ok"]) if g else slots
             if n > 0:
@@ -228,8 +229,10 @@ def missing(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         notice = "끊긴 횟수는 값이 있다가 빈 횟수입니다(한 칸은 30분). 기간 내내 값이 없던 곳은 0번이며 빈 칸 수로 봅니다."
         if quiet:
             notice += f" {'기간 끝 앞 7일' if period.start > period.end - SEEN else '이 기간'}에 {'자료를' if len(items) == len(ALL_ITEMS) else '이 물질 자료를'} 한 번도 보내지 않은 굴뚝 {quiet}곳은 여기에 들어 있지 않습니다."
+    n_empty = sum(int(r["n_slots"]) for r in rows)
+    whole = {"missing_rate": round(100 * n_empty / (n_all * slots), 1)} if not reason and n_all and slots else {}  # 결측률: 굴뚝·물질마다 들어와야 할 칸 중 값이 빈 칸
     if not rows or not slots:
-        return ToolResult("missing", "empty", title, [], [], {"line": f"{period.label}에 {word + '인 칸' if reason else word}이 없습니다.", "n_hit_stacks": 0}, meta, notices=[notice])
+        return ToolResult("missing", "empty", title, [], [], {"line": f"{period.label}에 {word + '인 칸' if reason else word}이 없습니다.", "n_hit_stacks": 0, **whole}, meta, notices=[notice])
     silent = [r for r in rows if int(r["n_slots"]) >= slots]
     merged = by == "stack"
     by = "stack" if by == "stack_item" else by
@@ -256,13 +259,14 @@ def missing(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     if by == "stack" and not reason:
         cols += [col("why", "가장 많은 이유"), col("last_at", "기간 안 마지막 정상 값")]
     n_st, n_si = len({r["stack_key"] for r in rows}), len({r["site_id"] for r in rows})
-    summary = {"n_hit_stacks": n_st, "n_hit_sites": n_si, "n_rows_total": len(groups), "n_silent_stacks": len({r["stack_key"] for r in silent}), "expected_slots": slots}
+    summary = {"n_hit_stacks": n_st, "n_hit_sites": n_si, "n_rows_total": len(groups), "n_silent_stacks": len({r["stack_key"] for r in silent}), "expected_slots": slots, **whole}
+    rate_line = f"전체 결측률은 {whole['missing_rate']:g}%입니다(들어와야 할 {n_all * slots:,}칸 중 값이 빈 {n_empty:,}칸, 가동중지·점검 포함). " if whole else ""
     if not out:
-        summary["line"] = f"값이 있다가 끊긴 곳은 없습니다. 기간 내내 값이 없던 굴뚝은 {summary['n_silent_stacks']}곳입니다."
+        summary["line"] = f"{rate_line}값이 있다가 끊긴 곳은 없습니다. 기간 내내 값이 없던 굴뚝은 {summary['n_silent_stacks']}곳입니다."
         return ToolResult("missing", "ok", title, cols, out, summary, meta, notices=[notice])
     x = out[0]
     how = {"times": "가장 자주", "total": "가장 많은 칸에서", "longest": "가장 오래"}[order]
-    summary["line"] = (f"{how} {'그랬던' if reason else '값이 빈'} 곳은 {x['place']}{' ' + x['item'] if 'item' in x else ''}로 {x['n_times']}번, {x['n_slots']}칸(기간의 {x['rate']:g}%), 가장 길게 {_hours(x['longest'])}입니다. "
+    summary["line"] = (f"{rate_line}{how} {'그랬던' if reason else '값이 빈'} 곳은 {x['place']}{' ' + x['item'] if 'item' in x else ''}로 {x['n_times']}번, {x['n_slots']}칸(기간의 {x['rate']:g}%), 가장 길게 {_hours(x['longest'])}입니다. "
                        f"{word + '인 칸' if reason else word}이 있던 굴뚝은 {n_st}곳{'' if reason else ', 물질 하나라도 기간 내내 값이 없던 굴뚝은 ' + str(summary['n_silent_stacks']) + '곳'}입니다.")
     return ToolResult("missing", "ok", title, cols, out, summary, meta, notices=[notice])
 

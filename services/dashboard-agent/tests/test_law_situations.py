@@ -20,7 +20,7 @@ def test_every_situation_node_points_at_existing_text():
         for law, jo, sel in nodes:
             got = ls.pick(law, jo, sel)
             assert got and all(t for _w, t in got), (name, law, jo, sel)
-            if sel and not sel.startswith("kw:"):
+            if sel and not sel.startswith(("kw:", "span:")):
                 assert got[0][0] != ls.tree()[law][jo]["label"], (name, law, jo, sel)  # 조 전체로 물러나지 않았다
 
 

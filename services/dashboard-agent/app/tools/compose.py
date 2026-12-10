@@ -135,7 +135,7 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         vlabel = vlabel.replace(AGG_LABEL[agg], "그 시각")
     got = _value_sql(metric, agg, empty_reason, period, items, stacks_on(scope, "o"))
     sel_val, extra_ctes, src = got[0], got[1], got[2]
-    peaks = peaks and metric == "ratio" and agg == "mean"
+    peaks = peaks and (metric == "ratio" and agg == "mean" or metric == "value" and agg in ("mean", "max", "latest"))
     if peaks:  # 평균 옆에 최고와 초과 칸 수(12-10: 시간 평균 80%가 그 안의 120% 초과를 가렸다)
         sel_val += f", max(m.ratio_pct) FILTER (WHERE {_VALID}) AS top, count(*) FILTER (WHERE {_VALID} AND m.ratio_pct {EXCEED_SQL}) AS n_over"
     cte_args = list(got[3]) if len(got) > 3 else []
@@ -208,13 +208,13 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         if any(k in x for x in out):
             cols.append(col(k, label, u))
     if peaks:
-        cols += [col("top", "그동안 최고 기준 대비", "%"), col("n_over", "초과 칸 수", "칸")]
+        cols += [col("top", "기준 대비" if agg == "latest" else "그동안 최고 기준 대비", "%"), col("n_over", "초과 칸 수", "칸")]
     if out and "n" in out[0] and "stack" not in by and many:
         cols.append(col("n", "굴뚝 수"))
     if any("grade" in x for x in out):
         cols.append(col("grade", "평균의 단계" if peaks else "단계"))
     if peaks:
-        cols.append(col("top_grade", "최고의 단계"))
+        cols.append(col("top_grade", "단계" if agg == "latest" else "최고의 단계"))
     names = items_label(items)
     what = f"{names} {METRIC_LABEL.get(metric, metric)} {'그 시각' if then else AGG_LABEL.get(agg, agg)}"
     title = f"{scope.label} {what}" + (f" — {'·'.join(heads)}별" if heads else "")

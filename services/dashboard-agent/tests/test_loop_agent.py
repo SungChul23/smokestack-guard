@@ -500,3 +500,142 @@ def test_answer_markdown_fits_the_narrow_glass_window(pgdb, loop_on):
     plain = "**가나 굴뚝 1**은 -3.2%p, #1 굴뚝입니다.\n- 하나\n- 둘"
     assert loop_agent.tidy(plain) == plain
     assert _run(pgdb, Fake([_tu("data_query", metric="events")], [{"text": "# 오늘\n표와 같습니다."}]), "오늘 넘은 곳")["text"] == "**오늘**\n\n표와 같습니다."
+
+
+# ── 실제 Haiku가 한 호출(12-10 두 번째 27문항, 이름만 가상으로) ──
+def test_last_call_has_no_tools_so_an_answer_is_always_written(pgdb, loop_on):
+    q = [_tu("data_query", metric="events")]
+    bd = Fake(q, q, q, [{"text": "표와 같습니다."}])
+    out = _run(pgdb, bd, "초과 굴뚝이랑 경고 굴뚝 다 확인해줘")
+    end = bd.seen[3]
+    assert len(bd.seen) == loop_agent.MAX_TURNS and "toolConfig" not in end and all("toolConfig" in s for s in bd.seen[:3])
+    said = end["messages"][-1]["content"][0]["text"]
+    assert said.count("[조회 결과]") == 3 and said.endswith(loop_agent.WRITE_NOW) and "toolUse" not in json.dumps(end["messages"])
+    assert out["text"] == "표와 같습니다." and out["answer_by"] == "model"
+
+
+def test_after_the_lookup_limit_the_answer_can_still_be_rewritten(pgdb, loop_on):
+    many = [_tu("data_query", i, metric="events") for i in range(loop_agent.MAX_TOOLS)]
+    bd = Fake(many, [{"text": "987곳입니다."}], [{"text": "표와 같습니다."}])
+    assert _run(pgdb, bd, "다 확인해줘")["text"] == "표와 같습니다."
+    assert all("toolConfig" not in s for s in bd.seen[1:]) and [m["role"] for m in bd.seen[2]["messages"]] == ["user", "assistant", "user"]
+
+
+@pytest.mark.parametrize("wait,by_model", [(26, True), (60, False)])
+def test_slow_model_still_gets_one_call_to_write(pgdb, loop_on, monkeypatch, wait, by_model):
+    clock = [0.0]
+    monkeypatch.setattr(loop_agent.time, "perf_counter", lambda: clock[0])
+
+    class Slow(Fake):
+        def converse(self, **kw):
+            clock[0] += wait
+            return super().converse(**kw)
+
+    bd = Slow([_tu("data_query", metric="events")], [{"text": "표와 같습니다."}])
+    out = _run(pgdb, bd, "오늘 넘은 곳")
+    assert (out["text"] == "표와 같습니다.") is by_model and out["text"] and len(bd.seen) == (2 if by_model else 1)
+
+
+def test_exceedances_are_always_listed():
+    say = loop_agent.must_say
+    now = {"subject": "가나 굴뚝 1", "item": "CO", "ratio_pct": 126.3, "grade": "초과"}
+    assert say({"tool": "now_status", "summary": {"n_stacks": 1}, "rows": [now, {**now, "item": "NOx", "ratio_pct": 59.6, "grade": "정상"}]}) == ["지금 기준을 넘은 것: 가나 굴뚝 1 CO 126.3%"]
+    avg = {"tool": "data", "meta": {"item": "NOx"}, "summary": {"agg": "mean"}, "rows": [{"g0": "가나 굴뚝 1", "v": 64.2, "grade": "정상", "top": 266.1, "n_over": 1, "top_grade": "초과"}]}
+    assert say(avg) == ["평균과 별개로 NOx 기준을 넘은 칸이 있다: 가나 굴뚝 1 최고 266.1%(1칸)"]
+    one_of = {"tool": "data", "summary": {"condition": "초과(100% 이상)", "n_hit_stacks": 18}, "rows": [{"stack_key": "가|나|1", "grade": "초과"}]}
+    assert say(one_of) == ["조건(초과(100% 이상))에 맞는 굴뚝은 모두 18곳이고 이 결과는 그중 1곳이다"]
+
+
+def test_fines_are_a_law_search():
+    from app.glossary import TERMS
+
+    law, guide = loop_tools._BY_NAME["doc_search_law"][1], loop_tools._BY_NAME["service_guide"][1]
+    assert "벌금" in law and "벌금·처분·의무는 doc_search_law" in guide
+    assert "물어 주시면" not in TERMS["exceed_vs_violation"] and "doc_search_law" in loop_agent.BACKGROUND["explain"]
+
+
+def test_rising_means_still_up_now():
+    from datetime import datetime, timedelta
+
+    from app.tools.core import Scope
+    from app.tools.queries_surge import surge
+
+    end = datetime(2026, 12, 10, 9, 0)
+
+    class Db:
+        def query(self, _sql, _args):
+            series = {"내려옴": (62.1, 182.8, 120, 90, 80, 75), "오름": (40, 41, 42, 43, 43.1, 77.5), "지금 없음": (40, 80, 85, 85, 85, None)}
+            return [{"stack_key": k, "stack_code": "1", "site_id": "1", "display_name": k, "region_sido": "가", "region_sigungu": "나",
+                     "measured_at": end - timedelta(minutes=30 * (5 - i)), "ratio_pct": v, "value": 1.0} for k, vs in series.items() for i, v in enumerate(vs) if v is not None]
+
+    def names(**kw):
+        return surge(Db(), Scope("national", "전국"), "nox", 3, end, end, **kw)
+
+    assert {r["stack_key"] for r in names().rows} == {"내려옴", "오름", "지금 없음"}  # 급등 카드의 뜻은 그대로
+    r = names(still=True)
+    assert [(x["stack_key"], x["now_pct"]) for x in r.rows] == [("오름", 77.5)] and any("2곳은 뺐습니다" in n for n in r.notices)
+    assert all(a["still"] for _t, a in loop_tools.inner_calls("data_query", {"metric": "surge"}))
+
+
+def test_report_without_a_period_is_yesterday():
+    assert one("make_report", region="경남") == ("report", {"scope": "region", "region": "경남", "kind": "daily"})
+    assert "되묻지 않고" in loop_tools._BY_NAME["make_report"][1]
+
+
+# ── 세 번째 실행에서 남은 네 가지(12-10) ──
+def test_law_search_gets_the_situation_and_the_penalty_rule(pgdb, loop_on):
+    from app import law_situations as ls
+
+    tool, a = one("doc_search_law", question="초과가 몇 시간 이어지면 처분", situation=["exceed_judge", "charge"])
+    assert tool == "search_law" and a["situation"] == ["exceed_judge", "charge"]
+    for s in ("exceed", "exceed_judge", "penalty_steps", "charge"):
+        text = "".join(h.text for h in ls.local_hits([s])[0]).replace("\n", "")
+        assert "연속 3회 이상 또는 1주 8회 이상(일산화탄소의 경우 연속 3회 이상)" in text and "PAGE" not in text, s
+
+    class Docs:
+        def search(self, q, pol, question, **more):
+            self.got = (q, question, more)
+            raise RuntimeError
+
+    docs = Docs()
+    bd = Fake([_tu("doc_search_law", question="몇 번 넘으면 처분", situation=["exceed_judge"])], [{"text": "찾지 못했습니다."}])
+    ask(AskInput(message="가장 높은 굴뚝이랑 몇 번 넘으면 처분인지", sub="t"), db=PsycopgDb(pgdb.conn), bedrock=bd, now=NOW, favorites=[], guardrail=None, docs=docs)
+    assert docs.got == ("몇 번 넘으면 처분", "몇 번 넘으면 처분", {"situations": ["exceed_judge"]})  # 굴뚝 순위는 법령에 묻지 않는다
+
+
+def test_concentration_rows_carry_the_ratio_and_exceedances(pgdb):
+    for metric in ("avg_value", "max_value", "latest_value"):
+        kw = {} if metric == "latest_value" else {"period": "today"}
+        r = call(pgdb, *one("data_query", metric=metric, item="nox", **kw))
+        by_ratio = {x["stack_key"]: x["v"] for x in call(pgdb, *one("data_query", metric="latest_ratio" if not kw else "max_ratio", item="nox", **kw)).rows}
+        both = [x for x in r.rows if x["stack_key"] in by_ratio]
+        assert both and all(abs(x["top"] - by_ratio[x["stack_key"]]) < 0.1 for x in both), metric
+        assert any(x["top_grade"] == "초과" for x in r.rows) == any("기준을 넘은 칸" in m for m in loop_agent.must_say(r.to_dict()))
+
+
+def test_missing_gives_the_overall_rate(pgdb):
+    assert call(pgdb, *one("data_query", metric="missing", period="today", item="nox")).summary["missing_rate"] == 0  # 빈 칸이 없으면 0%
+    r = call(pgdb, *one("data_query", metric="missing", period="week"))
+    every = call(pgdb, *one("data_query", metric="missing", period="week", limit=1))
+    assert 0 < r.summary["missing_rate"] <= 100 and every.summary["missing_rate"] == r.summary["missing_rate"]  # 몇 줄만 봐도 전체의 비율
+    assert f"전체 결측률은 {r.summary['missing_rate']:g}%" in r.summary["line"]
+    assert json.loads(loop_agent._for_model(r, "표"))["counts"]["전체 결측률(%)"] == r.summary["missing_rate"]
+
+
+def test_everything_asked_is_looked_up_before_answering(pgdb, loop_on):
+    bd = Fake([_tu("data_query", metric="latest_ratio", stage="경고 이상", asked=["report"])], [_tu("make_report")], [{"text": "표와 같습니다."}])
+    out = _run(pgdb, bd, "지금 높은 굴뚝 알려줘 그리고 보고서 알려줘")
+    assert bd.seen[1]["messages"][2]["content"][-1]["text"].startswith("[아직 조회하지 않은 것] 보고서(make_report)")
+    assert [next(iter(s["toolConfig"]["toolChoice"])) for s in bd.seen] == ["any", "any", "auto"]  # 남은 것이 있으면 되묻거나 답하지 못한다
+    assert [r["tool"] for r in out["results"]][-1] == "period_report" and out["text"] == "표와 같습니다."
+    single = Fake([_tu("data_query", metric="events", asked=[])], [{"text": "표와 같습니다."}])
+    assert _run(pgdb, single, "오늘 넘은 곳")["text"] and len(single.seen) == 2  # 한 가지 질문은 호출이 늘지 않는다
+
+
+def test_lookups_are_kept_for_what_is_still_unseen(pgdb, loop_on):
+    first = _tu("data_query", metric="events", asked=["prediction", "law"])
+    many = [_tu("data_status", i, target="가나에너지") for i in range(8)]
+    bd = Fake([first], many, [_tu("ai_prediction"), _tu("doc_search_law", question="초과하면")], [{"text": "표와 같습니다."}])
+    out = _run(pgdb, bd, "초과 굴뚝마다 값이랑 예측, 법령까지")
+    said = [c["toolResult"]["content"][0]["text"] for c in bd.seen[2]["messages"][4]["content"] if "toolResult" in c]
+    assert said.count(loop_agent.RESERVED) == 3 and {"forecast", "search_law"} <= {r["tool"] for r in out["results"]}

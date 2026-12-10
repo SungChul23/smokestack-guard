@@ -289,6 +289,8 @@ def _converse(client: Any, model_id: str, system: str, messages: list, tools: li
     """Converse 한 번. 시스템·도구 목록은 프롬프트 캐시(변하지 않는 앞부분)로 둔다. 캐시 설정이 거부되면 없이 다시 부른다.
     must_use_tool: 도구 하나는 꼭 고르게 한다(toolChoice any). 분야 Agent는 글로 답하지 않고 도구나 pass를 고른다(spec 326)."""
     base = {"modelId": model_id, "messages": messages, "inferenceConfig": {"maxTokens": max_tokens, "temperature": temp}}
+    if not tools:  # 답만 쓰는 호출: 도구가 없으니 조회를 더 부를 수 없다
+        return client.converse(**base, system=[{"text": system}])
     choice = {"any": {}} if must_use_tool else {"auto": {}}
     cached = {"system": [{"text": system}, {"cachePoint": {"type": "default"}}], "toolConfig": {"tools": [*tools, {"cachePoint": {"type": "default"}}], "toolChoice": choice}}
     plain = {"system": [{"text": system}], "toolConfig": {"tools": tools, "toolChoice": choice}}
