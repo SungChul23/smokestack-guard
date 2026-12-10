@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from src.unet_infer import IN_H, IN_W, build_unet, to_tensor
 from src.unet_seg import label_to_semantic
+from src.unet_aug import yolo_augment
 
 def resolve(path_str):
     p = Path(path_str)
@@ -26,6 +27,15 @@ def resolve(path_str):
 def label_path(img_path):
     p = Path(img_path)
     return p.parents[2] / "labels" / p.parent.name / (p.stem + ".txt")
+
+def read_paths(spec):
+    '''
+        목록 txt -> 그 안의 이미지 경로들, 폴더 -> 그 안의 jpg, png 전부
+    '''
+    p = Path(spec)
+    if p.is_dir():
+        return sorted(str(q) for q in p.iterdir() if q.suffix.lower() in (".jpg", ".jpeg", ".png"))
+    return p.read_text(encoding = "utf-8").split()
 
 def load_pair(img_path):
     '''
@@ -37,17 +47,32 @@ def load_pair(img_path):
     return img, label_to_semantic(lines, w = IN_W, h = IN_H)
 
 class SmokeDataset(torch.utils.data.Dataset):
-    def __init__(self, list_path, train):
-        self.paths = Path(list_path).read_text(encoding = "utf-8").split()
+    def __init__(self, list_path, train, aug = "basic", cache = True, limit = 0):
+        self.paths = read_paths(list_path)
+        if limit:
+            self.paths = self.paths[:limit]                 # 시험 작업용: 앞에서 limit장만
         self.train = train
-        self.cache = [load_pair(p) for p in self.paths]     # 미리 줄여 메모리에 (학습+검증 약 0.8GB)
+        self.aug = aug                                      # basic: U01·U01b, yolo: S07과 같은 증강 (U01c)
+        self.mosaic = True                                  # 학습 루프가 epoch마다 켜고 끔 (마지막 10 epoch 끔)
+        # cache: 미리 줄여 메모리에 (IJmond 학습+검증 약 0.8GB). D-Fire 1.6만 장은 메모리에 안 들어가 그때그때 읽음
+        self.cache = [load_pair(p) for p in self.paths] if cache else None
 
     def __len__(self):
         return len(self.paths)
 
+    def get(self, i):
+        # 메모리에 있으면 꺼내고, 없으면 디스크에서 읽어 줄임
+        return self.cache[i] if self.cache is not None else load_pair(self.paths[i])
+
     def __getitem__(self, i):
-        img, mask = self.cache[i]
-        if self.train:
+        img, mask = self.get(i)
+        if self.train and self.aug == "yolo":
+            # mosaic이면 이 이미지 + 무작위 3장
+            items = [(img, mask)]
+            if self.mosaic:
+                items += [self.get(j) for j in random.choices(range(len(self.paths)), k = 3)]
+            img, mask = yolo_augment(items, IN_W, IN_H, random, self.mosaic)
+        elif self.train:
             if random.random() < 0.5:                                   # 좌우 뒤집기
                 img, mask = img[:, ::-1], mask[:, ::-1]
             a = random.uniform(0.8, 1.2)                                # 대비 ±20%
@@ -90,6 +115,12 @@ def main():
     ap.add_argument("--batch", type = int, default = 8)
     ap.add_argument("--lr", type = float, default = 3e-4)
     ap.add_argument("--seed", type = int, default = 0)
+    ap.add_argument("--aug", default = "basic", choices = ["basic", "yolo"], help = "yolo: S07과 같은 증강 (U01c)")
+    ap.add_argument("--close-mosaic", type = int, default = 10, help = "마지막 몇 epoch는 mosaic 끔 (S07과 같음)")
+    ap.add_argument("--init", default = None, help = "이 가중치에서 시작 (U02: D-Fire 사전 학습 best.pt)")
+    ap.add_argument("--no-cache", action = "store_true", help = "이미지를 메모리에 올리지 않고 그때그때 읽음 (D-Fire 사전 학습)")
+    ap.add_argument("--workers", type = int, default = 0, help = "이미지 읽기 프로세스 수 (SageMaker 4, 로컬 0)")
+    ap.add_argument("--limit", type = int, default = 0, help = "시험용: 학습·검증 앞에서 이만큼만 (0이면 전부)")
     a = ap.parse_args()
 
     random.seed(a.seed)
@@ -98,11 +129,17 @@ def main():
     dev = "cuda"
 
     print("데이터 읽는 중...")
-    tr = torch.utils.data.DataLoader(SmokeDataset(resolve(a.train), True), batch_size = a.batch, shuffle = True, drop_last = True)
-    va = torch.utils.data.DataLoader(SmokeDataset(resolve(a.val), False), batch_size = a.batch)
-    print(f"학습 {len(tr.dataset)}장, 검증 {len(va.dataset)}장")
+    cache = not a.no_cache
+    # persistent_workers는 쓰지 않음: 켜면 epoch마다 바꾸는 mosaic 값이 작업 프로세스에 전달되지 않음
+    tr = torch.utils.data.DataLoader(SmokeDataset(resolve(a.train), True, aug = a.aug, cache = cache, limit = a.limit),
+                                     batch_size = a.batch, shuffle = True, drop_last = True, num_workers = a.workers)
+    va = torch.utils.data.DataLoader(SmokeDataset(resolve(a.val), False, cache = cache, limit = a.limit),
+                                     batch_size = a.batch, num_workers = a.workers)
 
     model = build_unet(encoder_weights = "imagenet").to(dev)
+    if a.init:
+        model.load_state_dict(torch.load(resolve(a.init), map_location = dev)["state_dict"])    # 사전 학습 가중치에서 시작 (U02)
+        print("시작 가중치:", a.init)
     opt = torch.optim.AdamW(model.parameters(), lr = a.lr, weight_decay = 1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max = a.epochs)
     scaler = torch.amp.GradScaler()
@@ -116,6 +153,9 @@ def main():
 
     best, best_ep = -1.0, 0
     for ep in range(1, a.epochs + 1):
+        tr.dataset.mosaic = ep <= a.epochs - a.close_mosaic        # 마지막 10 epoch는 mosaic 끔
+        if ep == a.epochs - a.close_mosaic + 1 and a.aug == "yolo":
+            print("mosaic 끔 (마지막 epoch들)")
         model.train()
         t0, losses = time.time(), []
         for x, y in tr:

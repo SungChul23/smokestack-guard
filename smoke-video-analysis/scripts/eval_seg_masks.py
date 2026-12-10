@@ -108,3 +108,6 @@ def main():
     print(f"이미지 {len(images)}장, 정답 {n_gt}개, 예측 {len(conf)}개 (conf {a.conf})")
     print(f"Mask P {p.mean():.3f}  R {r_.mean():.3f}  mAP50 {ap[:, 0].mean():.3f}  mAP50-95 {ap.mean():.3f}")
     print(f"이미지당 {np.mean(secs):.2f}초 (conf {a.conf} 기준), conf {OPS_CONF} 이상 박스 이미지당 {n_ops / len(images):.1f}개")
+
+if __name__ == "__main__":
+    main()
