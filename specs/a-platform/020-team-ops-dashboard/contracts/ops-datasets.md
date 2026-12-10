@@ -50,7 +50,7 @@
 | 항목 | 값 |
 |---|---|
 | 데이터 소스 | Quick `ATHENA` 유형, 작업 그룹 `tms-ops`, 전용 역할 `tms-quick-athena` |
-| 테이블 | `tms_ops.collect_daily` · `tms_ops.pipeline_run` · `tms_ops.agent_daily` · `tms_ops.cost_daily` · `tms_ops.sfn_run` (칸은 [data-model.md §8](../data-model.md)) |
+| 테이블 | `tms_ops.collect_daily` · `tms_ops.pipeline_run` · `tms_ops.agent_daily` · `tms_ops.cost_daily` · `tms_ops.sfn_run` · `tms_ops.smoke_live_daily` · `tms_ops.smoke_event` · `tms_ops.smoke_viewers_5m` (칸은 [data-model.md §8](../data-model.md)) |
 | 쓰는 쪽 | 수집 Lambda `tms-ops-collect`만 (현황판 버킷 `ops/*`) |
 | 가져오기 | SPICE, 매일 전체 갱신(수집 Lambda 10:00 KST 뒤, 11:00 KST) |
 
@@ -61,6 +61,9 @@
 | `ops-agent` | `tms_ops.agent_daily` | 에이전트 |
 | `ops-cost` | `tms_ops.cost_daily` | A 플랫폼 |
 | `ops-sfn` | `tms_ops.sfn_run` | A 플랫폼 (R14) |
+| `ops-smoke` | `tms_ops.smoke_live_daily` | B 연기 라이브 (R16) |
+| `ops-smoke-ev` | `tms_ops.smoke_event` | B 연기 라이브 (R16) |
+| `ops-smoke-5m` | `tms_ops.smoke_viewers_5m` | B 연기 라이브 (R16) |
 
 - JSONL 칸 이름·형을 바꾸면 Glue 테이블(Terraform)·데이터셋·이 문서를 같이 고친다.
 
@@ -74,6 +77,7 @@
 | A | 실패 실행 | FAILED·TIMED_OUT·ABORTED 수 | 0 | A |
 | A | 이번 달 비용 | 비용 탐색기, 크레딧 빼기 전 | ≤ $200 (예산 `tms-monthly`) | A |
 | B | 누락률 (수집 책임) | (누락 − 공단 장애 칸) / (기대 − 공단 장애 칸) | ≤ 1% | AGENTS.md B 미션 |
+| B · 연기 라이브 | 송출 효율 | 송출 초 중 그 1분에 시청자가 있던 초 (R16) | (안) ≥ 80% | **B 확정 필요** |
 | C | 계약 검사 통과율 · Silver·ML-ready 성공률 | passed / 검사, succeeded / 만들기 | 100% | C |
 | C | 중복 키 · 계약 위반 | 최대 중복 키, 위반 수 | 0 | C |
 | D | 답변 오류율 · 응답 p95 | 질문 중 오류, 날짜별 p95 중 최대 | (안) ≤ 2% · ≤ 10초 | **D 확정 필요** |

@@ -70,7 +70,16 @@ def test_aggregated_calcs_are_not_reaggregated():
 
 
 def test_sheets_are_in_role_order_a_to_e():
-    assert [s["SheetId"] for s in DEF["Sheets"]] == ["a", "b", "c", "d", "e"]
+    # B는 수집 + 연기 라이브(R16) 두 탭
+    assert [s["SheetId"] for s in DEF["Sheets"]] == ["a", "b", "bs", "c", "d", "e"]
+    assert [s["Name"] for s in DEF["Sheets"]][1:3] == ["B · 수집", "B · 연기 라이브"]
+
+
+def test_smoke_live_tab_has_one_kpi_broadcast_efficiency():
+    bs = next(s for s in DEF["Sheets"] if s["SheetId"] == "bs")
+    kpis = [v["KPIVisual"] for v in bs["Visuals"] if "KPIVisual" in v]
+    assert len(kpis) == 1 and kpis[0]["Title"]["FormatText"]["PlainText"] == "송출 효율"
+    assert build.CALC_EXPR["broadcast_eff"] == "sum({watched_broadcast_s}) / nullIf(sum({broadcast_s}), 0)"
 
 
 def test_no_kpi_conditional_formatting():
@@ -115,3 +124,26 @@ def test_model_filters_split_classification_and_regression():
                 ["CategoryValues"] for g in d["FilterGroups"] if g["FilterGroupId"].endswith("model-group")}
     assert defaults == {"e-clf-model-group": operating[0], "e-reg-model-group": operating[1]}
     assert build.CALC_EXPR["clf_model"].endswith(f"right({{slot}}, 4) = '_clf', '{build.PAST_CLF}', '')")
+
+
+def test_time_axis_charts_go_old_left_to_new_right():
+    # 날짜 축 그래프는 모두 왼쪽(과거) → 오른쪽(최신). Quick 기본(값 크기순)이면 그래프마다 방향이 달랐다
+    n = 0
+    for s in DEF["Sheets"]:
+        for v in s["Visuals"]:
+            kind, body = next(iter(v.items()))
+            if kind not in ("BarChartVisual", "LineChartVisual"):
+                continue
+            cfg = body["ChartConfiguration"]
+            wells = next(iter(cfg["FieldWells"].values()))
+            cat = wells["Category"][0]
+            if "DateDimensionField" in cat:
+                n += 1
+                fid = cat["DateDimensionField"]["FieldId"]
+                assert cfg["SortConfiguration"]["CategorySort"] == [{"FieldSort": {"FieldId": fid, "Direction": "ASC"}}]
+    assert n >= 8
+
+
+def test_every_tab_header_says_where_data_comes_from_and_when():
+    for s in DEF["Sheets"]:
+        assert "<b>데이터·갱신</b>" in s["TextBoxes"][0]["Content"]

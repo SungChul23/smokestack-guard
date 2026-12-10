@@ -324,6 +324,24 @@ description: "팀 운영 현황판 (020) 작업 목록"
 
 ---
 
+## Phase 9: User Story 6 — B가 연기 라이브가 하루 동안 어떻게 돌았는지 본다 (Priority: P2, 2026-12-09 #138)
+
+**Goal**: 현황판에 "B · 연기 라이브" 탭(KPI 송출 효율 하나)을 더하고, CCTV 화면에 지금 시청 수를 보인다(research R16).
+
+**Independent Test**: quickstart §7 — 12-09 하루를 다시 만들어 탭 숫자가 S3 경보 파일 수·IVS `LiveInputTime` 합과 같다(SC-008).
+
+- [X] T056 [P] [US6] spec·research R16·data-model §8 표 3개·contracts §4-1·§5·quickstart §7을 고친다
+- [X] T057 [P] [US6] `services/ops-collect/tests/test_smoke_live.py`: 카메라 순서·채널 ID, 그날(KST) 확정 경보만·그날 전에 고친 파일은 열지 않음·사진 경로 없음, UTC 두 날짜에 걸친 분 세기·그날 뒤 시작한 run 건너뜀, 1분 송출 효율·5분 행·지표 여러 쪽. `tests/test_handler.py`: 세 표가 원천을 날짜마다 한 번만 읽음, 실패가 다른 종류를 막지 않음
+- [X] T058 [US6] `services/ops-collect/smoke_live.py` + `handler.py` 종류 3개(`smoke_live_daily`·`smoke_event`·`smoke_viewers_5m`), 환경 변수 `LIVE_BUCKET`·`SMOKE_CAMERAS_PARAM`. 시험 25개 통과, 12-09를 읽기만 로컬 실행으로 확인(R16)
+- [X] T059 [US6] `infra/stacks/tms-ops-dashboard`: Glue 표 3개(`athena.tf`, `timestamp` 형), 데이터셋 3개(`athena_data_sets.tf`), 수집 Lambda 환경 변수·권한(기록 버킷 `runs/`·`events/` 목록, `events/` 읽기, SSM 설정 1개, `cloudwatch:GetMetricData`), 변수 2개. `fmt`·`validate`
+- [X] T060 [US6] `services/ops-dashboard/definition/build.py`: 데이터셋 3개, 계산 필드(`broadcast_eff` 등), 시트 `bs` "B · 연기 라이브"(KPI 1 · 카메라별 표 · 날짜별 경보 · 날짜별 송출 효율 · 5분 동시 시청 · 경보 목록), 시험(탭 순서, KPI 하나)
+- [ ] T061 [US6] 사람: quickstart §7 ①~⑤ (apply → 12-09 다시 만들기 → 데이터셋 새로 고침 → deploy.py → SC-008 대조)
+- [X] T062 [US6] `services/dashboard-api/app/smoke_live.py` `/status`에 `viewers`(그 카메라 `control/viewers/`의 살아 있는 신호 수, 사람 정보 없음) + 시험. B 파일이라 B 리뷰
+- [ ] T063 [US6] web-v3 CCTV 탭 LIVE 옆 "👁 N" (AI Studio 프롬프트, 별도 저장소)
+- [ ] T064 B에게 송출 효율 목표 (안) ≥ 80% 확정 요청 → build.py 숫자·contracts §5 반영
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies

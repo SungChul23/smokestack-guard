@@ -5,6 +5,7 @@
     - GET  /cameras         카메라 목록 [{id, name}] (설정 순서)
     - 아래는 모두 camera(카메라 ID)를 받음. 목록에 없으면 404 unknown_camera
     - GET  /status          status/latest.json + paused (지금 - at > 30초, 파일 없음·틀림도 true)
+                            + viewers (지금 보는 화면 수, 60초 안 시청 신호 파일 수. A #138)
     - GET  /events?limit=20 지금 run(status의 run_id)의 이벤트, 최신순 + 경보 사진 서명 URL
     - GET  /series?minutes=5 지금 run의 최근 시계열 (그래프용, 마스크 좌표는 shapes=true일 때만)
     - POST /viewer          시청 신호 -> control/viewers/<id>.json (그 카메라 작업자가 읽음)
@@ -35,6 +36,7 @@ TOKEN_TTL_S = 600
 SNAPSHOT_URL_TTL_S = 600
 SNAPSHOT_URL_REUSE_S = 300
 LIST_TTL_S = 2.0
+VIEWER_FRESH_S = 60  # 화면이 30초마다 신호를 보낸다. 한 번 놓쳐도 세도록 60초
 MAX_BODIES = 500
 
 # --------- 설정, S3, SSM ---------
@@ -156,7 +158,8 @@ def _list(bucket: str, prefix: str) -> list[dict]:
     while True:
         kw = {"Bucket": bucket, "Prefix": prefix} | ({"ContinuationToken": token} if token else {})
         page = _s3().list_objects_v2(**kw)
-        out += [{"Key": o["Key"], "ETag": o["ETag"]} for o in page.get("Contents", [])]
+        out += [{"Key": o["Key"], "ETag": o["ETag"], "LastModified": o.get("LastModified")}
+                for o in page.get("Contents", [])]
         token = page.get("NextContinuationToken")
         if not token:
             break
@@ -222,6 +225,14 @@ def with_paused(hb: dict | None, now: float) -> dict:
     return hb | {"paused": now - at > PAUSED_AFTER_S}
 
 
+def live_viewers(objs: list[dict], now: float) -> int:
+    """
+    지금 보는 화면 수: VIEWER_FRESH_S초 안에 고친 시청 신호 파일 수 (탭 하나·카메라 하나가 1)
+    """
+    fresh = [o for o in objs if o.get("LastModified")]
+    return sum(1 for o in fresh if now - o["LastModified"].timestamp() <= VIEWER_FRESH_S)
+
+
 def run_of(hb) -> str | None:
     """
     heartbeat의 run_id. 파일이 없거나 망가지면 None
@@ -260,10 +271,11 @@ def cameras(user: CurrentUser) -> dict:
 
 @router.get("/status")
 def status(user: CurrentUser, camera: str = CameraQuery) -> dict:
-    """작업자 상태. 화면 표시 규칙(streaming-control.md): paused면 "분석 일시 중지" """
+    """작업자 상태 + 지금 보는 화면 수. paused면 "분석 일시 중지"(streaming-control.md)"""
     bucket, prefix = _bucket(camera)
     hb = _read_json(bucket, prefix + "status/latest.json")
-    return {"camera": camera} | with_paused(hb, _now())
+    viewers = live_viewers(_list(bucket, prefix + "control/viewers/"), _now())
+    return {"camera": camera} | with_paused(hb, _now()) | {"viewers": viewers}
 
 
 @router.get("/events")

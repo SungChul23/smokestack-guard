@@ -1,5 +1,5 @@
 # 현황판 요약 읽기: Glue tms_ops + Athena 작업 그룹 + Quick Athena 데이터 소스 (020 research R12, contracts §4-1)
-# 테이블(collect_daily·pipeline_run·agent_daily·cost_daily)은 US3·US4 작업에서 이 파일에 더한다.
+# 테이블: collect_daily·pipeline_run·agent_daily·cost_daily·sfn_run + 연기 라이브 3개(R16).
 
 resource "aws_glue_catalog_database" "ops" {
   name        = "tms_ops"
@@ -106,7 +106,7 @@ resource "aws_quicksight_data_source" "athena" {
   depends_on = [aws_iam_role_policy.quick_athena]
 }
 
-# ── 요약 테이블 4개 (data-model §8) ─────────────────────────────────────────────────────
+# ── 요약 테이블 (data-model §8) ─────────────────────────────────────────────────────
 # 한 줄 JSON(OpenX SerDe), 파티션 dt는 프로젝션으로 계산한다(크롤러·파티션 등록 없음). 날짜는 DATE, 시각은 ISO 문자열.
 locals {
   ops_tables = {
@@ -144,6 +144,29 @@ locals {
       columns = {
         run_date   = "date", state_machine = "string", execution_name = "string", status = "string",
         started_at = "string", stopped_at = "string", duration_s = "double", error = "string"
+      }
+    }
+    smoke_live_daily = {
+      description = "B 연기 라이브 카메라별 하루 (분석한 분·경보 수·송출/시청 초, 송출 효율 재료) R16"
+      columns = {
+        live_date        = "date", camera = "string", camera_name = "string", analysis_minutes = "int", runs = "int",
+        events_confirmed = "int", max_area = "double", broadcast_s = "double", watched_broadcast_s = "double",
+        delivered_s      = "double", peak_views = "int"
+      }
+    }
+    smoke_event = {
+      description = "B 연기 라이브 경보 (그날 KST 확정, 경보마다 한 줄, 사진 경로 없음) R16"
+      columns = {
+        event_date      = "date", camera = "string", event_id = "string", run_id = "string", state = "string",
+        start_at        = "timestamp", confirmed_at = "timestamp", end_at = "timestamp", duration_s = "double",
+        area_at_confirm = "double", max_area = "double", mean_area = "double", ended_by = "string", has_snapshot = "int"
+      }
+    }
+    smoke_viewers_5m = {
+      description = "B 연기 라이브 5분 칸 (IVS 동시 시청 최대·평균, 송출·시청 초, 사람별 기록 없음) R16"
+      columns = {
+        view_date = "date", camera = "string", bucket_at = "timestamp", views_max = "int", views_avg = "double",
+        input_s   = "double", delivered_s = "double"
       }
     }
   }

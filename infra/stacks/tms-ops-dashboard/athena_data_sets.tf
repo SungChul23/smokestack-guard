@@ -1,9 +1,9 @@
-# Quick 데이터셋: Athena 요약 테이블 4개 (수집·계약·에이전트·비용 탭, contracts/ops-datasets.md §4-1)
+# Quick 데이터셋: Athena 요약 테이블 (수집·계약·에이전트·비용·연기 라이브 탭, contracts/ops-datasets.md §4-1)
 # 수집 Lambda가 매일 10:00 KST에 쓰므로 SPICE로 매일 11:00 KST 전체 갱신한다(작아서 전체로 충분).
 
 locals {
   quick_type = {
-    date = "DATETIME", string = "STRING", int = "INTEGER", bigint = "INTEGER", double = "DECIMAL"
+    date = "DATETIME", timestamp = "DATETIME", string = "STRING", int = "INTEGER", bigint = "INTEGER", double = "DECIMAL"
   }
   athena_data_sets = {
     "ops-collect"  = "collect_daily"
@@ -11,6 +11,9 @@ locals {
     "ops-agent"    = "agent_daily"
     "ops-cost"     = "cost_daily"
     "ops-sfn"      = "sfn_run"
+    "ops-smoke"    = "smoke_live_daily"
+    "ops-smoke-ev" = "smoke_event"
+    "ops-smoke-5m" = "smoke_viewers_5m"
   }
 }
 
