@@ -17,7 +17,7 @@ from tests.test_report_items import seven  # noqa: F401 HCl·먼지가 있는 �
 SYSTEM_MAX = 500
 DESC_MIN, DESC_MAX = 200, 750
 TOOLS_COUNT = 8
-FIXED_MAX = 10300  # 시스템 + 도구 정의 글자 수
+FIXED_MAX = 10600  # 시스템 + 도구 정의 글자 수
 
 
 def test_what_the_model_sees_is_detailed_but_bounded():
@@ -200,7 +200,7 @@ def test_text_without_any_result_is_checked_too(pgdb, loop_on):
 def test_status_covers_every_measured_item_with_its_unit(pgdb, seven):  # noqa: F811
     r = call(pgdb, "now_status", {"scope": "site_named", "name": "가나에너지"})
     got = {(x["subject"][-1], x["item"]): (x["value"], x["unit"], x["grade"]) for x in r.rows}
-    assert got[("2", "NOx")] == (46.0, "ppm", "위험") and got[("2", "먼지(TSP)")] == (10.0, "mg/Sm³", "정상") and got[("1", "HCl")] == (3.0, "ppm", "정상")
+    assert got[("2", "NOx")] == (46.0, "ppm", "위험") and got[("2", "TSP")] == (10.0, "mg/Sm³", "정상") and got[("1", "HCl")] == (3.0, "ppm", "정상")
     r = call(pgdb, "now_status", {"scope": "site_named", "name": "사아정유"})  # 자료가 하나도 없는 곳을 정상이라 하지 않는다
     assert r.status == "empty" and "자료가 없는 굴뚝" in r.notices[0]
 
@@ -219,7 +219,7 @@ def test_query_without_an_item_sees_all_seven(pgdb, seven):  # noqa: F811
     r = ask_data(pgdb, metric="latest_ratio", item="dust")
     assert r.rows[0]["conc"] == "10 mg/Sm³" and r.rows[0]["v"] == 50.0
     r = ask_data(pgdb, metric="latest_value", target="가나에너지 2번 굴뚝")
-    assert {x["g1"]: x["unit"] for x in r.rows} == {"NOx": "ppm", "SOx": "ppm", "먼지(TSP)": "mg/Sm³"}
+    assert {x["g1"]: x["unit"] for x in r.rows} == {"NOx": "ppm", "SOx": "ppm", "TSP": "mg/Sm³"}
 
 
 def test_stage_filter_counts_and_missing(pgdb):
@@ -552,6 +552,19 @@ def test_fines_are_a_law_search():
     law, guide = loop_tools._BY_NAME["doc_search_law"][1], loop_tools._BY_NAME["service_guide"][1]
     assert "벌금" in law and "벌금·처분·의무는 doc_search_law" in guide
     assert "물어 주시면" not in TERMS["exceed_vs_violation"] and "doc_search_law" in loop_agent.BACKGROUND["explain"]
+
+
+def test_guide_covers_items_screen_and_cctv():
+    """12-10 운영: 'TSP가 무슨 약자야?'에 '용어 설명을 드리지 않는다', 'CCTV 어디 있어?'에 '볼 수 없다'고 답했다."""
+    from app.glossary import TERMS
+    from app.tools.core import ALL_ITEMS, ITEM_LABEL
+
+    topics = loop_tools._BY_NAME["service_guide"][2]["topic"]
+    for t in loop_tools.GUIDE:
+        assert f"{t}=" in topics["description"] and t in TERMS, t
+    assert all(ITEM_LABEL[i] in TERMS["items"] for i in ALL_ITEMS) and "TSP는 먼지" in TERMS["items"]
+    assert "국내 굴뚝 영상이 아니며" in TERMS["cctv"] and "수증기" in TERMS["cctv"]  # 영상은 K-TMS 굴뚝과 잇지 않는다
+    assert "모키" in loop_agent.SYSTEM
 
 
 @pytest.mark.parametrize("said,name", [("서울시", "서울특별시"), ("부산시", "부산광역시"), ("세종시", "세종특별자치시"), ("전북", "전라북도"), ("전북특별자치도", "전라북도"),

@@ -16,7 +16,8 @@ SLOT = timedelta(minutes=30)
 ITEMS = ("nox", "sox")  # 조회 도구·AI 판정이 보는 물질(AI 예측은 이 2종뿐). 다른 도구를 7종으로 넓힐 때 ALL_ITEMS로 옮긴다
 # 관측 DB에 있는 물질 7종(12-09 확인: obs.measurement_30m CHECK, A 적재·백필). 리포트는 7종을 계산하고 표시는 2종을 고른다
 ALL_ITEMS = ("nox", "sox", "tsp", "hcl", "co", "nh3", "hf")
-ITEM_LABEL = {"nox": "NOx", "sox": "SOx", "tsp": "먼지(TSP)", "hcl": "HCl", "co": "CO", "nh3": "NH3", "hf": "HF"}
+# 먼지는 TSP로 부른다(12-10 사용자). 사용자가 쓴 '먼지'는 그대로 알아듣고, 법령 쪽은 법령의 말(먼지)을 쓴다
+ITEM_LABEL = {"nox": "NOx", "sox": "SOx", "tsp": "TSP", "hcl": "HCl", "co": "CO", "nh3": "NH3", "hf": "HF"}
 ITEM_UNIT = {"tsp": "mg/Sm³"}  # 먼지만 다르다(허용기준 3.5~52, 12-09 조회). 나머지는 ppm
 
 
@@ -25,7 +26,7 @@ def unit_of(item: str) -> str:
 
 
 def unit_of_label(label: str | None) -> str:
-    """결과의 물질 이름('먼지(TSP)') → 단위. 문장을 만드는 쪽(render)은 코드가 아니라 이름을 갖고 있다."""
+    """결과의 물질 이름('TSP') → 단위. 문장을 만드는 쪽(render)은 코드가 아니라 이름을 갖고 있다."""
     return next((unit_of(k) for k, v in ITEM_LABEL.items() if v == label), "ppm")
 
 

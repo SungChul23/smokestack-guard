@@ -45,7 +45,7 @@ ORDER = ["times", "total", "longest"]
 BY = ["stack", "site", "sido", "sigungu", "day", "hour_of_day", "time"]
 _TIME_BY = ("time", "day", "hour_of_day")
 COMPARE = ["yesterday_same_time", "yesterday", "last_week", "last_month"]
-GUIDE = ["how_to", "stages", "ratio", "now_lag", "hold", "near", "status_codes", "exceed_vs_violation", "ai_prediction", "prediction_limits", "tms"]
+GUIDE = ["how_to", "stages", "ratio", "now_lag", "hold", "near", "status_codes", "exceed_vs_violation", "ai_prediction", "prediction_limits", "tms", "items", "screen", "cctv"]
 NO_LOOKUP = ["need_target", "unclear", "greeting", "out_of_scope", "about_previous"]
 
 
@@ -60,7 +60,7 @@ _NAMES = _s("이름에 이 말이 든 사업장 전부('하나 계열 전부', '
 _TARGET2 = _s("사업장·굴뚝 이름.")
 _REGION2 = _s("시·도나 시·군·구 이름.")
 _FAV = {"type": "boolean", "description": "'내 즐겨찾기'를 말했을 때만."}
-_ITEM = _s("측정 물질. dust는 먼지. 말하지 않으면 비운다(모두 본다).", ITEMS)
+_ITEM = _s("측정 물질. dust는 TSP(먼지). 말하지 않으면 비운다(모두 본다).", ITEMS)
 _ITEM2_ALL = _s("측정 물질.", ITEMS)
 _ITEM2 = _s("예측 물질. 비우면 둘 다.", ["nox", "sox"])
 _PERIOD = _s("기간. latest=가장 최근 30분 칸('지금'), week='일주일'·'최근 7일'(어제까지 7일), last_week='지난주'(월~일), month=이번 달. "
@@ -130,12 +130,12 @@ TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
                     "description": "상황. exceed=넘으면 받는 명령, exceed_judge=몇 번·몇 시간 넘어야 처분인가, charge=초과율별 부과금·벌금."},
       "ratio_pct": {"type": "number", "description": "부과금을 물은 값의 기준 대비 %."}}, ["question"]),
     ("service_guide",
-     "이 서비스의 사용법과, 쓰는 말·기준의 정확한 뜻을 돌려준다. 단계 기준, 자료 지연, 상태 코드, AI 예측의 한계를 다룬다. "
+     "이 서비스의 사용법과, 쓰는 말·기준의 정확한 뜻을 돌려준다. 단계 기준, 자료 지연, 상태 코드, AI 예측의 한계, 측정 물질, 화면, CCTV를 다룬다. "
      "'뭘 물어볼 수 있어?', '경고는 몇 %부터야?', '왜 자료가 늦어?', '미수신이 뭐야?'에 쓴다. 기억으로 답하지 않는다. "
      "벌금·처분·의무는 doc_search_law를, 어떤 굴뚝이 지금 그 단계인지는 data_query를 쓴다. "
      '예: {"topic":"stages"}',
-     {"topic": _s("how_to=할 수 있는 일, stages=주의·경고·위험·초과 기준, ratio=기준 대비 %, now_lag='지금'과 자료 지연, hold=판단 보류·값 없음, near=근접, status_codes=점검·미수신 등 상태 코드, "
-                  "exceed_vs_violation='초과'라는 말의 뜻, ai_prediction=AI 사전 예측의 뜻, prediction_limits=예측을 믿어도 되는지, tms=굴뚝 TMS란.", GUIDE)}, ["topic"]),
+     {"topic": _s("how_to=할 수 있는 일, stages=주의·경고·위험·초과 기준, ratio=기준 대비 %·30분 평균, now_lag='지금'과 자료 지연, hold=판단 보류·값 없음, near=근접, status_codes=점검·미수신 등 상태 코드, "
+                  "exceed_vs_violation='초과'라는 말의 뜻, ai_prediction=AI 사전 예측의 뜻, prediction_limits=예측을 믿어도 되는지, tms=굴뚝 TMS란, items=측정 물질의 뜻·약자·생기는 까닭, screen=화면 메뉴·버튼·튜토리얼·대화 기록, cctv=CCTV·굴뚝 연기(흰 연기).", GUIDE)}, ["topic"]),
     ("make_report",
      "기간 운영 요약 리포트를 만든다. 수신률, 초과, 최고값, 빈 구간을 한 번에 정리하고 PDF와 CSV로 받는다. "
      "'리포트 만들어줘', '보고서 알려줘'처럼 문서를 달라고 할 때 쓴다. 기간을 말하지 않아도 되묻지 않고 비워서 부른다(어제). 숫자 하나나 목록만 물으면 data_query를 쓴다. "
@@ -151,7 +151,7 @@ TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
      "측정값·법령·용어를 물으면 쓰지 않는다. "
      "앞 대화에 없는 숫자나 사실을 message에 쓰지 않는다. "
      '예: {"reason":"greeting","message":"안녕하세요. 어떤 굴뚝이 궁금하십니까?"}',
-     {"reason": _s("need_target=가리킨 굴뚝·사업장의 이름을 모름, unclear=뜻을 알 수 없음, greeting=인사·감사뿐, out_of_scope=볼 수 없거나 조회·안내가 아닌 부탁(배출량·합계·영상, 값·기록 바꾸기), about_previous=앞 답에 대한 말.", NO_LOOKUP),
+     {"reason": _s("need_target=가리킨 굴뚝·사업장의 이름을 모름, unclear=뜻을 알 수 없음, greeting=인사·감사뿐, out_of_scope=볼 수 없거나 조회·안내가 아닌 부탁(배출량·합계, 값·기록 바꾸기), about_previous=앞 답에 대한 말.", NO_LOOKUP),
       "message": _s("사용자에게 보일 한국어 답. need_target이면 비운다.")}, ["reason"]),
 ]
 _BY_NAME = {t[0]: t for t in TOOLS}
