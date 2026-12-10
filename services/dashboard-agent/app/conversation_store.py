@@ -125,6 +125,7 @@ def summarize_answer(out: dict, route: str = "ask", chosen: dict | None = None) 
         "form": {"card": form.get("card"), "missing": form.get("missing"), "known": {k: mask_pii(v) if isinstance(v, str) else v for k, v in (form.get("args") or {}).items()}} if form else None,
         "pick": {"options": pick.get("options"), "chosen": None} if pick else ({"options": None, "chosen": chosen} if chosen else None),
         "next": {"card": (nxt.get("plan") or {}).get("card"), "title": nxt.get("title")} if isinstance(nxt, dict) else None,
+        "waiting": out.get("waiting"),  # 폼·후보를 채우면 이어 답할 처음 질문(app/form_chain.py)
         "used_selection": out.get("used_selection"),
         "orch": out.get("orch"),  # 오케스트레이션(spec 326): 분야·분류 방식·넘기기
         # 사실 묶음(12-08 G): 답한 값·시각·코드가 정한 표시. 다음 턴 모델이 '아까 그 값'·'몇 시 기준'·'왜 틀렸어'를 실제 숫자로 본다(문장은 남기지 않는다)
@@ -150,13 +151,15 @@ def _shown(res: dict | None, n: int = SHOWN_MAX) -> list[dict]:
 def _result_text(ev: dict) -> str:
     """답 근거 → 직전 대화의 '결과' 글(모델이 본다). 폼·후보 턴도 무엇을 물었는지 한 줄로(빈 줄을 만들지 않는다).
     12-08 G: 사실 묶음이 있으면 그것(값·시각·표시). 없는 예전 기록은 제목·보여 준 대상으로."""
+    answered = (ev.get("facts") or []) if ev.get("waiting") else []  # 폼·후보로 물으면서 함께 물은 나머지를 먼저 답한 턴: 그 사실도
     if ev.get("form"):
         f = ev["form"]
         known = ", ".join(f"{k}={v}" for k, v in (f.get("known") or {}).items())
-        return f"(폼으로 물음: {f.get('card')}, 빈 칸 {', '.join(map(str, f.get('missing') or [])) or '-'}{', 말한 값 ' + known if known else ''})"
+        asked = f"(폼으로 물음: {f.get('card')}, 빈 칸 {', '.join(map(str, f.get('missing') or [])) or '-'}{', 말한 값 ' + known if known else ''})"
+        return "\n    ".join([asked, *answered])
     pick = ev.get("pick") or {}
     if pick.get("options") and not pick.get("chosen"):
-        return "(두 후보 중 고르게 함: " + " / ".join(str(o.get("label")) for o in pick["options"]) + ")"
+        return "\n    ".join(["(두 후보 중 고르게 함: " + " / ".join(str(o.get("label")) for o in pick["options"]) + ")", *answered])
     if ev.get("facts"):
         lines = [f"사용자가 고른 대상: {pick['chosen'].get('label')}"] if pick.get("chosen") else []
         lines += ev["facts"]
@@ -252,6 +255,18 @@ def load_context(conn: Any, conversation_id: str, state: dict, today: Any = None
             pairs.setdefault("".join(str(t["label"]).split()), str(t["id"]))
     prev = (str(last["id"]), last["label"]) if last.get("id") and last.get("label") else None  # 굴뚝('사업장:번호')·사업장(id) 모두
     return history, lines, prev, pairs
+
+
+def last_waiting(conn: Any, conversation_id: str, sub: str) -> dict | None:
+    """그 대화의 마지막 답이 폼·후보를 내고 기다리는 질문(app/form_chain.py). 본인 대화가 아니거나 없으면 None."""
+    try:
+        got = _rows(conn, "SELECT m.evidence->'waiting' AS w FROM app.message m JOIN app.conversation c USING (conversation_id) "
+                    "WHERE c.conversation_id = %s AND c.user_sub = %s AND m.role = 'assistant' ORDER BY m.seq DESC LIMIT 1", [conversation_id, sub])
+        _commit(conn)
+        return got[0]["w"] if got else None
+    except Exception:  # noqa: BLE001
+        _rollback(conn)
+        return None
 
 
 # ── 상태 갱신 ─────────────────────────────────────────────────

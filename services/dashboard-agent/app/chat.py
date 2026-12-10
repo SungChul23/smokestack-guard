@@ -472,7 +472,7 @@ def ask(inp: AskInput, **kw: Any) -> dict[str, Any]:
 
 
 def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, favorites: list[str], guardrail: Guardrail | None = None, docs: DocSearch | None = None, model_id: str = MODEL_ID,
-         load: Callable[[], dict[str, Any]] | None = None) -> dict[str, Any]:
+         load: Callable[[], dict[str, Any]] | None = None, filled: Any = None) -> dict[str, Any]:
     """load: 가드를 통과한 뒤 부르는 맥락 읽기(서버 기록). AskInput의 history·memory·prev_target·shown_targets·prev_domain을 돌려준다."""
     t0 = time.perf_counter()
     tr = Trace()
@@ -480,6 +480,11 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
 
     # ── 입력 ────────────────────────────────────────────────
     from app import loop_agent
+
+    if filled is not None:  # 폼을 채워 처음 질문을 이어 답한다(app/form_chain.py). 질문은 처음 물을 때 입력 검사를 통과했다
+        tr.add("card", "폼 이어 답하기", f"채운 대상: {filled.name or '-'}")
+        return loop_agent.run(g_text=inp.message, inp=inp, out=out, tr=tr, led=led, db=db, bedrock=bedrock, now=now, favorites=favorites,
+                              docs=docs, guardrail=guardrail, model_id=model_id, t0=t0, filled=filled)
 
     # 반복형 에이전트에는 쓰는 도구가 없다: '조건을 바꿔서 다시 조회해줘'를 막던 tamper 규칙은 보지 않고 모델이 못 한다고 답한다(12-10)
     g = check_input(inp.message, skip=frozenset({"tamper"}) if loop_agent.enabled() else frozenset())

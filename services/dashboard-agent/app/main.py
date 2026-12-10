@@ -177,7 +177,8 @@ def catalog_version(user: CurrentUser) -> dict:
 
 @app.post("/agent/card")
 def run_card(req: CardRequest, user: CurrentUser, conn: Annotated[object, Depends(get_conn)], docs: Annotated[object, Depends(get_docs)]) -> dict:
-    """카드 계획 실행. 검사·엔진 선택은 app/tools/card_runner.py, 카드 정의는 app/catalog/cards.json."""
+    """카드 계획 실행. 검사·엔진 선택은 app/tools/card_runner.py, 카드 정의는 app/catalog/cards.json.
+    에이전트가 낸 폼·후보를 채운 것이고 기다리는 질문이 있으면 처음 질문의 남은 부분까지 모델이 이어 답한다(_go_on, app/form_chain.py)."""
     from app.activity_log import emit
     from app.guardrail import get_guardrail
     from app.tools.card_runner import follow_up
@@ -219,8 +220,56 @@ def run_card(req: CardRequest, user: CurrentUser, conn: Annotated[object, Depend
         "plan_key": prep.key or None,  # 화면이 seen에 모은다
         "next": nxt,  # 꼬리물기 카드 1장: {title, reason, plan, key} 또는 null
     }
-    _record_card_turn(conn, user, req, prep, out, int((time.perf_counter() - t0) * 1000))
+    more = _go_on(conn, user, req, result, prep, out, docs)
+    _record_card_turn(conn, user, req, prep, out, int((time.perf_counter() - t0) * 1000), more)
     return out
+
+
+def _go_on(conn, user: dict, req: CardRequest, result, prep, out: dict, docs) -> dict | None:  # noqa: ANN001
+    """폼 체이닝(12-10): 채운 결과로 처음 질문의 남은 부분을 이어 답해 out의 글·결과를 바꾼다. 돌려주는 것은 대화 기록에 쓸 답 전체.
+    기다리는 질문이 없거나(처음부터 카드로 물음) 모델을 못 부르면 카드 답 그대로다."""
+    from app import form_chain, loop_agent, ratelimit, targets
+    from app.chat import AskInput, ask
+    from app.conversation_store import last_waiting, load_context, open_conversation, store_enabled
+    from app.guardrail import get_guardrail
+    from app.tools.core import PsycopgDb
+
+    sub = user.get("sub")
+    stored = store_enabled(sub)
+    if not loop_agent.enabled():
+        return None
+    w = (last_waiting(conn, req.conversation_id, sub) if req.conversation_id else None) if stored else form_chain.take_local(sub)
+    if not w or req.source not in form_chain.SOURCES:
+        return None
+    if result.status == "needs_input":  # 채운 이름이 여러 곳: 고른 뒤에 이어 답한다
+        w = {**w, "turns": int(w.get("turns") or 0) + 1}
+        if not stored:
+            form_chain.keep_local(sub, w, w.get("history"))
+        return {"waiting": {k: v for k, v in w.items() if k != "history"}}
+    if result.status not in ("ok", "empty"):
+        return None
+    limited = ratelimit.check(sub, conn, _now_kst(), use_db=stored)
+    if limited:
+        out["text"] += f"\n\n{limited}"
+        return None
+    db = PsycopgDb(conn)
+    args = dict(prep.args)
+    target = str(args.get("target") or "")
+    name = (targets.name_of(db, target) if target else None) or str(args.get("name") or args.get("region") or "")[:60]
+    history = w.get("history") or []
+    if stored:
+        opened = open_conversation(conn, sub, req.conversation_id)
+        got = load_context(conn, opened[0], opened[1], _now_kst().date()) if opened else None
+        history = got[0][: -int(w.get("turns") or 1)] if got else []  # 처음 질문부터의 턴은 빼고 그 앞 대화만(처음 질문은 이번 질문으로 들어간다)
+    inp = AskInput(message=w["q"], history=history, sub=sub, username=user.get("username"), prev_target=(target, name) if target and name else None)
+    filled = form_chain.Filled(result=result, name=name, said=str(w.get("said") or ""), plan={"tool": prep.tool, "args": args})
+    more = ask(inp, db=db, bedrock=_bedrock_now(), now=_now_kst(), favorites=_favorites(db, user), guardrail=get_guardrail(), docs=docs, model_id=_model_id(), filled=filled)
+    more["waiting"] = form_chain.waiting(w["q"], more, w)  # 빠진 요소가 또 있으면 다음 폼
+    more.pop("answered", None)
+    if not stored:
+        form_chain.keep_local(sub, more["waiting"], history)
+    out.update(text=more["text"], results=more["results"], form=more.get("form"), pick=more.get("pick"), trace=more["trace"], status=more["status"], next=None)
+    return more
 
 
 def _want_of(card: str | None) -> str | None:
@@ -230,7 +279,12 @@ def _want_of(card: str | None) -> str | None:
     return h.want if h else None
 
 
-def _record_card_turn(conn, user: dict, req: CardRequest, prep, out: dict, ms: int) -> None:  # noqa: ANN001
+def _bedrock_now():
+    """이어 답할 때만 모델 클라이언트를 만든다(카드는 대부분 모델을 안 쓴다). 시험이 get_bedrock을 덮어쓰면 그것을 쓴다."""
+    return app.dependency_overrides.get(get_bedrock, get_bedrock)()
+
+
+def _record_card_turn(conn, user: dict, req: CardRequest, prep, out: dict, ms: int, more: dict | None = None) -> None:  # noqa: ANN001
     """카드로 실행한 턴도 대화 기록에 남긴다(spec 323 FR-003). 저장이 꺼졌거나 실패해도 답은 그대로."""
     from app.conversation_store import (
         open_conversation,
@@ -252,9 +306,16 @@ def _record_card_turn(conn, user: dict, req: CardRequest, prep, out: dict, ms: i
     chosen = {"id": args.get("target"), "label": req.summary} if req.source == "pick" else None
     ev = summarize_answer({"result": out["result"], "plan": {"card": prep.tool or prep.card, "args": args}, "next": out.get("next"),
                            "plans": [{"tool": prep.tool, "args": dict(prep.args)}] if prep.engine == "db" else []}, route="card", chosen=chosen)
+    usage, rid, route = _card_usage(out["result"]), uuid.uuid4().hex[:12], "card"
+    if more and "_ledger" in more:  # 폼 체이닝: 이어 답한 결과 전부와 모델 사용. 호출 상한이 세도록 질의 기록은 ask로
+        led = more.pop("_ledger")
+        ev = summarize_answer(more, route="card", chosen=chosen)
+        usage, rid, route = {"tokens": led["tokens"], "interpretation": led["calls"]}, led["request_id"], "ask"
+    elif more:
+        ev["waiting"] = more["waiting"]
     write_turn(conn, cid, sub, state, question=(req.summary or prep.card or "")[:500], selected=args.get("target"), source=req.source or "card",
                answer_text=out.get("text") or "", evidence=ev, status=out["result"].get("status") or "ok", want=_want_of(prep.tool or prep.card),
-               request_id=uuid.uuid4().hex[:12], route="card", latency_ms={"total": ms}, **_card_usage(out["result"]))
+               request_id=rid, route=route, latency_ms={"total": ms}, **usage)
     out["conversation_id"] = cid
 
 
@@ -443,7 +504,13 @@ def ask_agent(req: AskRequest, user: CurrentUser, conn: Annotated[object, Depend
                    selection_changed=req.context.selectionChanged, prev_domain=(opened[1] or {}).get("last_domain") if opened else None)
     out = ask(inp, db=db, bedrock=bedrock, now=_now_kst(), favorites=favorites, guardrail=get_guardrail(), docs=get_docsearch(), load=load, model_id="local-bridge" if os.environ.get("AGENT_LOCAL_BRIDGE_DIR") else (os.environ.get("AGENT_MODEL_ID") or "global.anthropic.claude-haiku-4-5-20251001-v1:0"))
     ledger = out.pop("_ledger", {}) or {}
+    from app import form_chain, loop_agent
     from app.chat import is_abuse
+
+    if loop_agent.enabled():  # 폼·후보를 냈으면 채운 뒤 이어 답할 질문을 남긴다(다른 것을 물으면 앞의 것은 버린다)
+        out["waiting"] = form_chain.waiting(req.message, out)
+        if not store_enabled(sub):
+            form_chain.keep_local(sub, out["waiting"], history)
 
     if is_abuse(out):  # 욕설로 막히거나 거절됨: 10분 안에 2번이면 1분 멈춤(12-07, Bedrock 낭비 줄이기)
         ratelimit.note_abuse(sub)
@@ -458,6 +525,8 @@ def ask_agent(req: AskRequest, user: CurrentUser, conn: Annotated[object, Depend
         note += " · 저장 " + ("완료" if ok else "실패(답은 그대로)")
     if note:
         out.setdefault("trace", {"steps": []})["steps"].append({"kind": "code", "stage": "대화 기록", "detail": note})
+    for k in ("waiting", "answered"):  # 서버만 쓴다
+        out.pop(k, None)
     return out
 
 

@@ -3,6 +3,7 @@
 모델이 보는 것은 SYSTEM과 도구 정의(app/loop_tools.py)가 전부다. 길이는 tests/test_loop_agent.py가 묶는다.
 틀린 답은 여기 문장을 늘려 고치지 않는다. 도구 이름·칸·돌려주는 결과를 고친다.
 조회는 기존 함수(chat._run_tool)를 그대로 쓴다. 답의 숫자는 도구 결과와 값으로 대조하고(unsupported), 어긋나면 이유를 주고 한 번 다시 쓰게 한 뒤, 그래도 어긋나면 코드 문장으로 답한다.
+빠진 요소가 있으면 폼·후보로 묻고, 같이 물은 나머지는 먼저 답한다. 채운 뒤에는 처음 질문으로 이어 돈다(filled, app/form_chain.py).
 첫 호출은 도구를 꼭 고르게 한다(toolChoice any, 12-10): 조회하지 않고 답하거나 되묻던 것을 막는다. 조회가 필요 없는 말은 no_lookup으로 한 번에 끝낸다.
 """
 
@@ -44,6 +45,10 @@ BACKGROUND = {**dict.fromkeys(("now_status", "data", "surge", "period_report", "
 # 결과 첫 줄: 무엇을 본 결과인지. 예측하지 않는 것을 '없다'로 읽지 않게(12-10)
 LEAD = {"forecast": "예측한 것: 60분 안에 기준의 90%(위험)에 들어설지. 주의·경고에 들어설지는 예측하지 않으므로 그런 곳이 있는지 없는지 알 수 없다. '판정 때 비율'은 실측이다.\n"}
 LEAD["decision_status"] = LEAD["forecast"]
+
+
+# 폼·후보로 묻는 부분의 도구 결과(모델이 보는 글). 이 부분은 화면이 묻는다
+ASKING = "이 부분은 대상이 정해지지 않아 화면이 사용자에게 묻고 있다. 이 부분은 답하거나 되묻지 않는다. 함께 물은 나머지만 답한다."
 
 
 def enabled() -> bool:
@@ -182,8 +187,34 @@ def _untold(inp: dict[str, Any], facts: str) -> list[str]:
     return bad if inp.get("reason") == "about_previous" else [t for t in bad if not (t.isdigit() and len(t) == 1)]
 
 
-def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: Any, bedrock: Any, now: Any, favorites: list[str],
-        docs: Any, guardrail: Any, model_id: str, t0: float) -> dict[str, Any]:
+def _filled_text(f: Any, body: str) -> str:
+    """폼을 채운 뒤 이어 답할 때 처음 질문 뒤에 붙이는 사실."""
+    lines = [f"[처음 질문에서 이미 답한 것] {f.said}"] if f.said else []
+    if f.name:
+        lines.append(f"[사용자가 이어서 정한 대상] {f.name}")
+    return "\n".join([*lines, f"[그 대상·조건으로 조회한 결과] {body}",
+                      "처음 질문에서 아직 답하지 않은 것을 모두 답한다. 결과가 모자라면 정한 대상으로 도구를 더 부른다. 이미 답한 것은 되풀이하지 않는다."])
+
+
+def _call_text(x: dict[str, Any]) -> str:
+    """흐름 표시: 어떤 도구를 어떤 조건으로 불렀나."""
+    return f"{x['name']}(" + ", ".join(f"{k}={'·'.join(map(str, v)) if isinstance(v, list) else v}" for k, v in (x.get("input") or {}).items()) + ")"
+
+
+def run(**kw: Any) -> dict[str, Any]:
+    """답 글 뒤에, 폼·후보로 물을 것이 있으면 그 말을 붙인다. answered: 묻는 말을 뺀, 이미 답한 글."""
+    out = _run(**kw)
+    ask = out.get("form") or out.get("pick")
+    if not ask:
+        return out
+    if out["status"] == "blocked":
+        return {**out, "form": None, "pick": None}
+    out["answered"] = out["text"]
+    return {**out, "status": "form" if out.get("form") else "needs_input", "text": "\n\n".join(x for x in (out["text"], ask["message"]) if x)}
+
+
+def _run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: Any, bedrock: Any, now: Any, favorites: list[str],
+        docs: Any, guardrail: Any, model_id: str, t0: float, filled: Any = None) -> dict[str, Any]:
     from app import targets
     from app.chat import (
         CANNOT_TEXT,
@@ -215,7 +246,25 @@ def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: An
     past_text = [c["text"] for m in past for c in m["content"] if "text" in c]
     facts: list[str] = [when, g_text, SYSTEM, *past_text[-6:]]  # 최근 세 턴의 값은 '아까보다'처럼 다시 말할 수 있다
     errors: list[str] = []  # 조회하지 못한 이유(마지막까지 결과가 없으면 이것이 답이다)
-    answer, n_tools, stop, said_without, rewritten = "", 0, False, False, False
+    answer, n_tools, said_without, rewritten = "", 0, False, False
+
+    def take(res: Any, said: str, plan: dict[str, Any] | None) -> str:
+        """결과 하나를 화면(out)·대조(facts)에 넣고 모델이 볼 글을 돌려준다."""
+        if len(res.rows or []) > SHOW_ROWS:  # 화면과 모델이 같은 행을 본다
+            res.summary = {**(res.summary or {}), "n_rows_total": (res.summary or {}).get("n_rows_total") or len(res.rows)}
+            res.notices.append(f"전체 {res.summary['n_rows_total']}행 중 앞 {SHOW_ROWS}행만 보입니다.")
+            res.rows = res.rows[:SHOW_ROWS]
+        done.append(res)
+        out["results"].append(res.to_dict())
+        out.setdefault("plans", []).append(plan)
+        facts.append(_for_model(res, said))
+        return facts[-1]
+
+    if filled is not None:  # 폼을 채운 뒤: 처음 질문 + 채운 결과로 시작한다
+        out["plan"] = {"card": filled.plan["tool"], "args": filled.plan["args"]}
+        more = _filled_text(filled, take(filled.result, render(filled.result), filled.plan))
+        facts.append(more)
+        messages[-1] = {"role": "user", "content": [{"text": f"{when}\n{g_text}\n\n{more}"}]}
     for turn in range(MAX_TURNS):
         if turn and time.perf_counter() - t0 > time_budget_s():
             tr.add("code", "시간 상한", "모델을 더 부르지 않음")
@@ -224,12 +273,12 @@ def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: An
         t1 = time.perf_counter()
         try:
             try:
-                resp = _converse(bedrock, model_id, SYSTEM, messages, tools, must_use_tool=turn == 0)
+                resp = _converse(bedrock, model_id, SYSTEM, messages, tools, must_use_tool=turn == 0 and filled is None)
             except Exception as e:  # noqa: BLE001 대화 캐시 지점이 거부되면 빼고 한 번 더
                 if "cache" not in str(e).lower():
                     raise
                 messages = [{**m, "content": [c for c in m["content"] if "cachePoint" not in c]} for m in messages]
-                resp = _converse(bedrock, model_id, SYSTEM, messages, tools, must_use_tool=turn == 0)
+                resp = _converse(bedrock, model_id, SYSTEM, messages, tools, must_use_tool=turn == 0 and filled is None)
         except Exception as e:  # noqa: BLE001
             out["model_down"] = type(e).__name__
             tr.add("bedrock", f"모델 {turn + 1}", f"실패({type(e).__name__})")
@@ -241,7 +290,7 @@ def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: An
         parts = resp["output"]["message"]["content"]
         text = " ".join(p["text"] for p in parts if "text" in p).strip()
         uses = [p["toolUse"] for p in parts if "toolUse" in p]
-        shown = "; ".join(f"{x['name']}({json.dumps(x.get('input') or {}, ensure_ascii=False)})" for x in uses) or "답 글"
+        shown = "; ".join(_call_text(x) for x in uses) or "답 글"
         led.calls.append({"n": turn + 1, "purpose": "loop", "tools": [{"tool": x["name"], "args": x.get("input") or {}} for x in uses], "text": _cut(mask_pii(text), 300),
                           "usage": {"in": int(u.get("inputTokens", 0)), "cache_read": int(u.get("cacheReadInputTokens", 0)), "cache_write": int(u.get("cacheWriteInputTokens", 0)),
                                     "out": int(u.get("outputTokens", 0))}})
@@ -281,15 +330,16 @@ def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: An
             n_tools += 1
             bodies, failed = [], 0
             for tool, args in calls:
+                asked = out.get("form"), out.get("pick")  # 화면은 한 번에 하나만 묻는다: 먼저 나온 것을 남기고, 다음 것은 채운 뒤에 묻는다
                 res = _run_tool(tool, args, inp, ctx, tr, out, docs=docs, guardrail=guardrail, question=g_text)
-                if res is None:  # 폼으로 묻는다
-                    stop = True
-                    break
-                if res.status == "needs_input" and res.needs:  # 이름 후보를 고르게 한다
-                    np_ = getattr(res, "_plan", None) or {"tool": tool, "args": args}
-                    out["pick"] = {"plan": _pick_plan(_to_plan(np_["tool"], np_["args"])), "message": res.needs["message"], "options": res.needs["options"]}
-                    stop = True
-                    break
+                if res is None or (res.status == "needs_input" and res.needs):
+                    if any(asked):
+                        out["form"], out["pick"] = asked
+                    elif res is not None:  # 이름 후보를 고르게 한다
+                        np_ = getattr(res, "_plan", None) or {"tool": tool, "args": args}
+                        out["pick"] = {"plan": _pick_plan(_to_plan(np_["tool"], np_["args"])), "message": res.needs["message"], "options": res.needs["options"]}
+                    bodies.append(ASKING)
+                    continue
                 said = render(res)
                 if res.status == "error":  # 모델이 이유를 보고 고쳐 부른다. 화면에는 결과로 내지 않는다
                     failed += 1
@@ -297,22 +347,11 @@ def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: An
                     facts.append(said)
                     bodies.append(said)
                     continue
-                if len(res.rows or []) > SHOW_ROWS:  # 화면과 모델이 같은 행을 본다
-                    res.summary = {**(res.summary or {}), "n_rows_total": (res.summary or {}).get("n_rows_total") or len(res.rows)}
-                    res.notices.append(f"전체 {res.summary['n_rows_total']}행 중 앞 {SHOW_ROWS}행만 보입니다.")
-                    res.rows = res.rows[:SHOW_ROWS]
-                done.append(res)
-                out["results"].append(res.to_dict())
-                out.setdefault("plans", []).append(getattr(res, "_plan", None))
+                bodies.append(take(res, said, getattr(res, "_plan", None)))
                 if out["plan"] is None:
                     out["plan"] = _to_plan(tool, args)
-                body = _for_model(res, said)
-                facts.append(body)
-                bodies.append(body)
-            if stop:
-                break
             results.append(_reply(x, "\n".join(bodies), error=failed == len(calls)))
-        if stop:
+        if (out.get("form") or out.get("pick")) and not done:  # 물을 것뿐이다: 모델을 더 부르지 않는다. 남은 부분은 채운 뒤 처음 질문으로 이어 답한다
             break
         messages.append({"role": "user", "content": results})
         if last:
@@ -320,12 +359,8 @@ def run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: An
 
     code_text = "\n\n".join(dict.fromkeys(render(r) for r in done)) or "\n".join(dict.fromkeys(errors))
     out["result"] = out["results"][0] if out["results"] else None
-    if out.get("form"):
-        out["status"] = "form"
-        return {**out, "text": out["form"]["message"]}
-    if out.get("pick"):
-        out["status"] = "needs_input"
-        return {**out, "text": out["pick"]["message"]}
+    if (out.get("form") or out.get("pick")) and not done:
+        return {**out, "text": ""}  # 묻는 말은 run이 붙인다
     if not answer:
         if code_text:
             out["status"] = "partial" if out.get("model_down") else "ok"
