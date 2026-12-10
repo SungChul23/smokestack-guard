@@ -510,7 +510,7 @@ def test_last_call_has_no_tools_so_an_answer_is_always_written(pgdb, loop_on):
     end = bd.seen[3]
     assert len(bd.seen) == loop_agent.MAX_TURNS and "toolConfig" not in end and all("toolConfig" in s for s in bd.seen[:3])
     said = end["messages"][-1]["content"][0]["text"]
-    assert said.count("[조회 결과]") == 3 and said.endswith(loop_agent.WRITE_NOW) and "toolUse" not in json.dumps(end["messages"])
+    assert said.count("[조회 결과]") == 3 and said.endswith(loop_agent.WRITE_NOW + loop_agent.WRITE_UNSEEN) and "toolUse" not in json.dumps(end["messages"])
     assert out["text"] == "표와 같습니다." and out["answer_by"] == "model"
 
 
@@ -639,6 +639,33 @@ def test_lookups_are_kept_for_what_is_still_unseen(pgdb, loop_on):
     out = _run(pgdb, bd, "초과 굴뚝마다 값이랑 예측, 법령까지")
     said = [c["toolResult"]["content"][0]["text"] for c in bd.seen[2]["messages"][4]["content"] if "toolResult" in c]
     assert said.count(loop_agent.RESERVED) == 3 and {"forecast", "search_law"} <= {r["tool"] for r in out["results"]}
+
+
+def test_each_kind_is_seen_once_before_any_kind_is_repeated(pgdb, loop_on):
+    """여섯 가지를 한 번에 물었을 때 사업장 정보를 네 곳 보느라 예측과 법령을 못 봤다(asked에 적지 않아도)."""
+    lists = [_tu("data_query", 1, metric="latest_ratio", stage="초과"), _tu("data_query", 2, metric="latest_ratio", stage="경고")]
+    each = [*(_tu("data_info", 10 + i, about="site", target=t) for i, t in enumerate(("가나에너지", "다라화학", "마바제철", "사아발전"))),
+            *(_tu("data_query", 20 + i, metric="avg_ratio", by="time", item="nox", last_hours=24, target=t) for i, t in enumerate(("가나에너지 1번 굴뚝", "다라화학 1번 굴뚝"))),
+            _tu("ai_prediction", 30), _tu("doc_search_law", 31, question="초과하면")]
+    bd = Fake(lists, each, [{"text": "표와 같습니다."}])
+    out = _ask_law(pgdb, bd, "초과·경고 굴뚝의 사업장 정보, 추이, 예측, 법령까지", _law("명령을 받습니다. [1]"))
+    assert {"forecast", "search_law"} <= {r["tool"] for r in out["results"]}
+    assert out["text"].endswith('이번에 확인하지 못한 것: 사아발전 사업장 정보 / 다라화학 1번 굴뚝 추이. "사아발전 사업장 정보 알려줘"처럼 이어서 물어 주십시오.')
+    assert loop_agent.CODE_UNSEEN in str(bd.seen[2]["messages"]) and loop_agent.WRITE_UNSEEN not in str(bd.seen[2]["messages"])  # 모델은 같은 안내를 쓰지 않는다
+
+
+def test_what_was_not_seen_is_told_even_when_the_answer_is_code_text(pgdb, loop_on):
+    many = [_tu("data_status", i, target="가나에너지 1번 굴뚝", item="nox") for i in range(loop_agent.MAX_TOOLS)]
+    bd = Fake([*many, _tu("data_status", 90, target="다라화학 1번 굴뚝")], [{"text": "987곳입니다."}], [{"text": "987곳입니다."}])
+    text = _run(pgdb, bd, "굴뚝마다 지금 값")["text"]
+    assert "987" not in text and text.endswith('이번에 확인하지 못한 것: 다라화학 1번 굴뚝 지금 값. "다라화학 1번 굴뚝 지금 값 알려줘"처럼 이어서 물어 주십시오.')
+
+
+def test_questions_within_the_limit_are_untouched(pgdb, loop_on):
+    uses = [_tu("data_status", i, target="가나에너지 1번 굴뚝", item="nox") for i in range(loop_agent.MAX_TOOLS - 1)]
+    out = _run(pgdb, Fake([*uses, _tu("ai_prediction", 50)], [{"text": "표와 같습니다."}]), "지금 값과 예측")
+    assert out["text"] == "표와 같습니다." and "forecast" in {r["tool"] for r in out["results"]}
+    assert loop_agent.unseen_text([]) == "" and set(loop_agent.ASKED) <= set(loop_agent.KIND)
 
 
 # ── 네 번째 실행에서 남은 네 가지(12-10) ──
@@ -784,7 +811,7 @@ def test_law_articles_need_a_search(pgdb, loop_on):
     assert "제99조" not in text and "명령을 받습니다. [1]" in text and bd.seen[2]["toolConfig"]["toolChoice"] == {"any": {}}
     bd = Fake([q], [wrote], [_tu("data_status", 2, target="가나에너지 1번 굴뚝")], [wrote])
     text = _ask_law(pgdb, bd, "지금 값과 법령 근거", _law("글"))["text"]
-    assert "40.0%" in text and "제99조" not in text and text.endswith(loop_agent.LAW_LATER)
+    assert "40.0%" in text and "제99조" not in text and text.endswith(loop_agent.unseen_text([("law", "")]))
 
 
 def test_value_of_another_pollutant_is_rewritten_then_dropped(pgdb, loop_on):

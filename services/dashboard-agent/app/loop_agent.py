@@ -56,7 +56,6 @@ LEAD["decision_status"] = LEAD["forecast"]
 
 # 법령을 찾은 뒤 모델이 보는 글. 요약은 넘기지 않는다
 LAW_SHOWN = "법령 근거를 찾았고, 그 요약은 화면이 답 끝에 붙인다. 조문·처분·벌금·위반 여부는 쓰지 말고 처음 질문의 나머지(측정값 등)만 답한다. 조회할 것이 남았으면 조회하고, 나머지가 없으면 '없음'이라고만 쓴다."
-LAW_LATER = "법령은 이번에 찾지 않았습니다. 이어서 '법령도 알려줘'라고 물어 주십시오."
 JUDGED = ("exceed", "exceed_judge", "charge", "penalty_steps")  # 넘은 횟수를 따지는 상황: 그 굴뚝이 실제로 몇 번 넘었는지 함께 본다
 RUNS = "[그 굴뚝이 최근 7일에 실제로 넘은 횟수. 1회 = 30분 칸 하나. 화면이 법령과 함께 붙이니 되풀이하지 않는다] "
 
@@ -66,11 +65,36 @@ ASKING = "이 부분은 대상이 정해지지 않아 화면이 사용자에게 
 
 
 # 답만 쓰는 호출(도구 없음): 조회가 끝났거나 시간이 모자랄 때
-WRITE_NOW = "조회는 끝났다. 위 결과로 처음 질문의 답을 짧게 쓴다. 여러 곳이면 앞 5곳과 전체 개수를 쓴다. 물은 것 중 결과에 없는 것은 아직 보지 않았다고 적고 이어서 물어 달라고 한다. 한도·도구·검사 이야기는 하지 않는다."
+WRITE_NOW = "조회는 끝났다. 위 결과로 처음 질문의 답을 짧게 쓴다. 여러 곳이면 앞 5곳과 전체 개수를 쓴다. 한도·도구·검사 이야기는 하지 않는다. "
+WRITE_UNSEEN = "물은 것 중 결과에 없는 것은 아직 보지 않았다고 적고 이어서 물어 달라고 한다."
+CODE_UNSEEN = "결과에 없는 것은 쓰지 않는다. 보지 못한 것은 화면이 답 끝에 알린다."
 TOO_MANY = "이 부분은 이번에 조회하지 않았다. 조회한 것으로 답하고, 아직 보지 않은 것이 무엇인지 적어 이어서 물어 달라고 한다. 한도나 도구 이야기는 하지 않는다."
 
 
 RESERVED = "아직 조회하지 않은 다른 것이 남아 이 부분은 이번에 조회하지 않았다. 남은 것을 먼저 조회한다."
+
+
+KIND = {"trend": "추이", "info": "사업장 정보", "prediction": "AI 예측", "law": "법령", "report": "보고서", "data_status": "지금 값", "data_query": "측정 기록", "service_guide": "용어·화면 설명"}
+
+
+def _what(x: dict[str, Any]) -> tuple[str, str]:
+    """이 호출이 보는 (종류, 곳)."""
+    a = x.get("input") or {}
+    return covers(x["name"], a) or x["name"], str(a.get("target") or a.get("name_contains") or a.get("region") or "").strip()
+
+
+def unseen_text(unseen: list[tuple[str, str]]) -> str:
+    """조회하지 못한 것과, 그대로 보낼 수 있는 다음 질문. 모델이 아니라 코드가 적는다(12-10: 답이 코드 문장으로 바뀌면서 못 본 예측·법령 안내도 사라졌다)."""
+    got: dict[str, list[str]] = {}
+    for kind, who in unseen:
+        if kind in KIND:
+            got.setdefault(kind, []).append(who)
+    if not got:
+        return ""
+    parts = [" ".join(x for x in (_names([w for w in ws if w], 3), KIND[k]) if x) for k, ws in got.items()]
+    kind, ws = next(iter(got.items()))
+    ask = " ".join(x for x in (ws[0], KIND[kind]) if x)
+    return f"이번에 확인하지 못한 것: {' / '.join(parts)}. \"{ask} 알려줘\"처럼 이어서 물어 주십시오."
 
 
 def _asks_target(x: dict[str, Any]) -> bool:
@@ -377,6 +401,16 @@ def _run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: A
     def left() -> list[str]:
         return [k for k in ASKED if k in todo - covered]
 
+    ran: set[tuple[str, str]] = set()  # 조회한 (종류, 곳)
+    skipped: list[tuple[str, str]] = []  # 한도 때문에 조회하지 않은 (종류, 곳)
+
+    def unseen() -> list[tuple[str, str]]:
+        """한도·시간 때문에 못 본 것. 화면이 대상을 묻는 중이면 채운 뒤에 이어 답하므로 없다."""
+        if out.get("form") or out.get("pick"):
+            return []
+        miss = [x for x in dict.fromkeys(skipped) if x not in ran]
+        return miss + [(k, "") for k in left() if k not in {m for m, _w in miss}]
+
     looked: list[str] = []  # 이번 질문에서 조회한 결과(답만 쓰는 호출에 넘긴다)
     answer, n_tools, said_without, rewritten, shortened = "", 0, False, False, False
 
@@ -442,7 +476,7 @@ def _run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: A
             use, must = [], False
             tr.add("code", "답 쓰기", "시간 상한" if late else "조회 끝")
             messages = [*[{**m, "content": [c for c in m["content"] if "cachePoint" not in c]} for m in past],
-                        {"role": "user", "content": [{"text": "\n\n".join([f"{when}\n{g_text}", *looked, WRITE_NOW])}]}, *redo]
+                        {"role": "user", "content": [{"text": "\n\n".join([f"{when}\n{g_text}", *looked, WRITE_NOW + (CODE_UNSEEN if unseen() else WRITE_UNSEEN)])}]}, *redo]
         t1 = time.perf_counter()
         try:
             try:
@@ -509,11 +543,12 @@ def _run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: A
         messages.append({"role": "assistant", "content": parts})
         results, redo = [], []
         todo |= {k for x in uses if isinstance(v := (x.get("input") or {}).get("asked"), list) for k in v if k in ASKED}
-        for x in uses:
+        for i, x in enumerate(uses):
             if x["name"] == "no_lookup" and not _asks_target(x):
                 results.append(_reply(x, "조회하지 않은 숫자가 있거나 message가 비었다. 해당하는 조회 도구를 부른다." if len(uses) == 1 else "다른 도구와 함께 쓰지 않는다. 조회 결과로 답한다.", error=True))
                 continue
             if n_tools >= MAX_TOOLS:
+                skipped.append(_what(x))
                 results.append(_reply(x, TOO_MANY, error=True))
                 continue
             try:
@@ -523,10 +558,14 @@ def _run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: A
                 results.append(_reply(x, str(e), error=True))
                 continue
             kind = covers(x["name"], x.get("input") or {})
-            if kind not in (rest := left()) and n_tools + len(rest) >= MAX_TOOLS:  # 곳마다 조회하다 한도를 다 써 예측·법령을 못 봤다(12-10)
+            # 종류마다 한 번은 본다: 아직 안 본 종류(질문이 물은 것, 이번에 함께 부른 것)의 몫을 남긴다(12-10: 곳마다 사업장 정보를 보다 한도를 다 써 예측·법령을 못 봤다)
+            rest = {*left(), *({_what(u)[0] for u in uses[i:] if u["name"] != "no_lookup"} - {k for k, _w in ran})}
+            if _what(x)[0] not in rest and n_tools + len(rest) >= MAX_TOOLS:
+                skipped.append(_what(x))
                 results.append(_reply(x, RESERVED, error=True))
                 continue
             n_tools += 1
+            ran.add(_what(x))
             bodies, failed = [], 0
             for tool, args in calls:
                 asked = out.get("form"), out.get("pick")  # 화면은 한 번에 하나만 묻는다: 먼저 나온 것을 남기고, 다음 것은 채운 뒤에 묻는다
@@ -583,12 +622,13 @@ def _run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: A
         answer, said_without = "", False
     elif law and answer.strip(" .*") == "없음":
         answer = code_text
+    tail = unseen_text(unseen())
     if not answer:
         if code_text or law:
             out["status"] = "partial" if out.get("model_down") and code_text else "ok"
             if law and not code_text:
                 out["answer_by"] = "model"  # 법령 요약도 모델이 쓰고 코드가 숫자·인용을 확인한 글이다
-            return {**out, "text": _with_law(code_text, law)}
+            return {**out, "text": "\n\n".join(x for x in (_with_law(code_text, law), tail) if x)}
         out["status"] = "unavailable" if out.get("model_down") else "apology"
         return {**out, "text": MODEL_DOWN if out.get("model_down") else CANNOT_TEXT["unclear"]}
     why, cut = [], set()
@@ -601,7 +641,10 @@ def _run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: A
         lines = answer.split("\n")
         whole = not done or 2 * len(cut) > sum(bool(x.strip()) for x in lines)
         tr.add("code", "답 검사", f"{' / '.join(why[:3])} → " + ("코드 문장으로" if whole else f"{len(cut)}줄을 뺌"))
-        note = LAW_LATER if not law and done and uncited_law(answer, "\n".join(facts)) else "" if whole else "확인하지 못한 값은 뺐습니다. 나머지 값은 아래 표에 있습니다."
+        law_cut = not law and done and uncited_law(answer, "\n".join(facts))
+        if law_cut and "law" not in {k for k, _w in unseen()}:
+            tail = unseen_text([*unseen(), ("law", "")])
+        note = "" if whole or law_cut else "확인하지 못한 값은 뺐습니다. 나머지 값은 아래 표에 있습니다."
         answer = (code_text or CANNOT_TEXT["unclear"]) if whole else "\n".join(x for i, x in enumerate(lines) if i not in cut).strip()
         answer = "\n\n".join(x for x in (answer, note) if x)
     if filled is not None and not says_any(answer, filled.result.to_dict()):  # 다시 쓰게 해도 빠졌다
@@ -618,5 +661,5 @@ def _run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: A
             tr.add("guardrail", "가드레일 출력", f"호출 실패({type(e).__name__})")
     out["status"] = "ok"
     out["answer_by"] = "model"
-    out["text"] = _with_law(tidy(answer), law)
+    out["text"] = "\n\n".join(x for x in (_with_law(tidy(answer), law), "" if said_without else tail) if x)
     return out
