@@ -46,11 +46,11 @@ def test_more_than_two_measured_shows_nox_sox_and_keeps_the_rest_for_the_summary
     other = s["sections"]["other_items"]
     assert set(other) == {"tsp", "hcl"} and other["hcl"]["exceed_slots"] == 2 and other["hcl"]["exceed_top"][0]["subject"] == "가나에너지(주) 굴뚝 1"
     assert other["tsp"]["unit"] == "mg/Sm³" and other["tsp"]["exceed_slots"] == 0 and other["tsp"]["n_stacks"] == 1
-    assert other_items_line(other) == "표에 넣지 않은 물질: HCl 초과 2칸(굴뚝 1곳, 가장 많은 곳 가나에너지(주) 굴뚝 1), 먼지(TSP)은(는) 초과·근접 없음."
+    assert other_items_line(other) == "표에 넣지 않은 물질: HCl 초과 2칸(굴뚝 1곳, 가장 많은 곳 가나에너지(주) 굴뚝 1), TSP은(는) 초과·근접 없음."
     labels = [c["label"] for c in s["csv_columns"]]
-    assert "먼지(TSP) 최고(mg/Sm³)" in labels and "HCl 최고(ppm)" in labels and len(labels) == 78  # CSV는 7종 전부
+    assert "TSP 최고(mg/Sm³)" in labels and "HCl 최고(ppm)" in labels and len(labels) == 78  # CSV는 7종 전부
     row1 = next(x for x in s["csv_rows"] if x[3] == stack_key("S1", "1"))
-    assert row1[labels.index("HCl 초과 칸")] == "2" and row1[labels.index("먼지(TSP) 최고(mg/Sm³)")] == ""  # 재지 않는 물질은 빈칸
+    assert row1[labels.index("HCl 초과 칸")] == "2" and row1[labels.index("TSP 최고(mg/Sm³)")] == ""  # 재지 않는 물질은 빈칸
 
 
 def test_chosen_two_items_drive_the_table_order_and_units(pgdb, seven):

@@ -17,7 +17,7 @@ from tests.test_report_items import seven  # noqa: F401 HCl·먼지가 있는 �
 SYSTEM_MAX = 500
 DESC_MIN, DESC_MAX = 200, 750
 TOOLS_COUNT = 8
-FIXED_MAX = 10300  # 시스템 + 도구 정의 글자 수
+FIXED_MAX = 10600  # 시스템 + 도구 정의 글자 수
 
 
 def test_what_the_model_sees_is_detailed_but_bounded():
@@ -200,7 +200,7 @@ def test_text_without_any_result_is_checked_too(pgdb, loop_on):
 def test_status_covers_every_measured_item_with_its_unit(pgdb, seven):  # noqa: F811
     r = call(pgdb, "now_status", {"scope": "site_named", "name": "가나에너지"})
     got = {(x["subject"][-1], x["item"]): (x["value"], x["unit"], x["grade"]) for x in r.rows}
-    assert got[("2", "NOx")] == (46.0, "ppm", "위험") and got[("2", "먼지(TSP)")] == (10.0, "mg/Sm³", "정상") and got[("1", "HCl")] == (3.0, "ppm", "정상")
+    assert got[("2", "NOx")] == (46.0, "ppm", "위험") and got[("2", "TSP")] == (10.0, "mg/Sm³", "정상") and got[("1", "HCl")] == (3.0, "ppm", "정상")
     r = call(pgdb, "now_status", {"scope": "site_named", "name": "사아정유"})  # 자료가 하나도 없는 곳을 정상이라 하지 않는다
     assert r.status == "empty" and "자료가 없는 굴뚝" in r.notices[0]
 
@@ -219,7 +219,7 @@ def test_query_without_an_item_sees_all_seven(pgdb, seven):  # noqa: F811
     r = ask_data(pgdb, metric="latest_ratio", item="dust")
     assert r.rows[0]["conc"] == "10 mg/Sm³" and r.rows[0]["v"] == 50.0
     r = ask_data(pgdb, metric="latest_value", target="가나에너지 2번 굴뚝")
-    assert {x["g1"]: x["unit"] for x in r.rows} == {"NOx": "ppm", "SOx": "ppm", "먼지(TSP)": "mg/Sm³"}
+    assert {x["g1"]: x["unit"] for x in r.rows} == {"NOx": "ppm", "SOx": "ppm", "TSP": "mg/Sm³"}
 
 
 def test_stage_filter_counts_and_missing(pgdb):
@@ -510,7 +510,7 @@ def test_last_call_has_no_tools_so_an_answer_is_always_written(pgdb, loop_on):
     end = bd.seen[3]
     assert len(bd.seen) == loop_agent.MAX_TURNS and "toolConfig" not in end and all("toolConfig" in s for s in bd.seen[:3])
     said = end["messages"][-1]["content"][0]["text"]
-    assert said.count("[조회 결과]") == 3 and said.endswith(loop_agent.WRITE_NOW) and "toolUse" not in json.dumps(end["messages"])
+    assert said.count("[조회 결과]") == 3 and said.endswith(loop_agent.WRITE_NOW + loop_agent.WRITE_UNSEEN) and "toolUse" not in json.dumps(end["messages"])
     assert out["text"] == "표와 같습니다." and out["answer_by"] == "model"
 
 
@@ -552,6 +552,45 @@ def test_fines_are_a_law_search():
     law, guide = loop_tools._BY_NAME["doc_search_law"][1], loop_tools._BY_NAME["service_guide"][1]
     assert "벌금" in law and "벌금·처분·의무는 doc_search_law" in guide
     assert "물어 주시면" not in TERMS["exceed_vs_violation"] and "doc_search_law" in loop_agent.BACKGROUND["explain"]
+
+
+def test_guide_covers_items_screen_and_cctv():
+    """12-10 운영: 'TSP가 무슨 약자야?'에 '용어 설명을 드리지 않는다', 'CCTV 어디 있어?'에 '볼 수 없다'고 답했다."""
+    from app.glossary import TERMS
+    from app.tools.core import ALL_ITEMS, ITEM_LABEL
+
+    topics = loop_tools._BY_NAME["service_guide"][2]["topic"]
+    for t in loop_tools.GUIDE:
+        assert f"{t}=" in topics["description"] and t in TERMS, t
+    assert all(ITEM_LABEL[i] in TERMS["items"] for i in ALL_ITEMS) and "TSP는 먼지" in TERMS["items"]
+    assert "국내 굴뚝 영상이 아니며" in TERMS["cctv"] and "수증기" in TERMS["cctv"]  # 영상은 K-TMS 굴뚝과 잇지 않는다
+    assert "모키" in loop_agent.SYSTEM
+
+
+@pytest.mark.parametrize("said,name", [("서울시", "서울특별시"), ("부산시", "부산광역시"), ("세종시", "세종특별자치시"), ("전북", "전라북도"), ("전북특별자치도", "전라북도"),
+                                       ("강원특별자치도", "강원도"), ("제주도", "제주특별자치도"), ("경기", "경기도"), ("서울특별시", "서울특별시")])
+def test_spoken_region_names_match_the_data(said, name):
+    from app.tools.core import region_cond
+
+    assert name.startswith(region_cond(said)[1][0].rstrip("%"))
+    assert name.startswith(region_cond(f"{said} 가나구")[1][2].rstrip("%"))
+
+
+def test_measured_items_are_the_same_for_wide_and_narrow_scopes(pgdb):
+    """재는 물질 찾기: 전국(2시간 간격 칸)과 지역(색인 한 줄)이 모두 다 읽은 것과 같다."""
+    from datetime import datetime, timedelta
+
+    from app.tools.core import ALL_ITEMS, Scope
+    from app.tools.queries_facts import SEEN, _pairs
+
+    end = pgdb.query("SELECT max(measured_at) AS t FROM obs.measurement_30m")[0]["t"] + timedelta(minutes=30)
+    assert isinstance(end, datetime)
+    full = {(r["stack_key"], r["item"]) for r in pgdb.query("SELECT DISTINCT stack_key, item FROM obs.measurement_30m WHERE measured_at >= %s AND measured_at < %s", [end - SEEN, end])}
+    wide = {(r["stack_key"], r["item"]) for r in _pairs(pgdb, Scope("national", "전국"), list(ALL_ITEMS), end, end) if r["item"]}
+    narrow = set()
+    for r in pgdb.query("SELECT DISTINCT region_sido AS x FROM ref.site WHERE region_sido IS NOT NULL"):
+        narrow |= {(p["stack_key"], p["item"]) for p in _pairs(pgdb, Scope("region", r["x"], region=r["x"]), list(ALL_ITEMS), end, end) if p["item"]}
+    assert wide and wide == narrow and wide <= full
 
 
 def test_rising_means_still_up_now():
@@ -641,6 +680,42 @@ def test_lookups_are_kept_for_what_is_still_unseen(pgdb, loop_on):
     assert said.count(loop_agent.RESERVED) == 3 and {"forecast", "search_law"} <= {r["tool"] for r in out["results"]}
 
 
+def test_each_kind_is_seen_once_before_any_kind_is_repeated(pgdb, loop_on):
+    """여섯 가지를 한 번에 물었을 때 사업장 정보를 네 곳 보느라 예측과 법령을 못 봤다(asked에 적지 않아도)."""
+    lists = [_tu("data_query", 1, metric="latest_ratio", stage="초과"), _tu("data_query", 2, metric="latest_ratio", stage="경고")]
+    each = [*(_tu("data_info", 10 + i, about="site", target=t) for i, t in enumerate(("가나에너지", "다라화학", "마바제철", "사아발전"))),
+            *(_tu("data_query", 20 + i, metric="avg_ratio", by="time", item="nox", last_hours=24, target=t) for i, t in enumerate(("가나에너지 1번 굴뚝", "다라화학 1번 굴뚝"))),
+            _tu("ai_prediction", 30), _tu("doc_search_law", 31, question="초과하면")]
+    bd = Fake(lists, each, [{"text": "표와 같습니다."}])
+    out = _ask_law(pgdb, bd, "초과·경고 굴뚝의 사업장 정보, 추이, 예측, 법령까지", _law("명령을 받습니다. [1]"))
+    assert {"forecast", "search_law"} <= {r["tool"] for r in out["results"]}
+    assert out["text"].endswith('이번에 확인하지 못한 것: 사아발전 사업장 정보 / 다라화학 1번 굴뚝 추이. "사아발전 사업장 정보 알려줘"처럼 이어서 물어 주십시오.')
+    assert loop_agent.CODE_UNSEEN in str(bd.seen[2]["messages"]) and loop_agent.WRITE_UNSEEN not in str(bd.seen[2]["messages"])  # 모델은 같은 안내를 쓰지 않는다
+
+
+def test_what_was_not_seen_is_told_even_when_the_answer_is_code_text(pgdb, loop_on):
+    many = [_tu("data_status", i, target="가나에너지 1번 굴뚝", item="nox") for i in range(loop_agent.MAX_TOOLS)]
+    bd = Fake([*many, _tu("data_status", 90, target="다라화학 1번 굴뚝")], [{"text": "987곳입니다."}], [{"text": "987곳입니다."}])
+    text = _run(pgdb, bd, "굴뚝마다 지금 값")["text"]
+    assert "987" not in text and text.endswith('이번에 확인하지 못한 것: 다라화학 1번 굴뚝 지금 값. "다라화학 1번 굴뚝 지금 값 알려줘"처럼 이어서 물어 주십시오.')
+
+
+def test_a_kind_the_user_did_not_ask_is_not_reported_as_unseen(pgdb, loop_on):
+    """운영(12-10): '새로 넘은 굴뚝'에 모델이 asked=trend를 적고, 묶을 수 없는 추이를 두 번 불렀다."""
+    bad = [_tu("data_query", 2, metric="events_new", by="time", asked=["trend"])]
+    bd = Fake([_tu("data_query", metric="events_new", asked=["trend"])], bad, bad, [{"text": "표와 같습니다."}])
+    assert _run(pgdb, bd, "오늘 새로 기준을 넘은 굴뚝을 알려줘")["text"] == "표와 같습니다."
+    never = [_tu("data_query", i, metric="events", asked=["law"]) for i in (1, 2, 3)]  # 물은 법령을 끝까지 부르지 않았다
+    assert _run(pgdb, Fake(*[[x] for x in never], [{"text": "표와 같습니다."}]), "넘은 곳과 법령")["text"].endswith(loop_agent.unseen_text([("law", "")]))
+
+
+def test_questions_within_the_limit_are_untouched(pgdb, loop_on):
+    uses = [_tu("data_status", i, target="가나에너지 1번 굴뚝", item="nox") for i in range(loop_agent.MAX_TOOLS - 1)]
+    out = _run(pgdb, Fake([*uses, _tu("ai_prediction", 50)], [{"text": "표와 같습니다."}]), "지금 값과 예측")
+    assert out["text"] == "표와 같습니다." and "forecast" in {r["tool"] for r in out["results"]}
+    assert loop_agent.unseen_text([]) == "" and set(loop_agent.ASKED) <= set(loop_agent.KIND)
+
+
 # ── 네 번째 실행에서 남은 네 가지(12-10) ──
 def test_a_stage_list_tells_what_is_above_it(pgdb):
     counts = call(pgdb, "stages", {"scope": "national", "items": list(ALL_ITEMS), "period": "latest"}).summary
@@ -724,6 +799,28 @@ def test_flow_without_a_pollutant_shows_every_measured_one(pgdb):
     assert all(abs(peak[{"NOx": "nox", "SOx": "sox"}[x["g1"]]] - x["v"]) < 0.1 for x in top)
 
 
+def test_peak_of_a_flow_comes_with_its_time(pgdb):
+    """최고값만 주자 다른 물질의 시각을 붙였다(12-10)."""
+    when = {x["g1"]: f"{x['at']:%m-%d %H:%M}" for x in call(pgdb, *one("data_query", metric="max_ratio", target="가나에너지 1번 굴뚝", period="week")).rows}
+    for metric in ("avg_ratio", "max_ratio", "avg_value"):
+        r = call(pgdb, *one("data_query", metric=metric, by="time", target="가나에너지 1번 굴뚝", period="week"))
+        assert {x["item"]: x["top_at"] for x in r.summary["by_item"]} == when, metric
+        assert all(f"({t})" in " ".join(loop_agent.must_say(r.to_dict())) for t in when.values())
+
+
+def test_rest_of_a_long_list_is_counted_by_code():
+    from app.tools.core import ToolResult
+
+    body = loop_agent._for_model(ToolResult("data", "ok", "초과 굴뚝", [], [{"g0": "가나 굴뚝 1"}], {"n_hit_stacks": 18}), "")
+    assert loop_agent.unsupported("외 13곳", body) == [] and loop_agent.unsupported("외 12곳", body) == ["12"]
+
+
+def test_one_wrong_number_does_not_throw_the_answer_away(pgdb, loop_on):
+    text = {"text": "**가나에너지 굴뚝 1**\n- NOx는 40.0%입니다.\n- SOx는 5.0%입니다.\n- 그 밖에 987곳이 있습니다."}
+    out = _run(pgdb, Fake([_tu("data_status", target="가나에너지 1번 굴뚝")], [text], [text]), "가나에너지 1번 지금 값")["text"]
+    assert "40.0%" in out and "5.0%" in out and "987" not in out and "확인하지 못한 값은 뺐습니다" in out
+
+
 def _law(text, rows=({"n": 1, "source": "법 제35조", "pages": ""}, {"n": 2, "source": "시행령 별표 4", "pages": ""})):
     from app.docs_search import DocAnswer
 
@@ -762,7 +859,7 @@ def test_law_articles_need_a_search(pgdb, loop_on):
     assert "제99조" not in text and "명령을 받습니다. [1]" in text and bd.seen[2]["toolConfig"]["toolChoice"] == {"any": {}}
     bd = Fake([q], [wrote], [_tu("data_status", 2, target="가나에너지 1번 굴뚝")], [wrote])
     text = _ask_law(pgdb, bd, "지금 값과 법령 근거", _law("글"))["text"]
-    assert "40.0%" in text and "제99조" not in text and text.endswith(loop_agent.LAW_LATER)
+    assert "40.0%" in text and "제99조" not in text and text.endswith(loop_agent.unseen_text([("law", "")]))
 
 
 def test_value_of_another_pollutant_is_rewritten_then_dropped(pgdb, loop_on):
