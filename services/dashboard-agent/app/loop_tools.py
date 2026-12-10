@@ -53,7 +53,7 @@ def _s(desc: str, enum: list[str] | None = None) -> dict[str, Any]:
     return {"type": "string", "description": desc, **({"enum": enum} if enum else {})}
 
 
-_TARGET = _s("사업장이나 굴뚝 이름. 말한 그대로(예: '가나에너지 1번 굴뚝'). '거기'·'그 굴뚝'이면 앞 대화의 이름.")
+_TARGET = _s("사업장이나 굴뚝 이름. 말한 그대로. '거기'·'그 굴뚝'이면 앞 대화의 이름.")
 _REGION = _s("시·도나 시·군·구 이름(예: '경기도', '울산 남구').")
 _NAMES = _s("이름에 이 말이 든 사업장 전부('하나 계열 전부', '소각장들'). 한 곳이면 target.")
 # 같은 칸의 긴 설명은 data_status·data_query에만 두고 다른 도구는 짧게 가리킨다(고정 글을 줄인다)
@@ -91,15 +91,15 @@ TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
                    "events=stage나 %에 든 횟수·칸 수·지속 시간(비우면 초과), events_new=기간에 새로 초과한 곳. missing=값이 끊긴 횟수·빈 칸·비율·가장 긴 구간. "
                    "change=기간 처음과 끝의 차이, surge=급등해 지금도 높은 곳('상승 조짐'). needs_check=지금 확인할 굴뚝(실측 위험 이상과 AI 사전 예측).", list(METRICS)),
       "target": _TARGET, "name_contains": _NAMES, "region": _REGION, "favorites": _FAV, "item": _ITEM, "period": _PERIOD, "date_from": _FROM, "date_to": _TO,
-      "time_from": _s("시작 시각 HH:MM(30분 단위)."), "time_to": _s("끝 시각. 시각 하나('어제 오후 3시')면 time_from과 같게 쓴다."),
-      "last_hours": {"type": "integer", "minimum": 1, "maximum": 168, "description": "최근 몇 시간(3일이면 72). period 대신 쓴다."},
+      "time_from": _s("시작 시각 HH:MM."), "time_to": _s("끝 시각. 시각 하나('어제 오후 3시')면 time_from과 같게 쓴다."),
+      "last_hours": {"type": "integer", "minimum": 1, "maximum": 168, "description": "최근 몇 시간(3일이면 72)."},
       "by": _s("묶는 단위. 비우면 굴뚝별. site는 사업장을 물었을 때. time=시간 흐름(추이), hour_of_day=0~23시별.", BY),
       "stage": _s("이 단계인 곳만. ratio 지표·events·surge에 쓴다. 정상=재는 물질이 모두 정상.", STAGES),
       "at_least_pct": {"type": "number", "description": "기준 대비 이 % 이상. 숫자를 말했을 때만."},
       "below_pct": {"type": "number", "description": "기준 대비 이 % 미만. max_ratio와 쓰면 기간 내내 미만이던 곳."},
       "order_by": _s("events·missing의 순서. times=횟수, total=칸 수, longest=가장 긴 구간.", ORDER),
       "missing_reason": _s("missing에서 이 측정 상태만.", list(REASON)),
-      "sort": _s("high=큰 값부터(기본), low=작은 값부터.", ["high", "low"]),
+      "sort": _s("비우면 큰 값부터.", ["high", "low"]),
       "limit": {"type": "integer", "minimum": 1, "maximum": 40, "description": "몇 개만. 개수를 말했을 때만."},
       "compare_to": _s("이 시점과 견준다. '어제보다'·'지난주보다'라고 말했을 때만.", COMPARE)},
      ["metric", "asked"]),
@@ -127,7 +127,8 @@ TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
      '예: {"question":"자동측정기기 고장 시 신고 기한"}',
      {"question": _s("찾을 내용을 한 문장으로. '그럼 과태료는?'처럼 줄인 말은 앞 대화의 주제를 넣어 풀어 쓴다."),
       "situation": {"type": "array", "items": {"type": "string", "enum": list(SITUATIONS)}, "maxItems": len(SITUATIONS),
-                    "description": "묻는 상황 1~2개. exceed=넘으면 받는 명령, exceed_judge=몇 번·몇 시간 넘어야 처분인가, charge=초과율별 부과금·벌금."}}, ["question"]),
+                    "description": "상황. exceed=넘으면 받는 명령, exceed_judge=몇 번·몇 시간 넘어야 처분인가, charge=초과율별 부과금·벌금."},
+      "ratio_pct": {"type": "number", "description": "부과금을 물은 값의 기준 대비 %."}}, ["question"]),
     ("service_guide",
      "이 서비스의 사용법과, 쓰는 말·기준의 정확한 뜻을 돌려준다. 단계 기준, 자료 지연, 상태 코드, AI 예측의 한계를 다룬다. "
      "'뭘 물어볼 수 있어?', '경고는 몇 %부터야?', '왜 자료가 늦어?', '미수신이 뭐야?'에 쓴다. 기억으로 답하지 않는다. "
@@ -336,9 +337,12 @@ def _data_query(a: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         return [("stages", {**scope, "items": [code] if code else list(ALL_ITEMS), **({} if _when(a) else {"period": "today"}), **_when(a), **pick, **more})]
     # 물질을 말하지 않으면 모두. 여러 곳의 농도·시간 흐름은 물질을 섞을 수 없어 NOx로 본다(결과 제목에 물질이 나온다)
     one = by in _TIME_BY or metric == "value" and not a.get("target")
-    out: dict[str, Any] = {**scope, "items": [code] if code else (["nox"] if one else list(ALL_ITEMS)), "metric": metric, "agg": agg, **_when(a), "by": by or "stack", **_stage(a)}
+    wide = by in _TIME_BY and not code and bool(a.get("target")) and not any(a.get(k) is not None for k in ("stage", "at_least_pct", "below_pct", "compare_to"))  # 이름을 말한 곳의 흐름은 재는 물질을 나란히
+    out: dict[str, Any] = {**scope, "items": [code] if code else (["nox"] if one and not wide else list(ALL_ITEMS)), "metric": metric, "agg": agg, **_when(a), "by": by or "stack", **_stage(a)}
     if by == "time" and out.get("period") in (None, "latest") and not _when(a).keys() - {"period"}:
         out["period"] = "h24"
+    if wide:
+        out["wide"] = True
     if a["metric"] in ("avg_ratio", "avg_value", "max_value", "latest_value"):  # 평균과 농도만으로는 초과가 보이지 않는다: 기준 대비 최고와 초과 칸 수를 늘 함께
         out["peaks"] = True
     listing = any(a.get(k) is not None for k in ("stage", "at_least_pct", "below_pct")) and not a.get("limit")  # 조건에 든 곳의 목록은 든 물질을 모두 보인다
@@ -386,7 +390,7 @@ def inner_calls(name: str, raw: Any) -> list[tuple[str, dict[str, Any]]]:
             return _ask_target(a)
         return [("forecast", {**_scope(a), "pollutant": i}) for i in ([a["item"]] if a.get("item") else ["nox", "sox"])]
     if name == "doc_search_law":
-        return [("search_law", {"query": a["question"], **({"situation": a["situation"]} if a.get("situation") else {})})]
+        return [("search_law", {"query": a["question"], **{k: a[k] for k in ("situation", "ratio_pct") if a.get(k) is not None}})]
     if name == "service_guide":
         return [("explain", {"term": a["topic"]})]
     out = {**_scope(a), **({"pollutants": a["items"]} if a.get("items") else {})}  # make_report

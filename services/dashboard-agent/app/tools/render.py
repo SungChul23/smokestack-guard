@@ -429,6 +429,8 @@ def _compose_lines(r: ToolResult) -> list[str]:
     s, rows = r.summary, r.rows
     if r.status != "ok" or not rows:
         return [n for n in r.notices]
+    if s.get("by_item"):  # 물질을 나란히 놓은 흐름
+        return [*(f"{x['item']}: " + (f"가장 높던 칸은 기준의 {_n(x['top_pct'], 1)}%, " + (f"초과가 든 구간은 {', '.join(x['over'])}입니다." if x["over"] else "기준을 넘은 칸은 없습니다.") if x["top_pct"] is not None else "흐름은 표에 있습니다.") for x in s["by_item"]), *r.notices]
     vcol = next((c for c in r.columns if c["key"] == "v"), None)
     heads = [c["label"] for c in r.columns if c["key"][:1] == "g" and c["key"][1:].isdigit()]  # 묶기 칸 g0·g1…(단계 칸 grade와 구분)
     cmp_ = s.get("compare")

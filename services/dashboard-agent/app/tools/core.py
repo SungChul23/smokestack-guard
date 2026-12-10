@@ -388,7 +388,11 @@ def _find_by_parts(db: Db, text: str, limit: int) -> list[dict]:
 def site_screen_codes(db: Db, site_id: str) -> list[tuple[str, str]]:
     """사업장의 굴뚝: [(화면 굴뚝 번호, stack_key)]. 같은 사업장에 같은 번호가 겹치면(운영 4곳, 2026-12-04) 둘째부터 '15-2', '15-3'.
     규칙은 대시보드 API(dashboard-api app/dashboard.py stack_keys)와 같다: (번호, stack_key) 문자 순서. 화면이 보낸 'S:15-2'를 그대로 찾는다."""
-    rows = db.query("SELECT stack_key, stack_code FROM ref.v_stack WHERE site_id = %s", [site_id])
+    return _screen_codes(db.query("SELECT stack_key, stack_code FROM ref.v_stack WHERE site_id = %s", [site_id]))
+
+
+def _screen_codes(rows: list[dict]) -> list[tuple[str, str]]:
+    """한 사업장의 굴뚝 행 → [(화면 굴뚝 번호, stack_key)]."""
     used: set[str] = set()
     out: list[tuple[str, str]] = []
     for r in sorted(rows, key=lambda r: (str(r["stack_code"]), r["stack_key"])):
@@ -405,21 +409,33 @@ def stack_key_of(db: Db, site_id: str, stack_code: str) -> str | None:
     return next((k for c, k in site_screen_codes(db, site_id) if c == str(stack_code)), None)
 
 
+def stack_refs(db: Db, keys: list[str]) -> dict[str, tuple[str, str]]:
+    """stack_key 여럿 → {stack_key: (보이는 이름, 화면과 같은 대상 id '사업장id:굴뚝번호'(겹치면 '-2'))}. 사업장에 연결되지 않은 굴뚝은 없다.
+    몇 곳이든 조회 두 번(12-10: 굴뚝마다 8번씩 물어 표 뒤의 후속 질문이 15초 늦었다)."""
+    want = sorted({k for k in keys if k})
+    if not want:
+        return {}
+    sites = sorted({r["site_id"] for r in db.query("SELECT site_id FROM ref.v_stack WHERE stack_key = ANY(%s) AND site_id IS NOT NULL", [want])})
+    if not sites:
+        return {}
+    by_site: dict[str, list[dict]] = {}
+    for r in db.query("SELECT s.site_id, s.stack_key, s.stack_code, si.display_name FROM ref.v_stack s LEFT JOIN ref.site si ON si.site_id = s.site_id WHERE s.site_id = ANY(%s)", [sites]):
+        by_site.setdefault(r["site_id"], []).append(r)
+    out: dict[str, tuple[str, str]] = {}
+    for sid, rows in sorted(by_site.items()):
+        name = rows[0]["display_name"]
+        for code, key in _screen_codes(rows):
+            if key in want:
+                out.setdefault(key, (f"{name} 굴뚝 {code}" if name else key, f"{sid}:{code}"))
+    return out
+
+
 def target_of(db: Db, stack_key: str) -> str | None:
-    """stack_key → 화면과 같은 대상 id '사업장id:굴뚝번호'(겹치면 '-2'). 사업장에 연결되지 않은 굴뚝이면 None."""
-    rows = db.query("SELECT site_id FROM ref.v_stack WHERE stack_key = %s AND site_id IS NOT NULL LIMIT 1", [stack_key])
-    if not rows:
-        return None
-    sid = rows[0]["site_id"]
-    return next((f"{sid}:{c}" for c, k in site_screen_codes(db, sid) if k == stack_key), None)
+    """stack_key → 대상 id. 사업장에 연결되지 않은 굴뚝이면 None. 여러 곳이면 stack_refs를 한 번 부른다."""
+    ref = stack_refs(db, [stack_key]).get(stack_key)
+    return ref[1] if ref else None
 
 
 def stack_label(db: Db, stack_key: str) -> str:
-    rows = db.query(
-        "SELECT si.display_name, s.stack_code FROM ref.v_stack s JOIN ref.site si ON si.site_id = s.site_id WHERE s.stack_key = %s",
-        [stack_key],
-    )
-    if not rows:
-        return stack_key
-    t = target_of(db, stack_key)
-    return f"{rows[0]['display_name']} 굴뚝 {t.split(':', 1)[1] if t else rows[0]['stack_code']}"
+    ref = stack_refs(db, [stack_key]).get(stack_key)
+    return ref[0] if ref else stack_key

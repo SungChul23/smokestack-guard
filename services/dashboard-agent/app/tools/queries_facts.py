@@ -387,6 +387,8 @@ def _stage_list(rows: list[dict], scope: Scope, items: list[str], period: Period
         cols.append(col("unknown", "값이나 기준이 없는 물질"))
     summary = {"line": f"굴뚝 {len(rows)}곳 중 {label}인 곳은 {len(hit)}곳입니다. 나머지는 {rest or '없습니다'}.", "n_stacks": len(rows), "n_hit_stacks": len(hit), "n_hit_sites": len({r["site_id"] for r in hit}),
                "n_rows_total": len(hit)}
+    if stage in STAGES[1:4]:  # 이 목록에 없는 더 높은 단계(12-10: 위험만 보고 99.4%를 '가장 초과한 곳'이라고 했다)
+        summary["higher"] = {s: n for s in STAGES[: STAGES.index(stage)] if (n := sum(1 for r in rows if r["stage"] == s))}
     return ToolResult("stages", "ok" if hit else "empty", f"{scope.label} {_items_label(items)} {label} 굴뚝", cols, out, summary, meta, notices=[note])
 
 
@@ -404,7 +406,7 @@ def needs_check(db: Db, scope: Scope, items: list[str], period: Period, as_of: d
     for r in now.values():
         g = grade_of(float(r["ratio_pct"]))
         if GRADE_RANK[g or "정상"] >= GRADE_RANK["위험"]:
-            out.append({"place": _name(r), "stack_key": r["stack_key"], "site_id": r["site_id"], "item": ITEM_LABEL[r["item"]], "why": f"실측 {g}", "ratio": _pct(r["ratio_pct"]), "at": r["measured_at"], "ai_ratio": None, "prob": None})
+            out.append({"place": _name(r), "stack_key": r["stack_key"], "site_id": r["site_id"], "item": ITEM_LABEL[r["item"]], "why": f"실측 {g}", "grade": g, "ratio": _pct(r["ratio_pct"]), "at": r["measured_at"], "ai_ratio": None, "prob": None})
     seen = {(x["stack_key"], x["item"]): x for x in out}
     n_real = len({x["stack_key"] for x in out})
     ai_only = []
@@ -414,7 +416,7 @@ def needs_check(db: Db, scope: Scope, items: list[str], period: Period, as_of: d
             x.update(extra, why=x["why"] + " + AI 사전 예측")
             continue
         m = now.get((d["stack_key"], d["item"]))
-        ai_only.append({"place": _name(d), "stack_key": d["stack_key"], "site_id": d["site_id"], "item": ITEM_LABEL[d["item"]], "why": "AI 사전 예측",
+        ai_only.append({"place": _name(d), "stack_key": d["stack_key"], "site_id": d["site_id"], "item": ITEM_LABEL[d["item"]], "why": "AI 사전 예측", "grade": grade_of(float(m["ratio_pct"])) if m else None,
                         "ratio": _pct(m["ratio_pct"]) if m else None, "at": m["measured_at"] if m else None, **extra})
     out.sort(key=lambda x: (-x["ratio"], x["stack_key"]))
     ai_only.sort(key=lambda x: (-(x["prob"] or 0), x["stack_key"]))
@@ -422,7 +424,7 @@ def needs_check(db: Db, scope: Scope, items: list[str], period: Period, as_of: d
     both = [*out, *ai_only]
     half = MAX_ROWS - min(len(ai_only), MAX_ROWS // 2)  # 실측이 많아도 AI 예측이 표에서 빠지지 않게
     shown = [*out[:half], *ai_only[: MAX_ROWS - min(len(out), half)]]
-    cols = [col("place", "굴뚝"), col("item", "물질"), col("why", "확인할 이유"), col("ratio", "최신 실측 기준 대비", "%"), col("at", "실측 시각"), col("ai_ratio", "AI 판정 때 기준 대비", "%"), col("prob", "60분 안 90% 진입 점수", "%")]
+    cols = [col("place", "굴뚝"), col("item", "물질"), col("why", "확인할 이유"), col("ratio", "최신 실측 기준 대비", "%"), col("grade", "실측 단계"), col("at", "실측 시각"), col("ai_ratio", "AI 판정 때 기준 대비", "%"), col("prob", "60분 안 90% 진입 점수", "%")]
     n_all = len({x["stack_key"] for x in both})
     top = f" 실측이 가장 높은 곳은 {out[0]['place']} {out[0]['item']} {out[0]['ratio']:g}%({out[0]['why']})입니다." if out else ""
     summary = {"line": f"확인이 필요한 굴뚝은 {n_all}곳입니다: 실측 위험 이상 {n_real}곳, AI 사전 예측만 있는 곳 {len({x['stack_key'] for x in ai_only} - {x['stack_key'] for x in out})}곳.{top}" if both else "지금 실측 위험 이상이거나 AI가 위험 진입을 예측한 굴뚝은 없습니다.",

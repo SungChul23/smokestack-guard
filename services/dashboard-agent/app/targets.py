@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.tools.core import stack_label, target_of
+from app.tools.core import stack_refs, target_of
 
 
 def norm(name: Any) -> str:
@@ -140,13 +140,12 @@ def pin(args: dict[str, Any], known: Known) -> str | None:
     return exact
 
 
-def row_target(db: Any, row: dict) -> tuple[str, str | None]:
-    """결과 표의 한 행 → (정식 이름, 대상 id). 굴뚝 행은 stack_key, 사업장 행은 site_id. 굴뚝·사업장이 아닌 행은 ('', None)."""
+def row_target(refs: dict[str, tuple[str, str]], row: dict) -> tuple[str, str | None]:
+    """결과 표의 한 행 → (정식 이름, 대상 id). 굴뚝 행은 stack_key, 사업장 행은 site_id. 굴뚝·사업장이 아닌 행은 ('', None). refs: 표 전체로 한 번 부른 core.stack_refs."""
     key = str(row.get("stack_key") or "")
     if "|" in key:
-        target = target_of(db, key)
-        if target:
-            return stack_label(db, key), target
+        if key in refs:
+            return refs[key]
     site = str(row.get("site_id") or "")
     label = str(row.get("subject") or row.get("display_name") or row.get("stack") or "")[:60]
     return label, (site or None) if label else None
@@ -155,14 +154,16 @@ def row_target(db: Any, row: dict) -> tuple[str, str | None]:
 def canonical_shown(db: Any, ev: dict) -> tuple[dict, Known]:
     """답 근거의 '보여 준 대상' 이름을 고유 id로 다시 만든 정식 이름으로 바꾸고 짝(Known)을 돌려준다(표 행 이름은 '굴뚝 1'처럼 짧거나 겹친다)."""
     known = Known()
+    parts = ev.get("parts") or []
+    refs = stack_refs(db, [sid for s in [*(ev.get("shown") or []), *(x for p in parts for x in p.get("shown") or [])] if "|" in (sid := str(s.get("id") or ""))])
 
     def fix(items: list[dict]) -> list[dict]:
         out = []
         for s in items or []:
             sid = str(s.get("id") or "")
-            target = target_of(db, sid) if "|" in sid else (sid or None)
-            if target and "|" in sid:
-                s = {**s, "label": stack_label(db, sid)}
+            label, target = refs.get(sid, (None, None)) if "|" in sid else (None, sid or None)
+            if label:
+                s = {**s, "label": label}
             if target and s.get("label"):
                 known.add(s["label"], target)
             out.append(s)

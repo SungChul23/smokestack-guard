@@ -122,8 +122,11 @@ def time_budget_s() -> float:
 @dataclass
 class Trace:
     steps: list[dict[str, str]] = field(default_factory=list)
+    ms: list[int] = field(default_factory=list)  # 단계마다 질문을 받은 뒤 지난 시간(느린 곳을 찾는다)
+    t0: float = field(default_factory=time.perf_counter)
 
     def add(self, kind: str, stage: str, detail: str = "") -> None:
+        self.ms.append(int((time.perf_counter() - self.t0) * 1000))
         self.steps.append({"kind": kind, "stage": stage, "detail": detail})
 
 
@@ -442,6 +445,7 @@ def _emit_ask_log(inp: AskInput, out: dict[str, Any] | None, led: _Ledger, ms: i
         tools=[{"tool": r.get("tool"), "status": r.get("status"), "rows": len(r.get("rows") or []), "preview": _row_preview(r.get("rows") or [])} for r in results],
         answer=_cut(mask_pii(out.get("text") or ""), 1500), answer_by=answer_by,
         steps=[f"{s['stage']}: {_cut(s['detail'], 90)}" for s in (out.get("trace") or {}).get("steps", [])][:16],
+        steps_ms=(out.get("trace") or {}).get("ms", []),
         ms=ms,
         orch=out.get("orch"),  # 오케스트레이션(spec 326): 처리한 분야·분류 방식·넘기기. 단일 경로(AGENT_ORCH=0)면 없음
         cost_usd_est=cost_usd_est(tokens_in, tokens_out, led.tokens_cache),  # 토큰 × Haiku 4.5 단가(추정, app/pricing.py)
@@ -478,7 +482,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
     """load: 가드를 통과한 뒤 부르는 맥락 읽기(서버 기록). AskInput의 history·memory·prev_target·shown_targets·prev_domain을 돌려준다."""
     t0 = time.perf_counter()
     tr = Trace()
-    out: dict[str, Any] = {"status": "ok", "text": "", "results": [], "plan": None, "pick": None, "form": None, "trace": {"steps": tr.steps}}
+    out: dict[str, Any] = {"status": "ok", "text": "", "results": [], "plan": None, "pick": None, "form": None, "trace": {"steps": tr.steps, "ms": tr.ms}}
 
     # ── 입력 ────────────────────────────────────────────────
     from app import loop_agent
@@ -1157,6 +1161,20 @@ def run_law_card(card: str, args: dict[str, Any], docs: DocSearch | None, guardr
     return _search_law({"query": req.query, "pollutant": req.pollutant}, Trace(), docs, guardrail, req.question)
 
 
+LAW_LIMIT_S = 15.0  # 법령 검색·요약 한 번을 기다리는 시간
+
+
+def _in_time(fn: Any, limit_s: float) -> Any:
+    """limit_s 안에 끝나지 않으면 TimeoutError. 남은 일은 뒤에서 끝나고 결과는 버린다."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        return pool.submit(fn).result(timeout=limit_s)
+    finally:
+        pool.shutdown(wait=False)
+
+
 def _search_law(args: dict[str, Any], tr: Trace, docs: DocSearch | None, guardrail: Guardrail | None, question: str) -> ToolResult:
     """법령·문서 검색. 지식 기반(현행만)에서 찾아 근거 조각만으로 요약하고, 숫자·인용을 코드가 확인한다. 꺼져 있으면 요청만 기록한다."""
     q, pol = str(args.get("query") or ""), args.get("pollutant")
@@ -1168,7 +1186,11 @@ def _search_law(args: dict[str, Any], tr: Trace, docs: DocSearch | None, guardra
         return ToolResult("search_law", "unsupported", title="법령 검색", notices=[f"법령 검색은 이 환경에서 아직 연결되지 않았습니다. 요청은 기록했습니다: '{q}'"])
     try:
         more = {k: v for k, v in (("docs", picked), ("situations", sits)) if v}  # 고른 것이 있을 때만 넘긴다(카드 경로는 검색어·물질만)
-        ans = docs.search(q, pol, question, **more)
+        if args.get("ratio_pct") is not None:
+            from app.docs_search import over_rate
+
+            question = f"{question} {over_rate(float(args['ratio_pct']))}"
+        ans = _in_time(lambda: docs.search(q, pol, question, **more), LAW_LIMIT_S)
     except Exception as e:  # noqa: BLE001 권한·시간 초과·지식 기반 오류
         tr.add("db", "문서 검색", f"실패({type(e).__name__})")
         return ToolResult("search_law", "error", title="법령 검색", summary={"retrieved": True, "status": "error"}, notices=["법령 검색에 실패했습니다. 잠시 뒤 다시 시도해 주십시오."])
