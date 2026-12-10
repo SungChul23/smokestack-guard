@@ -724,6 +724,28 @@ def test_flow_without_a_pollutant_shows_every_measured_one(pgdb):
     assert all(abs(peak[{"NOx": "nox", "SOx": "sox"}[x["g1"]]] - x["v"]) < 0.1 for x in top)
 
 
+def test_peak_of_a_flow_comes_with_its_time(pgdb):
+    """최고값만 주자 다른 물질의 시각을 붙였다(12-10)."""
+    when = {x["g1"]: f"{x['at']:%m-%d %H:%M}" for x in call(pgdb, *one("data_query", metric="max_ratio", target="가나에너지 1번 굴뚝", period="week")).rows}
+    for metric in ("avg_ratio", "max_ratio", "avg_value"):
+        r = call(pgdb, *one("data_query", metric=metric, by="time", target="가나에너지 1번 굴뚝", period="week"))
+        assert {x["item"]: x["top_at"] for x in r.summary["by_item"]} == when, metric
+        assert all(f"({t})" in " ".join(loop_agent.must_say(r.to_dict())) for t in when.values())
+
+
+def test_rest_of_a_long_list_is_counted_by_code():
+    from app.tools.core import ToolResult
+
+    body = loop_agent._for_model(ToolResult("data", "ok", "초과 굴뚝", [], [{"g0": "가나 굴뚝 1"}], {"n_hit_stacks": 18}), "")
+    assert loop_agent.unsupported("외 13곳", body) == [] and loop_agent.unsupported("외 12곳", body) == ["12"]
+
+
+def test_one_wrong_number_does_not_throw_the_answer_away(pgdb, loop_on):
+    text = {"text": "**가나에너지 굴뚝 1**\n- NOx는 40.0%입니다.\n- SOx는 5.0%입니다.\n- 그 밖에 987곳이 있습니다."}
+    out = _run(pgdb, Fake([_tu("data_status", target="가나에너지 1번 굴뚝")], [text], [text]), "가나에너지 1번 지금 값")["text"]
+    assert "40.0%" in out and "5.0%" in out and "987" not in out and "확인하지 못한 값은 뺐습니다" in out
+
+
 def _law(text, rows=({"n": 1, "source": "법 제35조", "pages": ""}, {"n": 2, "source": "시행령 별표 4", "pages": ""})):
     from app.docs_search import DocAnswer
 

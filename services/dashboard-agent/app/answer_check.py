@@ -21,9 +21,9 @@ _NUM = re.compile(r"(?<![\d.])\d[\d,]*(?:\.\d+)?")
 _VAL = re.compile(r"(?:(?P<lo>\d[\d,]*(?:\.\d+)?)\s*%?\s*[–~∼-]\s*)?(?P<v>\d[\d,]*(?:\.\d+)?)\s*(?P<u>%p|%|ppm|mg/S?m)", re.I)
 _ITEM = re.compile(r"(?<![A-Za-z가-힣])(?:(?P<nox>NOx|질소산화물)|(?P<sox>SOx|황산화물)|(?P<tsp>TSP|먼지)|(?P<hcl>HCl|염화수소)|(?P<nh3>NH3|암모니아)|(?P<hf>HF|불화수소)|(?P<co>CO|일산화탄소))(?![A-Za-z0-9])", re.I)
 _STAGE_PCT = {70.0, 80.0, 90.0, 100.0}  # 단계의 경계는 어느 굴뚝의 값이 아니다
-_ARTICLE = re.compile(r"제\s*\d+\s*조(?:의\s*\d+)?|별표\s*\d+")
-
-_LAW = re.compile(r"위반|행정처분|벌금|과태료|부과금|개선명령|개선계획서|조업정지|연속 \d+회|^\W*법령")
+_ARTICLE = re.compile(r"제\s*\d+\s*조(?:의\s*\d+)?|별표\s*\d+|[가-힣]+보전법")
+_LAW = re.compile(r"위반|행정처분|벌금|과태료|부과금|개선명령|개선계획서|조업정지|연속 \d+회|법령|보전법")
+_NO_OVER = re.compile(r"[,(:–—-]\s*초과[^,.]{0,8}없")  # 언제인지 말하지 않은 '초과 없음'. '오늘은 초과 없음'은 다른 때의 이야기일 수 있다
 
 
 @dataclass
@@ -33,6 +33,7 @@ class Row:
     nums: list[float] = field(default_factory=list)
     limits: list[float] = field(default_factory=list)
     tool: str = ""
+    over: list[float] = field(default_factory=list)  # 초과가 든 흐름의 최고 %
 
 
 def norm(name: str) -> str:
@@ -79,7 +80,8 @@ def index(results: list[dict[str, Any]]) -> list[Row]:
                 (to.limits if "limit" in k else to.nums).extend(_cell(v))
             out += [base, *split.values()]
         for x in (d.get("summary") or {}).get("by_item") or []:
-            out.append(Row(_stack({}, title), x["code"], _cell(json.dumps({k: v for k, v in x.items() if k != "code"}, ensure_ascii=False)), tool=d.get("tool") or ""))
+            out.append(Row(_stack({}, title), x["code"], _cell(json.dumps({k: v for k, v in x.items() if k not in ("code", "top_at")}, ensure_ascii=False)), tool=d.get("tool") or "",
+                           over=[x["top_pct"]] if x["over"] else []))
     return out
 
 
@@ -152,6 +154,8 @@ def misplaced(answer: str, results: list[dict[str, Any]], told: str = "") -> lis
                 if not any(_same(x, r.nums + r.limits, bool(m["lo"])) for r in fits):
                     if any(_same(x, r.nums + r.limits) for r in rows):
                         out.append((n, f"{x}{m['u']}는 {' '.join(y for y in (ITEM_LABEL.get(item, ''), '그 굴뚝' if stack else '') if y)}의 결과에 없는 값이다"))
+                elif _NO_OVER.search(line) and any(_same(x, r.over) for r in fits):
+                    out.append((n, f"최고 {x}%인 이 흐름에는 초과가 든 구간이 있다"))
                 elif not any(_same(x, r.limits) for r in fits):
                     groups.setdefault((stack, item), {}).setdefault(kind, []).append(x)
         for (stack, item), g in groups.items():
@@ -168,7 +172,7 @@ def misplaced(answer: str, results: list[dict[str, Any]], told: str = "") -> lis
 
 
 def uncited_law(text: str, facts: str) -> list[int]:
-    """찾은 글에 없는 조문·별표를 적은 줄. 법령은 검색한 요약으로만 말한다."""
+    """찾은 글에 없는 법 이름·조문·별표를 적은 줄. 법령은 검색한 요약으로만 말한다."""
     have = {re.sub(r"\s", "", x) for x in _ARTICLE.findall(facts)}
     return [n for n, line in enumerate(text.split("\n")) if any(re.sub(r"\s", "", x) not in have for x in _ARTICLE.findall(line))]
 

@@ -139,6 +139,8 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     peaks = peaks and (metric == "ratio" and agg == "mean" or metric == "value" and agg in ("mean", "max", "latest"))
     if peaks:  # 평균 옆에 최고와 초과 칸 수(12-10: 시간 평균 80%가 그 안의 120% 초과를 가렸다)
         sel_val += f", max(m.ratio_pct) FILTER (WHERE {_VALID}) AS top, avg(m.ratio_pct) FILTER (WHERE {_VALID}) AS mean_pct, count(*) FILTER (WHERE {_VALID} AND m.ratio_pct {EXCEED_SQL}) AS n_over"
+        if "stack" not in by:  # 흐름의 최고가 언제였는지(12-10: 시각을 주지 않자 다른 물질의 시각을 붙였다)
+            sel_val += f", (array_agg(m.measured_at ORDER BY m.ratio_pct DESC, m.measured_at) FILTER (WHERE {_VALID} AND m.ratio_pct IS NOT NULL))[1] AS top_at"
     cte_args = list(got[3]) if len(got) > 3 else []
     having, hargs = [], []
     if at_least is not None and metric in ("ratio", "value", "change", "stacks", "exceed", "empty"):
@@ -180,7 +182,7 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         row["v"] = None if r["v"] is None else (round(float(r["v"]), 2) if not isinstance(r["v"], datetime) else r["v"])
         if isinstance(row["v"], float) and row["v"].is_integer() and vunit in (None, "칸"):  # 개수·칸 수는 정수로
             row["v"] = int(row["v"])
-        for k in ("who", "n", "site_id", "stack_key", "at"):
+        for k in ("who", "n", "site_id", "stack_key", "at", "top_at"):
             if k in r:
                 row[k] = r[k]
         if peaks:
@@ -294,8 +296,9 @@ def by_item(r: ToolResult) -> ToolResult:
         seq = [{"g0": x["g0"], "v": x["v"] if ratio else None, **({"top": x["top"], "n_over": x["n_over"]} if "top" in x else {"n_over": int(ratio and agg == "max" and x.get("grade") == "초과")})} for x in xs]
         if not ratio:
             seq = [{k: v for k, v in x.items() if k != "v"} for x in seq]
-        tops = [t for x in xs if (t := x.get("top", x["v"] if ratio and agg == "max" else None)) is not None]
-        facts.append({"code": code[name], "item": name, "top_pct": max(tops) if tops else None, "over": spans(seq) if tops else []})
+        tops = [(t, x.get("top_at") or x.get("at")) for x in xs if (t := x.get("top", x["v"] if ratio and agg == "max" else None)) is not None]
+        top, at = max(tops, key=lambda t: t[0]) if tops else (None, None)
+        facts.append({"code": code[name], "item": name, "top_pct": top, "top_at": at and f"{at:%m-%d %H:%M}", "over": spans(seq) if tops else []})
     word = {"mean": "평균", "max": "최고", "min": "최저"}.get(agg, "")
     r.columns = [next(c for c in r.columns if c["key"] == "g0"), *(col(f"{code[n]}_v", f"{n} {'기준 대비 ' if ratio else ''}{word}".strip(), "%" if ratio else unit_of(code[n])) for n in lines)]
     r.rows = [rows[k] for k in sorted(rows)]

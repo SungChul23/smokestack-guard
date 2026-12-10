@@ -47,3 +47,16 @@ def test_law_articles_and_chosen_place():
 def test_model_does_not_judge_the_law_next_to_the_checked_summary():
     text = "**가나**\n- NOx 139.1%로 부과금 대상입니다.\n\n넘은 것만으로는 법적 위반이 아닙니다. 값은 09시 측정분입니다.\n\n**법령 근거**\n- 연속 3회 이상이면 행정처분"
     assert without_law(text) == "**가나**\n- NOx 139.1%로 부과금 대상입니다.\n\n값은 09시 측정분입니다."
+
+
+def test_exceeding_flow_is_not_called_free_of_exceedance():
+    flow = {"tool": "data", "title": f"{A} 측정 물질 전체 기준 대비(%) 평균 — 추이(6시간)별", "meta": {}, "rows": [], "summary": {"by_item": [
+        {"code": "nox", "item": "NOx", "top_pct": 266.1, "top_at": "12-07 12:30", "over": ["12-07 12시(평균 53.1%)"]}, {"code": "sox", "item": "SOx", "top_pct": 64.2, "top_at": "12-08 09:00", "over": []}]}}
+    assert [n for n, _w in misplaced("- **NOx**: 최고 266.1%, 초과 구간 없음\n- SOx: 최고 64.2%, 초과 없음", [flow])] == [0]
+    assert misplaced("- NOx: 최고 266.1%(12-07 12:30), 오늘은 초과 없음", [flow]) == []  # 다른 때의 이야기
+
+
+def test_law_from_memory_is_caught_by_the_name_of_the_law():
+    line = "- 대기환경보전법에 따라 즉시 원인 파악 및 개선 조치 의무"
+    assert without_law(f"- NOx 139.1%\n{line}\n\n법령을 더 찾아 드릴까요?") == "- NOx 139.1%"
+    assert uncited_law(line, "NOx 139.1%") == [0] and uncited_law(line, "대기환경보전법이 뭐야") == []
