@@ -661,6 +661,15 @@ def test_what_was_not_seen_is_told_even_when_the_answer_is_code_text(pgdb, loop_
     assert "987" not in text and text.endswith('이번에 확인하지 못한 것: 다라화학 1번 굴뚝 지금 값. "다라화학 1번 굴뚝 지금 값 알려줘"처럼 이어서 물어 주십시오.')
 
 
+def test_a_kind_the_user_did_not_ask_is_not_reported_as_unseen(pgdb, loop_on):
+    """운영(12-10): '새로 넘은 굴뚝'에 모델이 asked=trend를 적고, 묶을 수 없는 추이를 두 번 불렀다."""
+    bad = [_tu("data_query", 2, metric="events_new", by="time", asked=["trend"])]
+    bd = Fake([_tu("data_query", metric="events_new", asked=["trend"])], bad, bad, [{"text": "표와 같습니다."}])
+    assert _run(pgdb, bd, "오늘 새로 기준을 넘은 굴뚝을 알려줘")["text"] == "표와 같습니다."
+    never = [_tu("data_query", i, metric="events", asked=["law"]) for i in (1, 2, 3)]  # 물은 법령을 끝까지 부르지 않았다
+    assert _run(pgdb, Fake(*[[x] for x in never], [{"text": "표와 같습니다."}]), "넘은 곳과 법령")["text"].endswith(loop_agent.unseen_text([("law", "")]))
+
+
 def test_questions_within_the_limit_are_untouched(pgdb, loop_on):
     uses = [_tu("data_status", i, target="가나에너지 1번 굴뚝", item="nox") for i in range(loop_agent.MAX_TOOLS - 1)]
     out = _run(pgdb, Fake([*uses, _tu("ai_prediction", 50)], [{"text": "표와 같습니다."}]), "지금 값과 예측")

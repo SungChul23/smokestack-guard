@@ -403,13 +403,14 @@ def _run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: A
 
     ran: set[tuple[str, str]] = set()  # 조회한 (종류, 곳)
     skipped: list[tuple[str, str]] = []  # 한도 때문에 조회하지 않은 (종류, 곳)
+    refused: set[str] = set()  # 칸이 맞지 않아 되돌린 종류. 묻지 않은 추이를 적어 둔 것일 수 있어 못 봤다고 알리지 않는다(12-10 운영: '새로 넘은 굴뚝'에 추이)
 
     def unseen() -> list[tuple[str, str]]:
         """한도·시간 때문에 못 본 것. 화면이 대상을 묻는 중이면 채운 뒤에 이어 답하므로 없다."""
         if out.get("form") or out.get("pick"):
             return []
         miss = [x for x in dict.fromkeys(skipped) if x not in ran]
-        return miss + [(k, "") for k in left() if k not in {m for m, _w in miss}]
+        return miss + [(k, "") for k in left() if k not in refused | {m for m, _w in miss}]
 
     looked: list[str] = []  # 이번 질문에서 조회한 결과(답만 쓰는 호출에 넘긴다)
     answer, n_tools, said_without, rewritten, shortened = "", 0, False, False, False
@@ -555,6 +556,7 @@ def _run(*, g_text: str, inp: Any, out: dict[str, Any], tr: Any, led: Any, db: A
                 calls = inner_calls(x["name"], x.get("input") or {})
             except BadCall as e:
                 tr.add("code", "칸 검사", f"{x['name']}: {e}")
+                refused.add(_what(x)[0])
                 results.append(_reply(x, str(e), error=True))
                 continue
             kind = covers(x["name"], x.get("input") or {})
