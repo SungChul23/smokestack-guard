@@ -73,3 +73,27 @@ variable "github_web_repository_immutable" {
   type        = string
   default     = "SungChul23@143672987/smokestack-guard-web-v3@1485815096"
 }
+
+variable "waf_enabled" {
+  description = "ALB 앞 WAF(waf.tf). ALB가 켜져 있을 때만 만든다. 월 약 $10"
+  type        = bool
+  default     = true
+}
+
+variable "waf_agent_limit" {
+  description = "WAF: 한 IP가 5분 동안 보낼 수 있는 에이전트 질문(POST /agent/*) 수. 앱 제한(사용자당 1분 5회 = 5분 25회)의 약 4명분"
+  type        = number
+  default     = 100
+}
+
+variable "waf_smoke_live_limit" {
+  description = "WAF: 한 IP가 5분 동안 보낼 수 있는 CCTV 요청(/api/smoke-live/*) 수. 한 명이 5분 약 700회라 약 3명분"
+  type        = number
+  default     = 2000
+}
+
+variable "waf_all_limit" {
+  description = "WAF: 한 IP가 5분 동안 보낼 수 있는 나머지 요청(CCTV 제외) 수. 평소 한 명이 5분 100회 안쪽"
+  type        = number
+  default     = 1000
+}
