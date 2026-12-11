@@ -17,7 +17,9 @@ from tests.test_report_items import seven  # noqa: F401 HCl·먼지가 있는 �
 SYSTEM_MAX = 500
 DESC_MIN, DESC_MAX = 200, 750
 TOOLS_COUNT = 8
-FIXED_MAX = 10600  # 시스템 + 도구 정의 글자 수
+FIXED_MAX = 10700  # 시스템 + 도구 정의 글자 수(12-11: 10,600 → 10,700, 도구 경계 문구)
+# 예시를 두지 않는 도구: 검색어를 자유 글로 쓰는 도구는 예시 문장을 글자 그대로 베꼈다(12-11 실측 #11, 그 전 #22·#23). 예시가 없는 만큼 최소 길이도 낮춘다
+NO_EXAMPLE, DESC_MIN_NO_EXAMPLE = {"doc_search_law"}, 150
 
 
 def test_what_the_model_sees_is_detailed_but_bounded():
@@ -25,7 +27,9 @@ def test_what_the_model_sees_is_detailed_but_bounded():
     assert len(loop_agent.SYSTEM) <= SYSTEM_MAX and len(specs) == TOOLS_COUNT
     for t in specs:
         d = t["description"]
-        assert DESC_MIN <= len(d) <= DESC_MAX and d.count("다. ") + d.count("다.\n") >= 3 and "예: " in d, t["name"]  # 서너 문장 이상 + 예시
+        bare = t["name"] in NO_EXAMPLE
+        assert (DESC_MIN_NO_EXAMPLE if bare else DESC_MIN) <= len(d) <= DESC_MAX and d.count("다. ") + d.count("다.\n") >= 3, t["name"]  # 서너 문장 이상
+        assert ("예: " in d) != bare, t["name"]  # 예시는 NO_EXAMPLE이 아닌 도구에만
         for k, v in t["inputSchema"]["json"]["properties"].items():
             assert v.get("description"), f"{t['name']}.{k}"
     assert len(loop_agent.SYSTEM) + len(json.dumps(specs, ensure_ascii=False)) <= FIXED_MAX
@@ -36,7 +40,7 @@ def test_examples_in_descriptions_are_valid_calls():
 
     for name, desc, _p, _r in loop_tools.TOOLS:
         found = re.findall(r"\{[^{}]*\}", desc)
-        assert found, name
+        assert found or name in NO_EXAMPLE, name
         for ex in found:
             loop_tools.inner_calls(name, json.loads(ex))
 
@@ -50,14 +54,15 @@ def one(name, **a):
 def test_calls_map_to_existing_queries():
     assert one("data_status", target="가나에너지 1번 굴뚝", item="sox") == ("now_status", {"scope": "stack_named", "name": "가나에너지 1번 굴뚝", "pollutant": "sox"})
     tool, a = one("data_query", metric="latest_ratio", stage="경고 이상")
-    assert tool == "compose" and a == {"scope": "national", "items": list(ALL_ITEMS), "metric": "ratio", "agg": "latest", "by": "stack", "period": "latest", "grade": "경고", "or_above": True}
+    assert tool == "compose" and a == {"scope": "national", "items": list(ALL_ITEMS), "metric": "ratio", "agg": "latest", "by": "stack", "period": "latest", "grade": "경고", "or_above": True, "per_stack": True}
     flow = one("data_query", metric="max_ratio", target="가나에너지", by="time")[1]
     assert flow["items"] == list(ALL_ITEMS) and flow["wide"]  # 이름을 말한 곳의 흐름은 재는 물질을 나란히
     assert one("data_query", metric="max_ratio", by="time")[1]["items"] == ["nox"]  # 여러 곳의 흐름은 물질을 섞지 않는다
     assert one("make_report", period="week") == ("report", {"scope": "national", "kind": "weekly"})
     assert one("make_report", date_from="2026-11-10", date_to="2026-11-11", region="경기")[1]["kind"] == "range"
     assert one("doc_search_law", question="고장 신고 기한") == ("search_law", {"query": "고장 신고 기한"})
-    assert [a["pollutant"] for _t, a in loop_tools.inner_calls("ai_prediction", {})] == ["nox", "sox"]
+    assert one("ai_prediction") == ("forecast", {"scope": "national", "entry": True})  # 두 물질을 합친 목록 하나
+    assert one("ai_prediction", item="sox", limit=5) == ("forecast", {"scope": "national", "pollutant": "sox", "entry": True, "top_n": 5})
     assert one("data_status")[1]["name"] == ""  # 대상 없음 → 폼
 
 
@@ -122,6 +127,16 @@ def loop_on(monkeypatch):
 
 def _run(pgdb, bd, msg, **kw):
     return ask(AskInput(message=msg, sub="t", **kw), db=PsycopgDb(pgdb.conn), bedrock=bd, now=NOW, favorites=[], guardrail=None)
+
+
+def test_resumed_day_and_reopened_table_reach_the_model(pgdb, loop_on):
+    mem = ["[지난 대화] 이 대화는 2026-12-01(월)에 멈췄던 것을 이어 갑니다.", "[직전 대상] 가나에너지 굴뚝 1",
+           "[다시 본 표] 사용자가 불러온 대화에서 화면에 다시 연 표입니다(답했던 때 기준).", "[다시 본 표 1] 초과 굴뚝 · 12-01 10:00 기준 · 1. 가나에너지 굴뚝 1 / 2. 다라화학 굴뚝 2"]
+    bd = Fake([_tu("no_lookup", reason="greeting", message="무엇을 볼까요?")])
+    _run(pgdb, bd, "그 표 2위", memory=mem)
+    sent = bd.seen[0]["messages"][-1]["content"][0]["text"]
+    assert "[지난 대화]" in sent and "2. 다라화학 굴뚝 2" in sent and sent.rstrip().endswith("그 표 2위")
+    assert "[직전 대상]" not in sent  # 직전 대화에 이미 있다
 
 
 def test_model_sees_result_then_answers(pgdb, loop_on):
@@ -510,7 +525,7 @@ def test_last_call_has_no_tools_so_an_answer_is_always_written(pgdb, loop_on):
     end = bd.seen[3]
     assert len(bd.seen) == loop_agent.MAX_TURNS and "toolConfig" not in end and all("toolConfig" in s for s in bd.seen[:3])
     said = end["messages"][-1]["content"][0]["text"]
-    assert said.count("[조회 결과]") == 3 and said.endswith(loop_agent.WRITE_NOW + loop_agent.WRITE_UNSEEN) and "toolUse" not in json.dumps(end["messages"])
+    assert said.count("[조회 결과]") == 3 and said.endswith(loop_agent.WRITE_NOW + loop_agent.CODE_UNSEEN) and "toolUse" not in json.dumps(end["messages"])
     assert out["text"] == "표와 같습니다." and out["answer_by"] == "model"
 
 
@@ -543,7 +558,7 @@ def test_exceedances_are_always_listed():
     avg = {"tool": "data", "meta": {"item": "NOx"}, "summary": {"agg": "mean"}, "rows": [{"g0": "가나 굴뚝 1", "v": 64.2, "grade": "정상", "top": 266.1, "n_over": 1, "top_grade": "초과"}]}
     assert say(avg) == ["평균과 별개로 NOx 기준을 넘은 칸이 있다: 가나 굴뚝 1 최고 266.1%(1칸)"]
     one_of = {"tool": "data", "summary": {"condition": "초과(100% 이상)", "n_hit_stacks": 18}, "rows": [{"stack_key": "가|나|1", "grade": "초과"}]}
-    assert say(one_of) == ["조건(초과(100% 이상))에 맞는 굴뚝은 모두 18곳이고 이 결과는 그중 1곳이다"]
+    assert say(one_of) == ["조건(초과(100% 이상))에 맞는 굴뚝은 모두 18곳이다(전부 조회했고, 표에는 앞 1곳을 보인다)"]
 
 
 def test_fines_are_a_law_search():
@@ -639,7 +654,8 @@ def test_law_search_gets_the_situation_and_the_penalty_rule(pgdb, loop_on):
     docs = Docs()
     bd = Fake([_tu("doc_search_law", question="몇 번 넘으면 처분", situation=["exceed_judge"])], [{"text": "찾지 못했습니다."}])
     ask(AskInput(message="가장 높은 굴뚝이랑 몇 번 넘으면 처분인지", sub="t"), db=PsycopgDb(pgdb.conn), bedrock=bd, now=NOW, favorites=[], guardrail=None, docs=docs)
-    assert docs.got == ("몇 번 넘으면 처분", "몇 번 넘으면 처분", {"situations": ["exceed_judge"]})  # 굴뚝 순위는 법령에 묻지 않는다
+    # 검색은 법령 부분만(굴뚝 순위는 법령에서 찾지 않는다), 요약은 사용자가 한 말을 따로 받아 그 법령 부분에 답한다(12-11)
+    assert docs.got == ("몇 번 넘으면 처분", "몇 번 넘으면 처분", {"situations": ["exceed_judge"], "asked": "가장 높은 굴뚝이랑 몇 번 넘으면 처분인지", "history": ""})
 
 
 def test_concentration_rows_carry_the_ratio_and_exceedances(pgdb):
@@ -690,7 +706,7 @@ def test_each_kind_is_seen_once_before_any_kind_is_repeated(pgdb, loop_on):
     out = _ask_law(pgdb, bd, "초과·경고 굴뚝의 사업장 정보, 추이, 예측, 법령까지", _law("명령을 받습니다. [1]"))
     assert {"forecast", "search_law"} <= {r["tool"] for r in out["results"]}
     assert out["text"].endswith('이번에 확인하지 못한 것: 사아발전 사업장 정보 / 다라화학 1번 굴뚝 추이. "사아발전 사업장 정보 알려줘"처럼 이어서 물어 주십시오.')
-    assert loop_agent.CODE_UNSEEN in str(bd.seen[2]["messages"]) and loop_agent.WRITE_UNSEEN not in str(bd.seen[2]["messages"])  # 모델은 같은 안내를 쓰지 않는다
+    assert loop_agent.CODE_UNSEEN in str(bd.seen[2]["messages"])  # 모델은 같은 안내를 쓰지 않는다
 
 
 def test_what_was_not_seen_is_told_even_when_the_answer_is_code_text(pgdb, loop_on):
@@ -729,7 +745,7 @@ def test_law_answer_may_repeat_the_percent_it_was_asked_about():
     from app.docs_search import DocSearch, over_rate
     from tests.test_docs_search import FakeBr, FakeRt, hit
 
-    assert over_rate(268) == "[기준 대비 268%는 배출허용기준 초과율 168%이다]" and "넘지 않은" in over_rate(88)
+    assert over_rate(268).startswith("[기준 대비 268%는 배출허용기준 초과율 168%이고") and "넘지 않은" in over_rate(88)
     ev = [hit("초과율 100% 이상 200% 미만 3.0")]
     q = f"268%면 계수가 몇 배야? {over_rate(268)}"
     ok = DocSearch(FakeRt(ev), FakeBr("기준 대비 268%는 초과율 168%라 3.0배입니다 [1]."), "KB1").search("부과계수", question=q)
@@ -840,15 +856,24 @@ def test_checked_law_summary_is_shown_as_it_is(pgdb, loop_on):
     law = _tu("doc_search_law", question="초과부과금 계수", situation=["charge"], ratio_pct=268)
     bd = Fake([law], [{"text": "계수는 4.0배입니다."}])
     out = _ask_law(pgdb, bd, "268%면 몇 배야?", _law("초과율 168%는 3.0배입니다. [2]"))
-    assert out["text"] == "초과율 168%는 3.0배입니다. [2]\n\n근거: [2] 시행령 별표 4" and out["answer_by"] == "model"
+    assert out["text"] == "초과율 168%는 3.0배입니다. [2]\n\n근거:\n[2] 시행령 별표 4" and out["answer_by"] == "model"
     assert "3.0" not in str(bd.seen[1]["messages"])  # 모델은 요약을 보지 않는다
     bd = Fake([_tu("data_status", 1, target="가나에너지 1번 굴뚝", item="nox"), law], [{"text": "가나에너지 굴뚝 1은 NOx **40.0%**입니다."}])
     text = _ask_law(pgdb, bd, "가나에너지 1번 지금 값이랑 부과금", _law("초과율 168%는 3.0배입니다. [2]"))["text"]
-    assert text.startswith("가나에너지 굴뚝 1은") and "**법령**\n\n" in text and "\n\n초과율 168%는 3.0배입니다. [2]\n\n근거: [2]" in text
+    assert text.startswith("가나에너지 굴뚝 1은") and "**법령**\n\n" in text and "\n\n초과율 168%는 3.0배입니다. [2]\n\n근거:\n[2]" in text
     assert "가나에너지(주) 굴뚝 1: 최근 7일 동안 기준을 넘은 칸이 없습니다." in text or "가나에너지(주) 굴뚝 1의 최근 7일 초과(30분 칸): " in text  # 법령의 '연속 몇 회'와 견줄 측정 사실은 코드가 적는다
     assert "최근 7일에 실제로 넘은 횟수" in str(bd.seen[1]["messages"])
     bd = Fake([_tu("data_status", 1, target="가나에너지 1번 굴뚝", item="nox"), law], [{"text": "가나에너지 굴뚝 1은 NOx 40.0%입니다. 한 번의 초과는 위반이 아닙니다."}])
     assert "위반이 아닙니다" not in _ask_law(pgdb, bd, "지금 값이랑 법 위반이야?", _law("글입니다. [1]"))["text"]
+
+
+def test_law_sources_keep_their_original_link(pgdb, loop_on):
+    """12-10에 법령을 코드가 붙이면서 근거 줄의 원문 주소가 빠졌다(화면의 하이퍼링크가 사라짐)."""
+    url = "https://www.law.go.kr/법령/대기환경보전법시행령"
+    rows = ({"n": 1, "source": "법 제35조", "pages": "", "url": ""}, {"n": 2, "source": "시행령 별표 4", "pages": "1~2", "url": url})
+    bd = Fake([_tu("doc_search_law", question="초과부과금 계수")], [{"text": "글"}])
+    text = _ask_law(pgdb, bd, "부과계수 알려줘", _law("초과율 168%는 3.0배입니다. [2]", rows))["text"]
+    assert text.endswith(f"근거:\n[2] 시행령 별표 4 · 쪽 1~2 · 원문 {url}") and "법 제35조" not in text  # 인용한 근거만
 
 
 def test_law_articles_need_a_search(pgdb, loop_on):
@@ -869,3 +894,195 @@ def test_value_of_another_pollutant_is_rewritten_then_dropped(pgdb, loop_on):
     assert _run(pgdb, bd, "가나에너지 1번 지금 값")["text"] == right["text"] and "SOx" in bd.seen[2]["messages"][-1]["content"][0]["text"]
     text = _run(pgdb, Fake([q], [wrong], [wrong]), "가나에너지 1번 지금 값")["text"]
     assert text.startswith("- NOx는 40.0%입니다.") and "SOx는 40.0%" not in text and "확인하지 못한 값은 뺐습니다" in text
+
+
+# ── 팀원 시험에서 나온 것(12-10) ──
+def test_the_model_is_never_told_to_write_what_was_not_seen():
+    """다 조회하고도 '아직 보지 않았습니다'를 붙였다. 못 본 것은 코드만 알린다(unseen_text)."""
+    for x in (loop_agent.WRITE_NOW, loop_agent.CODE_UNSEEN, loop_agent.TOO_MANY):
+        assert "이어서 물어" not in x and "보지 않았다고" not in x
+
+
+def test_a_list_has_one_row_per_stack_and_names_every_pollutant_that_fits(pgdb, seven):  # noqa: F811
+    from app.answer_check import misplaced
+
+    r = ask_data(pgdb, metric="max_ratio", stage="초과", date_from="2026-11-11")
+    assert len(r.rows) == r.summary["n_hit_stacks"] == r.summary["n_rows_total"] == 1
+    x = r.rows[0]
+    assert {p.split()[0] for p in x["hits"].split(", ")} == {"NOx", "HCl"} and "조건에 든 물질 전부" in [c["label"] for c in r.columns]
+    told = "\n".join(f"- {x['g0']} {p}" for p in x["hits"].split(", "))
+    assert misplaced(told, [r.to_dict()]) == []  # 둘째 물질의 값도 그 굴뚝의 값으로 안다
+    hcl = next(p for p in x["hits"].split(", ") if p.startswith("HCl"))
+    assert "hits" not in ask_data(pgdb, metric="latest_ratio", stage="위험 이상").rows[0] and hcl == "HCl 120%"
+
+
+def test_not_sending_is_counted_apart_from_stopped_and_inspection(pgdb):
+    """'자료를 안 보내는 곳'은 미수신만이고 가동중지·점검은 따로 말한다."""
+    r = ask_data(pgdb, metric="missing", period="week")
+    by = r.summary["by_reason"]
+    assert by and all(n > 0 for n in by.values())
+    body = json.loads(loop_agent._for_model(r, "표"))
+    assert by in body["counts"].values() and all(f"{k} {n}곳" in r.summary["line"] for k, n in by.items())
+    for word, key in loop_tools.REASON.items():
+        only = ask_data(pgdb, metric="missing", period="week", missing_reason=word)
+        assert only.summary["n_hit_stacks"] == by.get(word, 0), key  # 나눠 센 수와 그 상태만 본 수가 같다
+
+
+def test_status_codes_have_meanings(pgdb):
+    from app.tools.queries import status_help
+
+    rows = status_help(pgdb).rows
+    assert rows and not [x for x in rows if "준비 중" in x["meaning"] or "설명이 없는" in x["meaning"]]
+
+
+def test_guide_tells_stage_differences_and_the_cctv_menu():
+    from app.glossary import TERMS
+
+    assert "90% 이상 100% 미만" in TERMS["exceed_vs_violation"]  # 이 주제를 골라도 '위험'을 '위반'으로 풀지 않게
+    assert "아직 넘지 않은" in TERMS["stages"] and "CCTV" in TERMS["how_to"] and "국내 굴뚝이 아니" in TERMS["how_to"]
+
+
+# ── 법령 검색이 실패하면 기억으로 쓰지 않는다(12-10 운영: 원문에 없는 '2차 과태료') ──
+class _DownDocs:
+    def search(self, *a, **k):
+        raise TimeoutError
+
+
+MADE_UP = "행정처분은 단계로 진행됩니다.\n\n- 1차: 경고\n- 2차: 과태료\n- 4차: 조업정지 30일"
+
+
+def test_failed_law_search_alone_says_only_that(pgdb, monkeypatch):
+    monkeypatch.setenv("AGENT_LOOP", "1")
+    bd = Fake([_tu("doc_search_law", question="보내지 않으면 처분")], [{"text": MADE_UP}])
+    out = ask(AskInput(message="안 보내면 처분이 뭐야", sub="t"), db=PsycopgDb(pgdb.conn), bedrock=bd, now=NOW, favorites=[], guardrail=None, docs=_DownDocs())
+    assert out["text"] == "법령 검색에 실패했습니다. 잠시 뒤 다시 시도해 주십시오."
+
+
+def test_failed_law_search_keeps_the_measured_part(pgdb, monkeypatch):
+    monkeypatch.setenv("AGENT_LOOP", "1")
+    bd = Fake([_tu("data_query", metric="events", asked=["law"]), _tu("doc_search_law", question="넘으면")], [{"text": f"넘은 곳은 표와 같습니다.\n\n{MADE_UP}"}])
+    out = ask(AskInput(message="넘은 곳이랑 처분", sub="t"), db=PsycopgDb(pgdb.conn), bedrock=bd, now=NOW, favorites=[], guardrail=None, docs=_DownDocs())
+    assert "넘은 곳은 표와 같습니다." in out["text"] and out["text"].count(loop_agent.LAW_DOWN) == 1
+    assert not any(x in out["text"] for x in ("1차", "과태료", "조업정지", "다시 부르지"))
+
+
+def test_measured_part_called_after_a_failed_law_search_is_kept(pgdb, monkeypatch):
+    monkeypatch.setenv("AGENT_LOOP", "1")
+    bd = Fake([_tu("doc_search_law", question="넘으면")], [_tu("data_query", metric="events", asked=[])], [{"text": f"넘은 곳은 표와 같습니다.\n\n{MADE_UP}"}])
+    out = ask(AskInput(message="처분이랑 넘은 곳", sub="t"), db=PsycopgDb(pgdb.conn), bedrock=bd, now=NOW, favorites=[], guardrail=None, docs=_DownDocs())
+    assert "넘은 곳은 표와 같습니다." in out["text"] and loop_agent.LAW_DOWN in out["text"] and "과태료" not in out["text"]
+
+
+# ── 법령 부분 확인(12-11, app/law_check): 섞인 질문에서 메인이 법령을 빠뜨린 경우만 받친다 ──
+class _SeenDocs:
+    """법령 검색에 들어온 검색어를 남긴다."""
+
+    def __init__(self, text="명령을 받습니다. [1]"):
+        self.asked, self.inner = [], _law(text)
+
+    def search(self, question, *a, **k):
+        self.asked.append(question)
+        return self.inner.search(question, *a, **k)
+
+
+def _checks(bd):
+    return [s for s in bd.seen if (s.get("toolConfig") or {}).get("toolChoice") == {"tool": {"name": "law_part"}}]
+
+
+NOW_Q = _tu("data_status", 1, target="가나에너지 1번 굴뚝", item="nox")
+SAID = {"text": "가나에너지 굴뚝 1은 NOx **40.0%**입니다."}
+
+
+def test_law_part_the_model_skipped_is_left_for_the_model_to_search(pgdb, loop_on, monkeypatch):
+    """12-11 실측: '가장 초과한 굴뚝 + 몇 시간이면 벌금'에서 메인이 법령을 부르지 않았다. 코드가 직접 찾으면 메인이 또 찾아 두 번 붙었다."""
+    monkeypatch.setenv("LAW_CHECK", "1")
+    docs = _SeenDocs()
+    law = _tu("doc_search_law", 2, question="몇 시간 넘으면 벌금", situation=["exceed"])
+    bd = Fake([NOW_Q], [_tu("law_part", has=True, part="몇 시간 넘으면 벌금을 내는지")], [law], [SAID])
+    out = _ask_law(pgdb, bd, "가나에너지 1번 지금 값이랑 몇 시간 넘으면 벌금이야?", docs)
+    assert len(_checks(bd)) == 1 and _checks(bd)[0]["messages"][0]["content"][0]["text"] == "가나에너지 1번 지금 값이랑 몇 시간 넘으면 벌금이야?"
+    told = str(bd.seen[2]["messages"])
+    assert loop_agent.LAW_LEFT.format(part="몇 시간 넘으면 벌금을 내는지") in told and "[아직 조회하지 않은 것]" in told
+    assert bd.seen[2]["toolConfig"]["toolChoice"] == {"any": {}}  # 법령을 부르기 전에는 답하지 않는다
+    assert docs.asked and all(q == "몇 시간 넘으면 벌금" for q in docs.asked)  # 찾는 것은 메인이 한 번만
+    assert out["text"].startswith("가나에너지 굴뚝 1은") and out["text"].count("**법령**") == 1 and "명령을 받습니다. [1]" in out["text"]
+
+
+def test_law_part_the_model_still_skips_is_told_as_unseen(pgdb, loop_on, monkeypatch):
+    monkeypatch.setenv("LAW_CHECK", "1")
+    docs = _SeenDocs()
+    bd = Fake([NOW_Q], [_tu("law_part", has=True, part="벌금")], [_tu("data_status", 2, target="가나에너지 1번 굴뚝")], [SAID])
+    out = _ask_law(pgdb, bd, "가나에너지 1번 지금 값이랑 벌금", docs)
+    assert docs.asked == [] and "40.0%" in out["text"] and out["text"].endswith(loop_agent.unseen_text([("law", "")]))
+
+
+def test_no_law_part_means_no_search(pgdb, loop_on, monkeypatch):
+    monkeypatch.setenv("LAW_CHECK", "1")
+    docs = _SeenDocs()
+    bd = Fake([NOW_Q], [_tu("law_part", has=False, part="")], [SAID])
+    out = _ask_law(pgdb, bd, "가나에너지 1번 지금 값", docs)
+    assert len(_checks(bd)) == 1 and docs.asked == [] and out["text"] == SAID["text"] and "[법령 확인]" not in str(bd.seen[2]["messages"])
+
+
+def test_a_failed_check_changes_nothing(pgdb, loop_on, monkeypatch):
+    monkeypatch.setenv("LAW_CHECK", "1")
+
+    class Broken(Fake):
+        def converse(self, **kw):
+            if (kw.get("toolConfig") or {}).get("toolChoice") == {"tool": {"name": "law_part"}}:
+                raise TimeoutError
+            return super().converse(**kw)
+
+    docs = _SeenDocs()
+    bd = Broken([NOW_Q], [SAID])
+    assert _ask_law(pgdb, bd, "가나에너지 1번 지금 값이랑 벌금", docs)["text"] == SAID["text"] and docs.asked == []
+
+
+def test_no_check_when_the_model_already_searched_the_law_or_it_is_off(pgdb, loop_on, monkeypatch):
+    monkeypatch.setenv("LAW_CHECK", "1")
+    law = _tu("doc_search_law", 2, question="벌금")
+    bd = Fake([NOW_Q, law], [SAID])
+    _ask_law(pgdb, bd, "가나에너지 1번 지금 값이랑 벌금", _SeenDocs())
+    assert _checks(bd) == []
+    bd = Fake([_tu("doc_search_law", question="벌금")], [{"text": "글"}])  # 법령만 물은 말
+    _ask_law(pgdb, bd, "벌금이 얼마야", _SeenDocs())
+    assert _checks(bd) == []
+    monkeypatch.setenv("LAW_CHECK", "0")
+    bd = Fake([NOW_Q], [SAID])
+    assert _ask_law(pgdb, bd, "가나에너지 1번 지금 값이랑 벌금", _SeenDocs())["text"] == SAID["text"] and _checks(bd) == []
+    monkeypatch.setenv("LAW_CHECK", "1")
+    bd = Fake([NOW_Q], [SAID])  # 문서 검색이 없으면(docs=None) 묻지 않는다
+    assert _run(pgdb, bd, "가나에너지 1번 지금 값이랑 벌금")["text"] == SAID["text"] and _checks(bd) == []
+
+
+def test_law_search_failing_after_the_check_keeps_the_measured_part(pgdb, loop_on, monkeypatch):
+    monkeypatch.setenv("LAW_CHECK", "1")
+    bd = Fake([NOW_Q], [_tu("law_part", has=True, part="벌금")], [_tu("doc_search_law", 2, question="벌금")], [{"text": f"{SAID['text']}\n\n{MADE_UP}"}])
+    out = _ask_law(pgdb, bd, "가나에너지 1번 지금 값이랑 벌금", _DownDocs())
+    assert "40.0%" in out["text"] and out["text"].count(loop_agent.LAW_DOWN) == 1 and "과태료" not in out["text"]
+
+
+def test_check_reads_only_the_forced_tool():
+    from app import law_check
+
+    class One:
+        def __init__(self, got):
+            self.got = got
+
+        def converse(self, **kw):
+            assert kw["toolConfig"]["toolChoice"] == {"tool": {"name": "law_part"}} and kw["inferenceConfig"]["maxTokens"] == law_check.MAX_TOKENS
+            return {"output": {"message": {"content": [{"toolUse": {"name": "law_part", "input": self.got}}]}}, "usage": {"inputTokens": 7, "outputTokens": 3}}
+
+    assert law_check.check(One({"has": True, "part": " 벌금 "}), "m", "q") == ("벌금", {"in": 7, "out": 3})
+    assert law_check.check(One({"has": True, "part": ""}), "m", "지금 값과 벌금")[0] == "지금 값과 벌금"  # 부분을 비우면 질문 전체로 찾는다
+    assert law_check.check(One({"has": "true", "part": "벌금"}), "m", "q")[0] == ""  # 참·거짓이 아니면 없는 것으로 본다
+    assert law_check.check(One({}), "m", "q")[0] == ""
+
+
+def test_flow_ends_with_one_summary_line(pgdb, loop_on):
+    """12-10부터 반복형 경로에서 흐름 끝 요약(호출·토큰·시간·비용) 줄이 빠졌다."""
+    out = _run(pgdb, Fake([NOW_Q], [SAID]), "가나에너지 1번 지금 값")
+    last = out["trace"]["steps"][-1]
+    assert last["stage"] == "요약" and last["detail"].startswith("Bedrock 2회 · 입력 20토큰(캐시 읽기 0) · 출력 10토큰 · 도구 1회 · ")
+    assert "· 상태 ok · 약 $" in last["detail"] and len(out["trace"]["ms"]) == len(out["trace"]["steps"])
+    assert sum(1 for x in out["trace"]["steps"] if x["stage"] == "요약") == 1

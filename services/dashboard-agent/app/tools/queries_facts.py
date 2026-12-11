@@ -236,6 +236,12 @@ def missing(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         notice = "끊긴 횟수는 값이 있다가 빈 횟수입니다(한 칸은 30분). 기간 내내 값이 없던 곳은 0번이며 빈 칸 수로 봅니다."
         if quiet:
             notice += f" {'기간 끝 앞 7일' if period.start > period.end - SEEN else '이 기간'}에 {'자료를' if len(items) == len(ALL_ITEMS) else '이 물질 자료를'} 한 번도 보내지 않은 굴뚝 {quiet}곳은 여기에 들어 있지 않습니다."
+    cnt = _reason_cells(db, scope, items, period) if rows and slots else {}
+    if not reason:
+        for r in rows:  # 행이 아예 없는 칸
+            c = cnt.setdefault((r["stack_key"], r["item"]), {})
+            if (gone := int(r["n_slots"]) - sum(c.values())) > 0:
+                c[NO_ROW] = gone
     n_empty = sum(int(r["n_slots"]) for r in rows)
     whole = {"missing_rate": round(100 * n_empty / (n_all * slots), 1)} if not reason and n_all and slots else {}  # 결측률: 굴뚝·물질마다 들어와야 할 칸 중 값이 빈 칸
     if not rows or not slots:
@@ -258,7 +264,9 @@ def missing(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
             "n_times": int(r["n_times"]), "n_slots": int(r["n_slots"]), "rate": round(100 * int(r["n_slots"]) / (slots * (1 if by == "stack" else n_pairs[r["place"]])), 1),
             "longest": int(r["longest"]), **({"last_at": r["last_at"]} if not reason and by == "stack" else {}), **({"items": r["items"]} if merged else {})} for r in shown]
     if by == "stack" and not reason:
-        _add_reasons(db, out, shown, period, slots)
+        for x, r in zip(out, shown, strict=True):
+            why = max(((n, k) for k, n in cnt[(r["stack_key"], r["item"])].items()), default=None)
+            x["why"] = f"{why[1]} {why[0]}칸" if why else None
     cols = [col("place", "굴뚝" if by == "stack" else PLACES[by][0]), *([col("item", "물질")] if by == "stack" else [col("n_stacks", "굴뚝 수")]),
             col("n_times", "횟수" if reason else "끊긴 횟수", "번"), col("n_slots", "칸 수" if reason else "빈 칸 수", "칸"), col("rate", "기간 중 비율", "%"), col("longest", "가장 오래", "칸")]
     if merged and len(items) > 1:
@@ -266,31 +274,43 @@ def missing(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
     if by == "stack" and not reason:
         cols += [col("why", "가장 많은 이유"), col("last_at", "기간 안 마지막 정상 값")]
     n_st, n_si = len({r["stack_key"] for r in rows}), len({r["site_id"] for r in rows})
-    summary = {"n_hit_stacks": n_st, "n_hit_sites": n_si, "n_rows_total": len(groups), "n_silent_stacks": len({r["stack_key"] for r in silent}), "expected_slots": slots, **whole}
-    rate_line = f"전체 결측률은 {whole['missing_rate']:g}%입니다(들어와야 할 {n_all * slots:,}칸 중 값이 빈 {n_empty:,}칸, 가동중지·점검 포함). " if whole else ""
+    summary = {"n_hit_stacks": n_st, "n_hit_sites": n_si, "n_rows_total": len(groups), "n_silent_stacks": len({r["stack_key"] for r in silent}), "expected_slots": slots, "by_reason": _by_reason(cnt), **whole}
+    each = ", ".join(f"{k} {n}곳" for k, n in summary["by_reason"].items())
+    rate_line = f"{period.label} 전체 결측률은 {whole['missing_rate']:g}%입니다(들어와야 할 {n_all * slots:,}칸 중 값이 빈 {n_empty:,}칸, 가동중지·점검 포함). " if whole else ""
     if not out:
-        summary["line"] = f"{rate_line}값이 있다가 끊긴 곳은 없습니다. 기간 내내 값이 없던 굴뚝은 {summary['n_silent_stacks']}곳입니다."
+        summary["line"] = f"{rate_line}상태별 굴뚝 수는 {each}입니다. 값이 있다가 끊긴 곳은 없습니다. 기간 내내 값이 없던 굴뚝은 {summary['n_silent_stacks']}곳입니다."
         return ToolResult("missing", "ok", title, cols, out, summary, meta, notices=[notice])
     x = out[0]
     how = {"times": "가장 자주", "total": "가장 많은 칸에서", "longest": "가장 오래"}[order]
     summary["line"] = (f"{rate_line}{how} {'그랬던' if reason else '값이 빈'} 곳은 {x['place']}{' ' + x['item'] if 'item' in x else ''}로 {x['n_times']}번, {x['n_slots']}칸(기간의 {x['rate']:g}%), 가장 길게 {_hours(x['longest'])}입니다. "
-                       f"{word + '인 칸' if reason else word}이 있던 굴뚝은 {n_st}곳{'' if reason else ', 물질 하나라도 기간 내내 값이 없던 굴뚝은 ' + str(summary['n_silent_stacks']) + '곳'}입니다.")
+                       f"{word + '인 칸' if reason else word}이 있던 굴뚝은 {n_st}곳{'' if reason else ', 물질 하나라도 기간 내내 값이 없던 굴뚝은 ' + str(summary['n_silent_stacks']) + '곳'}입니다. "
+                       f"상태별로 나누면 {each}입니다(한 굴뚝이 여러 상태에 들 수 있음). 자료를 보내지 않은 것은 미수신이고, 가동중지·점검·보수는 따로 봅니다.")
     return ToolResult("missing", "ok", title, cols, out, summary, meta, notices=[notice])
 
 
-def _add_reasons(db: Db, out: list[dict], shown: list[dict], period: Period, slots: int) -> None:
-    """보이는 줄에만 가장 많은 이유(측정 상태)를 붙인다."""
-    codes = {c: label for c, (cs, label) in ((c, v) for v in REASONS.values() for c in v[0])}
-    cnt: dict[tuple[str, str], dict[str, int]] = defaultdict(lambda: defaultdict(int))
-    for r in db.query("""SELECT stack_key, item, status_code, (value IS NULL) AS no_value, count(*) AS n FROM obs.measurement_30m
-                         WHERE stack_key = ANY(%s) AND measured_at >= %s AND measured_at < %s GROUP BY 1, 2, 3, 4""", [sorted({r["stack_key"] for r in shown}), period.start, period.end]):
-        ok = r["status_code"] == 0 and not r["no_value"]
-        cnt[(r["stack_key"], r["item"])]["정상" if ok else codes.get(r["status_code"], "값 없음")] += int(r["n"])
-    for x, r in zip(out, shown, strict=True):
-        c = cnt[(r["stack_key"], r["item"])]
-        c["자료가 오지 않음"] = slots - sum(c.values())
-        why = max(((n, k) for k, n in c.items() if k != "정상" and n > 0), default=None)
-        x["why"] = f"{why[1]} {why[0]}칸" if why else None
+NO_ROW = "수집 기록 없음"  # 우리가 받은 자료에 그 칸이 없다. 사업장이 보내지 않은 것(미수신)과 다르다
+
+
+def _reason_cells(db: Db, scope: Scope, items: list[str], period: Period) -> dict[tuple[str, str], dict[str, int]]:
+    """굴뚝·물질마다 정상이 아닌 칸의 이유(측정 상태)별 칸 수."""
+    label = {c: name for cs, name in REASONS.values() for c in cs}
+    where, sp = scope.sql()
+    out: dict[tuple[str, str], dict[str, int]] = {}
+    for r in db.query(f"""WITH st AS ({stacks_sql(where)}) SELECT st.stack_key, m.item, m.status_code, count(*) AS n FROM obs.measurement_30m m JOIN st ON {stacks_on(scope, "m")}
+                          WHERE m.item = ANY(%s) AND m.measured_at >= %s AND m.measured_at < %s AND NOT coalesce({VALID}, false) GROUP BY 1, 2, 3""", [*sp, items, period.start, period.end]):
+        c = out.setdefault((r["stack_key"], r["item"]), {})
+        k = label.get(r["status_code"], "값 없음")
+        c[k] = c.get(k, 0) + int(r["n"])
+    return out
+
+
+def _by_reason(cnt: dict[tuple[str, str], dict[str, int]]) -> dict[str, int]:
+    """이유마다 그런 칸이 있던 굴뚝 수. '안 보내는 곳'(미수신)과 가동중지·점검을 섞지 않게(12-10 결정). 미수신을 맨 앞에."""
+    got: dict[str, set[str]] = defaultdict(set)
+    for (key, _item), c in cnt.items():
+        for k in c:
+            got[k].add(key)
+    return {k: len(got[k]) for k in sorted(got, key=lambda k: (k != "미수신", -len(got[k]), k))}
 
 
 def stack_stages(db: Db, scope: Scope, items: list[str], period: Period, peak: bool) -> list[dict]:

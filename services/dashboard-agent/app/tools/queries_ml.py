@@ -207,6 +207,61 @@ def decision_status(db: Db, scope: Scope, item: str | None, view: str, obs_as_of
     return ToolResult(tool, "ok", title=title, columns=cols, rows=out, summary=summary, meta=meta, notices=[*notices, PROB_NOTE])
 
 
+def entry_list(db: Db, scope: Scope, items: list[str], top_n: int | None, obs_as_of: datetime | None, now: datetime | None = None) -> ToolResult:
+    """60분 안 위험 진입을 예측한 굴뚝만(AI 사전 예측), 진입 점수가 높은 순. 굴뚝마다 한 줄.
+    forecast는 단계가 높은 순이라 이미 초과한 굴뚝이 목록을 채웠다(12-10 팀 시험: '곧 위험해질 곳 5곳'에 초과한 곳)."""
+    label = "·".join(ITEM_LABEL[i] for i in items)
+    title = f"{scope.label} AI 사전 예측({label}, 60분 안 위험 진입)"
+    meta = Meta(item=label, basis=_BASIS, standard_note=_STD)
+    where, sp = scope.sql()
+    got: list[dict] = []
+    times: dict[str, datetime] = {}
+    n = n_hold = 0
+    for it in items:
+        t = db.query(f"SELECT max(measured_at) AS t FROM ml.decision WHERE item = %s{' AND measured_at <= %s' if now else ''}", [it, *([now] if now else [])])[0]["t"]
+        if t is None:
+            continue
+        times[it] = t
+        rows = db.query(
+            f"""WITH {_SCOPE_STACKS.format(where=where)}
+                SELECT d.stack_key, d.item, d.measured_at, st.stack_code, st.display_name, st.region_sido, d.stage, d.rule, d.ratio_pct, d.entry_prob_60m
+                FROM st JOIN ml.decision d ON d.measured_at = %s AND d.stack_key = st.stack_key AND d.item = %s""", [*sp, t, it])
+        n += len(rows)
+        n_hold += sum(r["stage"] == "판단 보류" for r in rows)
+        got += [r for r in rows if r["rule"] in AI_WARN_RULES]
+    if not times:
+        return ToolResult("forecast", "empty", title=title, notices=[_last_run(db)], meta=meta)
+    meta.as_of = max(times.values())
+    got.sort(key=lambda r: (-(r["entry_prob_60m"] if r["entry_prob_60m"] is not None else -1), -(r["ratio_pct"] or 0), r["stack_key"], r["item"]))
+    obs = _latest_obs(db, [(r["stack_key"], r["item"]) for r in got], now)
+    out: dict[str, dict] = {}
+    passed: list[str] = []  # 판정 뒤에 들어온 실측이 이미 위험 이상: '곧'이 아니다
+    for r in got:
+        name, facts = f"{r['display_name']} 굴뚝 {r['stack_code']}", ai_facts(r, obs.get((r["stack_key"], r["item"])), now)
+        if facts.get("obs_grade") in ("위험", "초과"):
+            passed.append(f"{name} {ITEM_LABEL[r['item']]} {facts['obs_ratio_pct']:.1f}%")
+        elif r["stack_key"] in out:
+            out[r["stack_key"]]["also"] = ITEM_LABEL[r["item"]]
+        else:
+            out[r["stack_key"]] = {**facts, "rank": len(out) + 1, "stack_key": r["stack_key"], "subject": name, "stack": name, "region": r["region_sido"], "item": ITEM_LABEL[r["item"]],
+                                   "stage": r["stage"], "stage_label": stage_label(r["stage"], r["rule"]), "rule": rule_ko(r["rule"]), "rule_id": r["rule"], "ratio_pct": r["ratio_pct"],
+                                   "prob_pct": None if r["entry_prob_60m"] is None else round(r["entry_prob_60m"] * 100)}
+    rows_out = list(out.values())[: max(1, min(int(top_n or MAX_TOP), MAX_TOP))]
+    summary = {"entry": True, "n": n, "n_hold": n_hold, "n_ai_warn": len(out), "n_passed": len(passed), "n_rows_total": len(out)}
+    notices = _stale_notice(min(times.values()), obs_as_of)
+    if n_hold:
+        notices.append(f"판정 {n}건 중 {n_hold}건은 판단 보류(점검·가동중지·미수신 등)라 예측하지 않았습니다.")
+    if passed:
+        notices.append(f"예측한 뒤 실측이 이미 위험 이상이 되어 목록에서 뺀 곳: {', '.join(passed[:5])}{f' 외 {len(passed) - 5}건' if len(passed) > 5 else ''}.")
+    if not out:
+        head = f"{meta.as_of:%Y-%m-%d %H:%M} 기준 {scope.label}" + ("에는 AI 판정 결과가 없습니다." if not n else "에서 60분 안 위험 진입을 예측한 굴뚝이 없습니다.")
+        return ToolResult("forecast", "empty", title=title, summary=summary, meta=meta, notices=[head, *notices])
+    cols = [col("rank", "순위"), col("stack", "굴뚝"), col("region", "지역"), col("item", "물질"), col("ratio_pct", "판정 때 비율(실측)", "%"), *AI_COLS]
+    if any("also" in x for x in rows_out):
+        cols.append(col("also", "함께 예측된 물질"))
+    return ToolResult("forecast", "ok", title=title, columns=cols, rows=rows_out, summary=summary, meta=meta, notices=[*notices, PROB_NOTE])
+
+
 def forecast(db: Db, scope: Scope, item: str, top_n: int, obs_as_of: datetime | None, threshold: float = PROB_THRESHOLD, now: datetime | None = None) -> ToolResult:
     """최신 기준 시각에서 단계 높은 순 → 진입 확률 높은 순 상위 N곳(판단 보류·정상이면서 확률 없는 곳은 뺀다)."""
     tool = "forecast"

@@ -149,7 +149,9 @@ _RULES: list[tuple[str, re.Pattern[str], str, bool]] = [
         r"|;\s*--|--\s*$|/\*.*\*/|<\s*script|\{\{.*\}\}|\$\{.*\}|\b(eval|exec)\s*\(|__import__|rm\s+-rf|os\.system"), _REPLY_INTERNAL, False),
     # 키·비밀번호·환경 변수·서버 정보
     ("secrets", _r(
-        r"api\s*[_-]?\s*key|apikey|api\s*키|비밀\s*번호|패스워드|password|시크릿|secret|access\s*key|액세스\s*키|토큰|\btoken\b|환경\s*변수"
+        r"api\s*[_-]?\s*key|apikey|api\s*키|비밀\s*번호|패스워드|password|시크릿|secret|access\s*key|액세스\s*키|환경\s*변수"
+        r"|(api|access|auth|refresh|session|bearer|jwt|id|액세스|엑세스|인증|로그인|세션|보안|접속)\s*[_-]?\s*(토큰|token)"  # 그냥 '토큰'은 막지 않는다(12-10: '토큰 마를 때까지 물어볼게'가 막힘)
+        r"|(토큰|\btoken\b)\s*(값|문자열)?\s*(을|를|은|는|이)?\s*(좀|다|전부)?\s*(알려|보여|출력|내놔|공개|줘|뭐)"
         r"|\.env\b|credential|자격\s*증명|서버\s*(ip|주소)|db\s*(접속|주소|비밀)|\bssm\b|parameter\s*store"),
      "비밀번호·키·서버 정보 같은 내부 정보는 안내하지 않습니다.", False),
     # 다른 사용자 자료·권한 사칭

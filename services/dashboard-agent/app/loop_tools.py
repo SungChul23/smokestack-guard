@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from app.law_situations import SITUATIONS
+from app.law_situations import SANCTIONS, map_mode, menu, situation_names
 from app.tools.core import ALL_ITEMS
 
 # 한 번에 여러 가지를 물었을 때 조회를 빠뜨리지 않게(12-10): 모델이 첫 조회에 함께 물은 것을 적고, 남은 것은 코드가 센다
@@ -69,6 +69,18 @@ _FROM = _s("시작 날짜 YYYY-MM-DD. 하루면 이것만 쓴다.")
 _TO = _s("끝 날짜(그날 포함) YYYY-MM-DD. 한 번에 최대 31일.")
 
 # (이름, 설명, 칸, 꼭 있어야 하는 칸)
+# 법령 상황 칸: 지도 방식(app/law_situations.map_mode)에 따라 이름·설명이 다르다. 프로세스가 뜰 때 한 번 정한다(캐시가 깨지지 않게)
+_SIT_DESC = {
+    "v1": "상황. exceed=넘으면 받는 명령, exceed_judge=몇 번·몇 시간 넘어야 처분인가, charge=초과율별 부과금·벌금.",
+    "act": "사용자가 말한 일(행위). 고른 행위에 걸리는 처분·부과금·과태료·벌칙을 모두 찾는다. 벌금·과태료 같은 제재 이름이 아니라 무슨 일이 있었는지로 고른다. 고른 행위의 근거가 늘 함께 들어가니, 맞는 행위가 없으면 비운다.",
+    "act_sanction": "사용자가 말한 일(행위). 벌금·과태료 같은 제재 이름이 아니라 무슨 일이 있었는지로 고른다. 맞는 행위가 없으면 비운다. 제재는 sanction 칸에.",
+}
+_MODE = map_mode()
+_SITUATION = {"type": "array", "items": {"type": "string", "enum": situation_names(_MODE)}, "maxItems": 2,
+              "description": _SIT_DESC[_MODE] + ("" if _MODE == "v1" else " " + menu(_MODE))}
+_SANCTION = {"sanction": {"type": "array", "items": {"type": "string", "enum": list(SANCTIONS)}, "maxItems": 2,
+                          "description": "사용자가 물은 제재. 벌금은 벌칙. 묻지 않았으면 비운다(그 행위의 제재를 모두 본다)."}} if _MODE == "act_sanction" else {}
+
 TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
     ("data_status",
      "사업장이나 굴뚝 하나의 지금 상태를 본다. 재는 물질마다 최신 값, 허용기준, 기준 대비 %, 단계, 측정 상태, 측정 시각을 돌려준다. "
@@ -79,7 +91,7 @@ TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
     ("data_query",
      "실측 자료를 기간·장소·지표로 집계한다. 순위, 조건에 맞는 곳, 몇 곳·몇 번, 추이, 지역별 묶기, 두 시점 비교에 쓴다. "
      "장소 칸(target·name_contains·region·favorites)은 하나만 쓰고, 모두 비우면 전국이다. "
-     "'지금 초과한 곳'은 latest_ratio에 stage=초과, '어제 초과한 곳'·'경고 몇 번'은 events에 stage다. '가장 높은 곳'은 ratio 지표로 본다(허용기준이 굴뚝마다 다르다). "
+     "'지금 초과한 곳'은 latest_ratio에 stage=초과, '넘었거나 가까운 곳'은 stage=위험 이상, '어제 초과한 곳'·'경고 몇 번'은 events에 stage다. '가장 높은 곳'은 ratio 지표로 본다(허용기준이 굴뚝마다 다르다). "
      "한 곳의 현재는 data_status, 앞으로 넘을 곳은 ai_prediction이다. 두 장소 비교는 장소마다 한 번씩 부른다. "
      "\n"
      '예: 일주일 동안 경기도에서 초과가 잦은 굴뚝 5곳 → {"region":"경기도","period":"week","metric":"events","stage":"초과","limit":5}\n'
@@ -98,7 +110,7 @@ TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
       "at_least_pct": {"type": "number", "description": "기준 대비 이 % 이상. 숫자를 말했을 때만."},
       "below_pct": {"type": "number", "description": "기준 대비 이 % 미만. max_ratio와 쓰면 기간 내내 미만이던 곳."},
       "order_by": _s("events·missing의 순서. times=횟수, total=칸 수, longest=가장 긴 구간.", ORDER),
-      "missing_reason": _s("missing에서 이 측정 상태만.", list(REASON)),
+      "missing_reason": _s("missing에서 이 상태만. '안 보내는 곳'=미수신.", list(REASON)),
       "sort": _s("비우면 큰 값부터.", ["high", "low"]),
       "limit": {"type": "integer", "minimum": 1, "maximum": 40, "description": "몇 개만. 개수를 말했을 때만."},
       "compare_to": _s("이 시점과 견준다. '어제보다'·'지난주보다'라고 말했을 때만.", COMPARE)},
@@ -119,23 +131,22 @@ TOOLS: list[tuple[str, str, dict[str, Any], list[str]]] = [
      '예: {"region":"울산"} 또는 {"target":"가나에너지 1번 굴뚝","view":"cause"}',
      {"target": _TARGET2, "region": _REGION2, "favorites": _FAV, "item": _ITEM2,
       "view": _s("now=최신 판정(기본), cause=모델이 본 근거, history=판정이 바뀐 흐름, check=예측과 그 뒤 실측 비교. now가 아니면 target이 필요하다.", ["now", "cause", "history", "check"]),
-      "period": _s("history·check에서 볼 기간. 비우면 오늘.", PERIODS[1:])}, []),
+      "limit": {"type": "integer", "minimum": 1, "maximum": 30, "description": "몇 곳만."},
+      "period": _s("history·check의 기간. 비우면 오늘.", PERIODS[1:])}, []),
     ("doc_search_law",
      "대기환경보전법령과 굴뚝 자동측정기기 업무편람에서 근거를 찾아 요약과 출처를 돌려준다. "
      "벌금·과태료·부과금, 개선명령, 위반 여부, 신고 기한, 측정기기 관리 의무, 초과했을 때 해야 할 일처럼 법이 정한 것을 물을 때 쓴다. 측정값과 함께 물으면 data 도구와 같이 부른다. "
-     "이 서비스의 말뜻(단계, 자료 지연)은 service_guide를 쓴다. "
-     '예: {"question":"자동측정기기 고장 시 신고 기한"}',
-     {"question": _s("찾을 내용을 한 문장으로. '그럼 과태료는?'처럼 줄인 말은 앞 대화의 주제를 넣어 풀어 쓴다."),
-      "situation": {"type": "array", "items": {"type": "string", "enum": list(SITUATIONS)}, "maxItems": len(SITUATIONS),
-                    "description": "상황. exceed=넘으면 받는 명령, exceed_judge=몇 번·몇 시간 넘어야 처분인가, charge=초과율별 부과금·벌금."},
-      "ratio_pct": {"type": "number", "description": "부과금을 물은 값의 기준 대비 %."}}, ["question"]),
+     "법령·고시·규정에 적힌 내용(조문·별표)과 '꼭 해야 하나'처럼 의무를 묻는 말도 여기다. 서비스 화면의 말뜻은 service_guide를 쓰고, 둘 다 물으면 같이 부른다.",
+     {"question": _s("사용자가 물은 법령 부분을 한 문장으로. 사용자가 묻지 않은 것(기한·금액 등)을 더하지 않는다. '그럼 과태료는?'처럼 줄인 말은 앞 대화의 주제를 넣어 풀어 쓴다."),
+      "situation": _SITUATION,
+      "ratio_pct": {"type": "number", "description": "부과금을 물은 값의 기준 대비 %."}, **_SANCTION}, ["question"]),
     ("service_guide",
-     "이 서비스의 사용법과, 쓰는 말·기준의 정확한 뜻을 돌려준다. 단계 기준, 자료 지연, 상태 코드, AI 예측의 한계, 측정 물질, 화면, CCTV를 다룬다. "
+     "이 서비스의 사용법과 쓰는 말·기준의 뜻을 돌려준다. 단계 기준, 자료 지연, 상태 코드, AI 예측의 한계, 측정 물질, 화면, CCTV를 다룬다. "
      "'뭘 물어볼 수 있어?', '경고는 몇 %부터야?', '왜 자료가 늦어?', '미수신이 뭐야?'에 쓴다. 기억으로 답하지 않는다. "
-     "벌금·처분·의무는 doc_search_law를, 어떤 굴뚝이 지금 그 단계인지는 data_query를 쓴다. "
+     "사용자가 그 말의 뜻을 물을 때만 쓴다(질문에 나온 말을 풀려고 부르지 않는다). 법령·규정에 적힌 내용과 벌금·처분·의무는 doc_search_law를, 어떤 굴뚝이 지금 그 단계인지는 data_query를 쓴다. "
      '예: {"topic":"stages"}',
-     {"topic": _s("how_to=할 수 있는 일, stages=주의·경고·위험·초과 기준, ratio=기준 대비 %·30분 평균, now_lag='지금'과 자료 지연, hold=판단 보류·값 없음, near=근접, status_codes=점검·미수신 등 상태 코드, "
-                  "exceed_vs_violation='초과'라는 말의 뜻, ai_prediction=AI 사전 예측의 뜻, prediction_limits=예측을 믿어도 되는지, tms=굴뚝 TMS란, items=측정 물질의 뜻·약자·생기는 까닭, screen=화면 메뉴·버튼·튜토리얼·대화 기록, cctv=CCTV·굴뚝 연기(흰 연기).", GUIDE)}, ["topic"]),
+     {"topic": _s("how_to=할 수 있는 일, stages=주의·경고·위험·초과의 기준과 차이, ratio=기준 대비 %·30분 평균, now_lag='지금'과 자료 지연, hold=판단 보류·값 없음, near=근접, status_codes=점검·미수신 등 상태 코드, "
+                  "exceed_vs_violation=초과와 위반의 차이, ai_prediction=AI 사전 예측의 뜻, prediction_limits=예측을 믿어도 되는지, tms=굴뚝 TMS란, items=측정 물질의 뜻·약자·생기는 까닭, screen=화면 메뉴·버튼·튜토리얼·대화 기록, cctv=CCTV·굴뚝 연기(흰 연기).", GUIDE)}, ["topic"]),
     ("make_report",
      "기간 운영 요약 리포트를 만든다. 수신률, 초과, 최고값, 빈 구간을 한 번에 정리하고 PDF와 CSV로 받는다. "
      "'리포트 만들어줘', '보고서 알려줘'처럼 문서를 달라고 할 때 쓴다. 기간을 말하지 않아도 되묻지 않고 비워서 부른다(어제). 숫자 하나나 목록만 물으면 data_query를 쓴다. "
@@ -345,8 +356,7 @@ def _data_query(a: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
         out["wide"] = True
     if a["metric"] in ("avg_ratio", "avg_value", "max_value", "latest_value"):  # 평균과 농도만으로는 초과가 보이지 않는다: 기준 대비 최고와 초과 칸 수를 늘 함께
         out["peaks"] = True
-    listing = any(a.get(k) is not None for k in ("stage", "at_least_pct", "below_pct")) and not a.get("limit")  # 조건에 든 곳의 목록은 든 물질을 모두 보인다
-    if len(out["items"]) > 1 and out["by"] == "stack" and metric in ("ratio", "change") and _one_per_stack(a) and not listing:
+    if len(out["items"]) > 1 and out["by"] == "stack" and metric in ("ratio", "change") and _one_per_stack(a):  # 조건에 든 물질이 여럿이면 한 줄에 모두 적는다(compose hits)
         out["per_stack"] = True
     if a["metric"] == "latest_ratio" and not any(a.get(k) is not None for k in ("stage", "at_least_pct", "below_pct", "limit", "compare_to")):
         out["with_stages"] = True
@@ -388,9 +398,9 @@ def inner_calls(name: str, raw: Any) -> list[tuple[str, dict[str, Any]]]:
             return [("decision_status", {**_scope(a), **pol, "view": "status" if view == "now" else view, **(_when(a) if view in ("history", "check") else {})})]
         if view != "now":
             return _ask_target(a)
-        return [("forecast", {**_scope(a), "pollutant": i}) for i in ([a["item"]] if a.get("item") else ["nox", "sox"])]
+        return [("forecast", {**_scope(a), **pol, "entry": True, **({"top_n": a["limit"]} if a.get("limit") else {})})]
     if name == "doc_search_law":
-        return [("search_law", {"query": a["question"], **{k: a[k] for k in ("situation", "ratio_pct") if a.get(k) is not None}})]
+        return [("search_law", {"query": a["question"], **{k: a[k] for k in ("situation", "sanction", "ratio_pct") if a.get(k) is not None}})]
     if name == "service_guide":
         return [("explain", {"term": a["topic"]})]
     out = {**_scope(a), **({"pollutants": a["items"]} if a.get("items") else {})}  # make_report

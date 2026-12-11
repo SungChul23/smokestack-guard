@@ -732,6 +732,8 @@ def _card_decision(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
 
 
 def _card_forecast(ctx: Ctx, a: dict, scope: Scope) -> ToolResult:
+    if a.get("entry"):  # 자유 입력(반복형): 위험 진입을 예측한 곳만, 물질을 합친 목록 하나
+        return qml.entry_list(ctx.db, scope, [_item(a)] if a.get("pollutant") in ITEMS else list(ITEMS), a.get("top_n"), _asof(ctx), now=ctx.now)
     if _item(a) not in ITEMS:
         return ToolResult("forecast", "empty", notices=[f"AI 예측은 {', '.join(ITEM_LABEL[i] for i in ITEMS)}만 있습니다."])
     return qml.forecast(ctx.db, scope, _item(a), int(a.get("top_n") or 10), _asof(ctx), now=ctx.now)
@@ -768,7 +770,7 @@ HANDLERS: dict[str, Handler] = {
     "status_help": _h(_card_status_help, None),
     # spec 324: AI 판정 결과(ml.decision). 실측 목록(attention)과 구분: 단계·진입 확률·판정 근거는 이 두 도구다
     "decision_status": _h(_card_decision, "site", "pollutant", "view", "period", "date", "date_from", "date_to"),
-    "forecast": _h(_card_forecast, "any", "pollutant", "top_n"),
+    "forecast": _h(_card_forecast, "any", "pollutant", "top_n", "entry"),
 }
 
 

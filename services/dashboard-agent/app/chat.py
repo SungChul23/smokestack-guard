@@ -151,6 +151,7 @@ class _Ledger:
     calls: list[dict[str, Any]] = field(default_factory=list)
     tokens_in: int = 0
     tokens_cache: int = 0
+    tokens_write: int = 0  # 캐시 쓰기(입력 토큰에 들어 있지 않다, 12-11)
     tokens_out: int = 0
     extra: list[dict[str, Any]] = field(default_factory=list)  # 모델이 아닌 Bedrock 호출(가드레일)
 
@@ -168,7 +169,8 @@ def bedrock_usage(results: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], 
         if s.get("model"):
             a, b = int(s.get("tokens_in") or 0), int(s.get("tokens_out") or 0)
             tin, tout = tin + a, tout + b
-            rows.append({"purpose": "law_summary", "model": s["model"], "tokens_in": a, "tokens_out": b})
+            rows.append({"purpose": "law_summary", "model": s["model"], "tokens_in": a, "tokens_out": b,
+                         "cache_read": int(s.get("tokens_cache_read") or 0), "cache_write": int(s.get("tokens_cache_write") or 0)})
         if s.get("guarded"):
             rows.append({"purpose": "guardrail_output", "on": "law_summary"})
     return rows, tin, tout
@@ -427,6 +429,8 @@ def _emit_ask_log(inp: AskInput, out: dict[str, Any] | None, led: _Ledger, ms: i
     law = next((r for r in results if r.get("tool") == "search_law" and (r.get("summary") or {}).get("model")), None)
     tokens_in = led.tokens_in + sum(int((r.get("summary") or {}).get("tokens_in") or 0) for r in results)
     tokens_out = led.tokens_out + sum(int((r.get("summary") or {}).get("tokens_out") or 0) for r in results)
+    cache_read = led.tokens_cache + sum(int((r.get("summary") or {}).get("tokens_cache_read") or 0) for r in results)
+    cache_write = led.tokens_write + sum(int((r.get("summary") or {}).get("tokens_cache_write") or 0) for r in results)
     answer_status = out.get("status")
     # A의 현황판(spec 020 agent_daily)은 status=error를 '답변 오류'로 센다. 모델 실패로 답을 못 한 unavailable은 오류로 남긴다(FR-13 전과 같은 값).
     # 실제 답 상태는 answer_status 칸에 따로 둔다(partial은 일부라도 답했으므로 오류로 세지 않는다)
@@ -438,7 +442,7 @@ def _emit_ask_log(inp: AskInput, out: dict[str, Any] | None, led: _Ledger, ms: i
         request_id=request_id, sub=inp.sub, user=inp.username, status=status, answer_status=answer_status, error=error,
         blocked_by=_blocked_by((out.get("trace") or {}).get("steps", [])),
         question=_cut(mask_pii(normalize(inp.message)), 500),
-        bedrock={"model": model_id, "calls": len(led.calls), "tokens_in": tokens_in, "tokens_cache_read": led.tokens_cache, "tokens_out": tokens_out,
+        bedrock={"model": model_id, "calls": len(led.calls), "tokens_in": tokens_in, "tokens_cache_read": cache_read, "tokens_cache_write": cache_write, "tokens_out": tokens_out,
                  "out": [{"n": c["n"], "tools": c["tools"], "text": c["text"]} for c in led.calls]},
         plan=out.get("plan"),
         compose={k: v for k, v in (out.get("lead") or {}).items() if k != "text"} or None,  # 연결 요약: by(model|template)·ms·errors
@@ -448,7 +452,7 @@ def _emit_ask_log(inp: AskInput, out: dict[str, Any] | None, led: _Ledger, ms: i
         steps_ms=(out.get("trace") or {}).get("ms", []),
         ms=ms,
         orch=out.get("orch"),  # 오케스트레이션(spec 326): 처리한 분야·분류 방식·넘기기. 단일 경로(AGENT_ORCH=0)면 없음
-        cost_usd_est=cost_usd_est(tokens_in, tokens_out, led.tokens_cache),  # 토큰 × Haiku 4.5 단가(추정, app/pricing.py)
+        cost_usd_est=cost_usd_est(tokens_in, tokens_out, cache_read, cache_write),  # 토큰 × Haiku 4.5 단가(추정, app/pricing.py)
     )
 
 
@@ -472,9 +476,24 @@ def ask(inp: AskInput, **kw: Any) -> dict[str, Any]:
     # 대화 기록(spec 323)이 쓸 요약: 서버 응답 직전에 main.py가 떼어 낸다(화면으로 보내지 않는다)
     law, law_in, law_out = bedrock_usage(out.get("results") or [])
     # calls = 이 질문의 Bedrock 호출 전부(purpose: tool_choice·compose·kb_retrieve·law_summary·guardrail_input·guardrail_output). 토큰은 모델 호출 합
-    out["_ledger"] = {"request_id": rid, "ms": ms, "tokens": {"in": led.tokens_in + law_in, "cache_read": led.tokens_cache, "out": led.tokens_out + law_out},
+    law_cache = [sum(int(x.get(k) or 0) for x in law) for k in ("cache_read", "cache_write")]
+    out["_ledger"] = {"request_id": rid, "ms": ms, "tokens": {"in": led.tokens_in + law_in, "cache_read": led.tokens_cache + law_cache[0], "cache_write": led.tokens_write + law_cache[1],
+                                                         "out": led.tokens_out + law_out},
                       "calls": [*led.calls, *law, *led.extra]}
+    _summary_step(out, ms)
     return out
+
+
+def _summary_step(out: dict[str, Any], ms: int) -> None:
+    """흐름 맨 끝 한 줄: 모델 호출 수·토큰·도구 수·걸린 시간·상태·추정 비용(12-11: 반복형 경로에서 빠졌던 것을 모든 경로에 다시)."""
+    tr, t = out.get("trace") or {}, out["_ledger"]["tokens"]
+    if "steps" not in tr:
+        return
+    n_bedrock = sum(1 for x in tr["steps"] if x["kind"] == "bedrock")
+    usd = cost_usd_est(t["in"], t["out"], t["cache_read"], t["cache_write"])
+    tr["steps"].append({"kind": "code", "stage": "요약", "detail": f"Bedrock {n_bedrock}회 · 입력 {t['in']}토큰(캐시 읽기 {t['cache_read']}) · 출력 {t['out']}토큰 · "
+                                                                f"도구 {len(out.get('results') or [])}회 · {ms}ms · 상태 {out.get('status')} · 약 ${usd:.4f}(추정)"})
+    tr.setdefault("ms", []).append(ms)
 
 
 def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, favorites: list[str], guardrail: Guardrail | None = None, docs: DocSearch | None = None, model_id: str = MODEL_ID,
@@ -647,6 +666,7 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             led.calls.append({"n": model_calls, "purpose": "tool_choice", "tools": [{"tool": c["tool"], "args": _args_for_log(c["args"])} for c in public], "text": _cut(mask_pii(text), 300)})
             led.tokens_in += int(usage.get("inputTokens", 0))
             led.tokens_cache += int(usage.get("cacheReadInputTokens", 0))
+            led.tokens_write += int(usage.get("cacheWriteInputTokens", 0))
             led.tokens_out += int(usage.get("outputTokens", 0))
             tr.add("bedrock", f"모델 호출 {model_calls}", f"{shown} · {ms}ms · 입력 {usage.get('inputTokens', '?')}토큰(캐시 {usage.get('cacheReadInputTokens', 0)})")
 
@@ -890,10 +910,6 @@ def _ask(inp: AskInput, *, led: _Ledger, db: Any, bedrock: Any, now: datetime, f
             guard_log("guardrail", "OUTPUT", "ERROR", type(e).__name__, None, inp.sub, final)
             tr.add("guardrail", "가드레일 출력", f"호출 실패({type(e).__name__}) → 그대로 보냄")
 
-    law_in = sum(int((r.get("summary") or {}).get("tokens_in") or 0) for r in out["results"] if r.get("tool") == "search_law")
-    law_out = sum(int((r.get("summary") or {}).get("tokens_out") or 0) for r in out["results"] if r.get("tool") == "search_law")
-    n_bedrock = sum(1 for s in tr.steps if s["kind"] == "bedrock")
-    tr.add("code", "요약", f"Bedrock {n_bedrock}회 · 입력 {led.tokens_in + law_in}토큰(캐시 읽기 {led.tokens_cache}) · 출력 {led.tokens_out + law_out}토큰 · 도구 {tool_calls}회 · {int((time.perf_counter() - t0) * 1000)}ms · 상태 {out['status']}")
     out["text"] = final
     out["result"] = out["results"][0] if out["results"] else None
     return out
@@ -999,7 +1015,8 @@ def _card_slots(card: str) -> set[str]:
     return {s["slot"] for s in c["slots"]} if c else set()
 
 
-def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trace, out: dict[str, Any], *, docs: DocSearch | None = None, guardrail: Guardrail | None = None, question: str = "") -> ToolResult | None:
+def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trace, out: dict[str, Any], *, docs: DocSearch | None = None, guardrail: Guardrail | None = None, question: str = "",
+              asked: str = "") -> ToolResult | None:
     """도구 하나 실행. 대상 이름이 필요한데 없으면 out["form"]을 채우고 None."""
     args = {k: v for k, v in args.items() if k != "then"}  # 이어 보기는 루프가 따로 실행한다
     if tool == "request_form":
@@ -1043,7 +1060,7 @@ def _run_tool(tool: str, args: dict[str, Any], inp: AskInput, ctx: Ctx, tr: Trac
         out["form"] = {"card": card, "args": {**prefill, **_known_args(args.get("known"), missing, card)}, "missing": missing, "message": msg}
         return None
     if tool == "search_law":
-        return _search_law(args, tr, docs, guardrail, question)
+        return _search_law(args, tr, docs, guardrail, question, asked=asked, history=law_history(inp) if asked else "")
     if tool == "explain":  # 용어 뜻(12-08): 정해 둔 문장(app/glossary.py). 상태 코드는 DB 상태 코드 표
         from app.glossary import TERMS
 
@@ -1175,21 +1192,31 @@ def _in_time(fn: Any, limit_s: float) -> Any:
         pool.shutdown(wait=False)
 
 
-def _search_law(args: dict[str, Any], tr: Trace, docs: DocSearch | None, guardrail: Guardrail | None, question: str) -> ToolResult:
+def law_history(inp: AskInput, turns: int = 2) -> str:
+    """법령 요약 모델에 줄 직전 대화(질문과 답 앞부분). '그건 어떤거야?'가 무엇을 가리키는지 요약 모델도 알게 한다(12-11 실측 #28)."""
+    return "\n".join(f"- 사용자: {str(h.get('q') or '')[:200]} → 답: {' '.join(str(h.get('result') or '').split())[:300]}" for h in inp.history[-turns:] if h.get("q"))
+
+
+def _search_law(args: dict[str, Any], tr: Trace, docs: DocSearch | None, guardrail: Guardrail | None, question: str, asked: str = "", history: str = "") -> ToolResult:
     """법령·문서 검색. 지식 기반(현행만)에서 찾아 근거 조각만으로 요약하고, 숫자·인용을 코드가 확인한다. 꺼져 있으면 요청만 기록한다."""
     q, pol = str(args.get("query") or ""), args.get("pollutant")
     picked = [str(d) for d in (args.get("docs") or []) if isinstance(d, str)][:3]  # 법령 Agent가 고른 문서(12-06, 힌트)
     sits = [str(x) for x in (args.get("situation") or []) if isinstance(x, str)][:2]  # 상황 지도(12-08, app/law_situations)
-    tr.add("card", "법령 검색 요청", f"검색어 '{q}'" + (f" · 물질 {pol}" if pol else "") + (f" · 문서 {', '.join(picked)}" if picked else "") + (f" · 상황 {', '.join(sits)}" if sits else ""))
+    tr.add("card", "법령 검색 요청", f"검색어 '{q}'" + (f" · 물질 {pol}" if pol else "") + (f" · 문서 {', '.join(picked)}" if picked else "") + (f" · 상황 {', '.join(sits)}" if sits else "")
+           + (f" · 제재 {', '.join(args.get('sanction') or [])}" if args.get("sanction") else ""))
     if docs is None:
         tr.add("card", "문서 검색", "건너뜀(지식 기반에 연결되지 않음 — 서버에서 자동으로 켜짐)")
         return ToolResult("search_law", "unsupported", title="법령 검색", notices=[f"법령 검색은 이 환경에서 아직 연결되지 않았습니다. 요청은 기록했습니다: '{q}'"])
     try:
-        more = {k: v for k, v in (("docs", picked), ("situations", sits)) if v}  # 고른 것이 있을 때만 넘긴다(카드 경로는 검색어·물질만)
+        sanc = [str(x) for x in (args.get("sanction") or []) if isinstance(x, str)][:2]  # 물은 제재(지도 방식 act_sanction에서만)
+        more = {k: v for k, v in (("docs", picked), ("situations", sits), ("sanctions", sanc)) if v}  # 고른 것이 있을 때만 넘긴다(카드 경로는 검색어·물질만)
         if args.get("ratio_pct") is not None:
             from app.docs_search import over_rate
 
-            question = f"{question} {over_rate(float(args['ratio_pct']))}"
+            fact = over_rate(float(args["ratio_pct"]))
+            question, asked = f"{question} {fact}", (f"{asked} {fact}" if asked else "")
+        if asked:  # 반복형 에이전트: 요약은 사용자가 한 말에 답한다(검색은 검색어로)
+            more.update(asked=asked, history=history)
         ans = _in_time(lambda: docs.search(q, pol, question, **more), LAW_LIMIT_S)
     except Exception as e:  # noqa: BLE001 권한·시간 초과·지식 기반 오류
         tr.add("db", "문서 검색", f"실패({type(e).__name__})")
@@ -1201,7 +1228,7 @@ def _search_law(args: dict[str, Any], tr: Trace, docs: DocSearch | None, guardra
 def _law_result(ans: Any, q: str, tr: Trace, guardrail: Guardrail | None, question: str, *, retrieved: bool, title: str, extra_notes: list[str] | tuple = ()) -> ToolResult:
     """요약 답 → 결과: 경과 기록, 출력 가드레일(찾은 조각을 근거로), 표. 문서 검색과 미리 찾은 원문 조각(조건형 법령 카드)이 함께 쓴다."""
     if ans.model:
-        tr.add("bedrock", "문서 요약", f"{ans.model.rsplit('.', 1)[-1]} · 입력 {ans.tokens_in}토큰 · 출력 {ans.tokens_out}토큰")
+        tr.add("bedrock", "문서 요약", f"{ans.model.rsplit('.', 1)[-1]} · 입력 {ans.tokens_in}토큰(캐시 {getattr(ans, 'tokens_cache', 0)}) · 출력 {ans.tokens_out}토큰")
         tr.add("code", "숫자·인용 확인", "통과" if ans.status == "ok" else "실패 → 요약을 버리고 근거만 보여 줌")
     guarded = False
     if ans.summary and guardrail is not None:  # 모델이 쓴 글이므로 출력 가드레일을, 찾은 조각을 근거로 걸어 확인한다
@@ -1223,6 +1250,7 @@ def _law_result(ans: Any, q: str, tr: Trace, guardrail: Guardrail | None, questi
         tr.add("guardrail", "가드레일 출력(근거 확인)", "건너뜀(꺼져 있음)")
     cols = [col("n", "번호"), col("source", "근거"), col("pages", "쪽"), col("excerpt", "내용")]
     return ToolResult("search_law", "empty" if ans.status == "empty" else "ok", title=title, columns=cols, rows=ans.rows, summary={"text": compose_text(ans, q), "status": ans.status, "model": ans.model, "tokens_in": ans.tokens_in, "tokens_out": ans.tokens_out,
+                                                                                                             "tokens_cache_read": getattr(ans, "tokens_cache", 0), "tokens_cache_write": getattr(ans, "tokens_write", 0),
                                                                                                              "retrieved": retrieved, "guarded": guarded}, notices=[*ans.notes, *extra_notes])  # retrieved·guarded: 질의 기록용(bedrock_usage)
 
 
