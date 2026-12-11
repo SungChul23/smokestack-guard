@@ -52,6 +52,18 @@ variable "ops_bucket_name" {
   default     = "smokestack-tms-ops-952900391026"
 }
 
+variable "live_bucket_name" {
+  description = "연기 라이브 기록 버킷(tms-smoke-live, 022). 수집 Lambda가 smoke-live/<camera>/runs·events를 읽기만 한다 (020 R16)"
+  type        = string
+  default     = "smokestack-vision-live-952900391026"
+}
+
+variable "smoke_cameras_param" {
+  description = "연기 라이브 카메라 목록 SSM 설정 이름(String, tms-smoke-live가 씀). 카메라 → IVS 채널을 여기서 읽는다 (020 R16)"
+  type        = string
+  default     = "/tms/app/config/smoke-live-cameras"
+}
+
 variable "agent_log_group" {
   description = "에이전트 활동 기록이 남는 서버 로그 그룹(tms-app, 14일 보관). 수집 Lambda가 Logs Insights로 하루를 요약한다"
   type        = string

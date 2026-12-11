@@ -114,7 +114,7 @@ class TestStackValue:
     def test_bad_arguments_are_rejected(self, pgdb):
         p = period(pgdb, "yesterday")
         with pytest.raises(ValueError):
-            q.stack_value(pgdb, S11, "co", p, "mean", AS_OF)
+            q.stack_value(pgdb, S11, "voc", p, "mean", AS_OF)
         with pytest.raises(ValueError):
             q.stack_value(pgdb, S11, "nox", p, "mean; DROP TABLE x", AS_OF)
         with pytest.raises(ValueError):

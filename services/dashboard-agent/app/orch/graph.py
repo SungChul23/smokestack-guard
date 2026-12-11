@@ -175,6 +175,8 @@ class Orchestrator:
                     self.ignored.setdefault(agent, []).append(tu["toolUseId"])
                     if name == "cannot":
                         self.part_cannot.append(str(inp.get("why") or "unclear"))
+                if name == "cannot":  # 12-09: 번호 답이 이 부분을 '못 했습니다: 이유'로 말하게 chat에도 넘긴다(chat은 cannot을 실행하지 않는다, 짝은 ignored가 채운다)
+                    out_parts.append({"toolUse": {"toolUseId": tu["toolUseId"], "name": "cannot", "input": normalize({"tool": "cannot", "args": inp}, self.now)["args"]}})
                 continue
             if name == "q":
                 name = str(inp.pop("tool", "") or "")

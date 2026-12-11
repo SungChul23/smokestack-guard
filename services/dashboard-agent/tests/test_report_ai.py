@@ -217,13 +217,13 @@ def test_past_or_not_without_the_flag_comes_from_the_period_end():
 def test_other_items_go_to_the_basic_line_and_the_facts_and_units_follow_the_items(pgdb):
     """12-09 결정(가): 표에 넣지 않은 물질은 코드가 기본 요약 한 줄로 늘 쓰고(AI가 실패해도), AI 재료에도 넣는다. 단위는 표시 물질을 따른다."""
     p = payload(past=True)
-    p["items"] = [{"id": "nox", "label": "NOx", "unit": "ppm"}, {"id": "tsp", "label": "먼지(TSP)", "unit": "mg/Sm³"}]
+    p["items"] = [{"id": "nox", "label": "NOx", "unit": "ppm"}, {"id": "tsp", "label": "TSP", "unit": "mg/Sm³"}]
     p["rows"][0].update({"tsp_max": 10.0, "tsp_limit": 20.0, "tsp_exceed": 0, "tsp_rate": 100.0})
     p["other_items"] = {"hcl": {"label": "HCl", "unit": "ppm", "n_stacks": 1, "exceed_slots": 2, "exceed_stacks": 1, "exceed_top": [{"subject": "가나에너지(주) 굴뚝 1", "slots": 2}],
                                 "near_slots": 0, "top_pct": 120.0, "top_subject": "가나에너지(주) 굴뚝 1", "rate": 100.0}}
     out = summarize(p, pgdb, Model(error=TimeoutError("x")), "m", NOW)
     assert out["status"] == "failed" and out["basic"] == ["표에 넣지 않은 물질: HCl 초과 2칸(굴뚝 1곳, 가장 많은 곳 가나에너지(주) 굴뚝 1)."]
     src = facts(p, {})
-    assert "먼지(TSP) 최고 10 mg/Sm³(허용기준의 50%)" in src and "SOx" not in src
+    assert "TSP 최고 10 mg/Sm³(허용기준의 50%)" in src and "SOx" not in src
     assert "- HCl: 잰 굴뚝 1곳, 초과 2칸(굴뚝 1곳, 가장 많은 곳 가나에너지(주) 굴뚝 1 2칸), 근접 0칸, 최고 기준 대비 120%(가나에너지(주) 굴뚝 1)" in src
     assert "[기본 요약] 표에 넣지 않은 물질: HCl 초과 2칸" in src

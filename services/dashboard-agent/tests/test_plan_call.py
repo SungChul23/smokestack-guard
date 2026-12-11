@@ -163,8 +163,8 @@ class TestPlanChecks:
             run_plan({"card": "rank", "args": ["a"]}, Ctx(pgdb, NOW))
 
     def test_unavailable_pollutant_is_explained(self, pgdb):
-        r = run(pgdb, "rank", {"scope": "national", "pollutant": "dust", "period": "yesterday", "measure": "max", "direction": "high", "top_n": 3})
-        assert r.status == "error" and "NOx, SOx" in r.notices[0]
+        r = run(pgdb, "rank", {"scope": "national", "pollutant": "voc", "period": "yesterday", "measure": "max", "direction": "high", "top_n": 3})
+        assert r.status == "error" and "NOx, SOx, TSP" in r.notices[0]
 
     def test_cards_without_tools_say_why(self, pgdb):
         # 기다리는 카드는 카탈로그의 waitFor를 안내하고 DB를 부르지 않는다(ctx를 만들면 실패하게 해서 확인)

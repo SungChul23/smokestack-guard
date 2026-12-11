@@ -149,7 +149,7 @@ S3 실행 기록·서버 로그·비용 탐색기 → tms-ops-collect(매일) �
 - 뷰는 마이그레이션 실행 계정(관리자) 소유라 원본 테이블 권한 없이 뷰만 읽을 수 있다.
 - Quick 연결 요건: `pg_stats`·`pg_class`·`pg_namespace` 조회(PostgreSQL 기본 공개 권한으로 충분, required-permissions.html).
 
-## 8. 수집·계약·에이전트·비용 요약 (Athena, `tms_ops`)
+## 8. 수집·계약·에이전트·비용·연기 라이브 요약 (Athena, `tms_ops`)
 
 수집 Lambda `tms-ops-collect`가 매일 쓰는 한 줄 JSON(research R12). 버킷 `smokestack-tms-ops-952900391026`, 경로 `ops/<테이블>/dt=YYYY-MM-DD/part.jsonl`, Glue DB `tms_ops`, 파티션 `dt`(프로젝션, `yyyy-MM-dd`). 날짜는 KST.
 
@@ -228,3 +228,45 @@ S3 실행 기록·서버 로그·비용 탐색기 → tms-ops-collect(매일) �
 | `error` | string | 실패면 오류 이름만(`DescribeExecution.error`). 원인 문장은 남기지 않는다 |
 
 - KPI: 실행 성공률 = SUCCEEDED ÷ 끝난 실행(RUNNING 제외) ≥ 99%, 실패 실행 0. AWS 실행 기록 보관 90일 안이면 다시 만들 수 있다.
+
+### `tms_ops.smoke_live_daily` — 연기 라이브 카메라별 하루 (B, R16)
+
+| 칸 | 형 | 정의 (그날 KST 00:00~24:00, 카메라는 SSM `smoke-live-cameras` 순서) |
+|---|---|---|
+| `live_date` | date | KST 날짜 |
+| `camera`, `camera_name` | string | 카메라 ID(`kooks1` 등), 표시 이름 |
+| `analysis_minutes` | int | 시계열 파일(`runs/<run>/series/<UTC 분>.jsonl`)이 있는 분의 수(run이 겹쳐도 한 번) |
+| `runs` | int | 그날 시계열이 있는 run 수(작업자 재시작 횟수 + 1) |
+| `events_confirmed` | int | 그날 확정된 경보 수(`smoke_event` 행 수) |
+| `max_area` | double | 그 경보들의 `max_area`·`area_at_confirm` 중 최대(화면 대비 %). 경보가 없으면 null |
+| `broadcast_s` | double | Σ `LiveInputTime`(1분) — IVS로 송출한 초 |
+| `watched_broadcast_s` | double | 같은 1분에 `ConcurrentViews` 최대 ≥ 1인 분의 `LiveInputTime` 합 |
+| `delivered_s` | double | Σ `LiveDeliveredTime`(5분) — 시청자에게 나간 초(여러 명이면 더해짐) |
+| `peak_views` | int | 5분 칸 `ConcurrentViews` 최대 중 최대 |
+
+- KPI: 송출 효율 = Σ`watched_broadcast_s` ÷ Σ`broadcast_s`(기간 합계로 계산, 날짜별 비율을 평균내지 않음). 목표 (안) ≥ 80%.
+
+### `tms_ops.smoke_event` — 연기 라이브 경보 (B, R16)
+
+| 칸 | 형 | 원본 (`smoke-live/<camera>/events/*.json`, 105 contracts/live-records.md) |
+|---|---|---|
+| `event_date` | date | `confirmed_at`의 KST 날짜 |
+| `camera` | string | 경로의 카메라 |
+| `event_id`, `run_id`, `state`, `ended_by` | string | 같은 이름 (`state`: `confirmed`·`ended`, 진행 중이면 `ended_by` 없음) |
+| `start_at`, `confirmed_at`, `end_at` | timestamp | KST `YYYY-MM-DD HH:MM:SS` |
+| `duration_s`, `area_at_confirm`, `max_area`, `mean_area` | double | 같은 이름(면적은 화면 대비 %) |
+| `has_snapshot` | int | 사진이 있으면 1. 사진 경로·URL은 남기지 않는다 |
+
+- 수집 시각(다음 날 10:00)에 아직 끝나지 않은 경보는 `confirmed`로 남는다. 다시 만들면 끝난 값으로 바뀐다.
+
+### `tms_ops.smoke_viewers_5m` — 연기 라이브 5분 시청 (B, R16)
+
+| 칸 | 형 | 정의 (CloudWatch `AWS/IVS`, 차원 `Channel`, 5분) |
+|---|---|---|
+| `view_date` | date | KST 날짜 |
+| `camera` | string | 카메라 ID |
+| `bucket_at` | timestamp | 5분 칸 시작(KST) |
+| `views_max`, `views_avg` | int, double | `ConcurrentViews` 최대·평균 |
+| `input_s`, `delivered_s` | double | `LiveInputTime`·`LiveDeliveredTime` 합 |
+
+- 지표가 하나라도 있는 칸만 쓴다. 사람별 기록은 없다(IVS 지표는 수만 준다). 5분 지표는 63일 보관.

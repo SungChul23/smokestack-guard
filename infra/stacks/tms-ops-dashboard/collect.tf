@@ -1,5 +1,5 @@
 # 현황판 요약 수집 (020 research R12)
-# VPC 밖 Lambda가 매일 B·C·D·비용을 요약해 현황판 버킷에 한 줄 JSON으로 쓴다. 원본 버킷은 읽기만 한다(원칙 I).
+# VPC 밖 Lambda가 매일 B(수집·연기 라이브)·C·D·비용을 요약해 현황판 버킷에 한 줄 JSON으로 쓴다. 원본 버킷은 읽기만 한다(원칙 I).
 
 resource "aws_s3_bucket" "ops" {
   bucket = var.ops_bucket_name
@@ -65,10 +65,12 @@ module "ops_collect" {
   memory_mb       = 256
 
   environment_variables = {
-    RAW_BUCKET         = var.raw_bucket_name
-    OPS_BUCKET         = aws_s3_bucket.ops.bucket
-    AGENT_LOG_GROUP    = var.agent_log_group
-    STATE_MACHINE_ARNS = join(",", local.state_machine_arns)
+    RAW_BUCKET          = var.raw_bucket_name
+    OPS_BUCKET          = aws_s3_bucket.ops.bucket
+    AGENT_LOG_GROUP     = var.agent_log_group
+    STATE_MACHINE_ARNS  = join(",", local.state_machine_arns)
+    LIVE_BUCKET         = var.live_bucket_name
+    SMOKE_CAMERAS_PARAM = var.smoke_cameras_param
   }
 
   bucket_arn = null # 기본 버킷 권한 대신 아래 문장으로 경로를 좁힌다
@@ -118,6 +120,33 @@ module "ops_collect" {
       sid       = "ReadFailedRun"
       actions   = ["states:DescribeExecution"]
       resources = [for n in var.state_machine_names : "arn:aws:states:${local.region}:${local.account_id}:execution:${n}:*"]
+    },
+    {
+      # 연기 라이브 기록(R16): run 목록·분 단위 시계열 파일 이름·경보 파일. 사진·상태·시청 신호는 읽지 않는다
+      sid       = "ListSmokeLiveRecords"
+      actions   = ["s3:ListBucket"]
+      resources = ["arn:aws:s3:::${var.live_bucket_name}"]
+      conditions = [{
+        test     = "StringLike"
+        variable = "s3:prefix"
+        values   = ["smoke-live/*/runs/*", "smoke-live/*/events/*"]
+      }]
+    },
+    {
+      sid       = "ReadSmokeEvents"
+      actions   = ["s3:GetObject"]
+      resources = ["arn:aws:s3:::${var.live_bucket_name}/smoke-live/*/events/*"]
+    },
+    {
+      sid       = "ReadSmokeCameras"
+      actions   = ["ssm:GetParameter"]
+      resources = ["arn:aws:ssm:${local.region}:${local.account_id}:parameter${var.smoke_cameras_param}"]
+    },
+    {
+      # IVS 송출·시청 지표(AWS/IVS). GetMetricData는 리소스를 지정할 수 없다
+      sid       = "ReadIvsMetrics"
+      actions   = ["cloudwatch:GetMetricData"]
+      resources = ["*"]
     },
     {
       # 비용 탐색기 API는 리소스를 지정할 수 없다. 하루 1번, 요청당 $0.01

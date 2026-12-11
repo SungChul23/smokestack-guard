@@ -4,7 +4,7 @@
 - 하루: 대화 기록이 켜진 운영 로그인은 질의 기록(app.query_log, KST 오늘)으로 센다(서버가 여러 대여도 맞다).
   기록이 꺼졌거나 DB를 못 읽으면 서버 메모리로 센다.
 - 카드(/agent/card)는 모델 비용이 없어 세지 않는다. 로컬(로그인 건너뜀) 사용자는 세지 않는다.
-- AGENT_RATE_PER_MIN(기본 10), AGENT_RATE_PER_DAY(기본 200). 0이면 그 상한을 끈다.
+- AGENT_RATE_PER_MIN(기본 5, 12-10에 10에서 낮춤), AGENT_RATE_PER_DAY(기본 200). 0이면 그 상한을 끈다.
 - 잠깐 멈춤(12-07, Bedrock 낭비 줄이기): 욕설로 막히거나 거절된 질문이 10분 안에 2번이면 1분, 같은 질문을 60초 안에 3번째 보내면 1분 동안
   자유 질문을 받지 않는다(모델 호출 없음). 서버 메모리로 센다(질의 기록에 욕설·질문 원문 판정이 없다). AGENT_COOLDOWN_SEC(기본 60, 0이면 끔).
 """
@@ -123,7 +123,7 @@ def check(sub: str | None, conn: Any, now_kst: datetime, *, use_db: bool, questi
         stop = _cooldown(sub, question)
     if stop:
         return stop
-    per_min, per_day = _limit("AGENT_RATE_PER_MIN", 10), _limit("AGENT_RATE_PER_DAY", 200)
+    per_min, per_day = _limit("AGENT_RATE_PER_MIN", 5), _limit("AGENT_RATE_PER_DAY", 200)
     day_db = _daily_from_db(conn, sub, now_kst) if (per_day and use_db) else None
     min_db = _minute_from_db(conn, sub) if (per_min and use_db) else None
     today = now_kst.date().isoformat()

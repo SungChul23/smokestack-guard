@@ -127,9 +127,10 @@ def test_empty_max_says_max_not_latest(pgdb, orch_on):
 
 
 def test_emission_question_says_it_answered_with_concentration(pgdb, orch_on):
+    """12-09: '배출량' 낱말 정규식을 지웠다. 모델이 농도 조회와 함께 cannot(why=emission)을 내면 그 부분이 번호와 이유로 답해진다."""
     c = q("rank", scope="national", pollutant="sox", top_n=3)
-    out = run(pgdb, OrchBedrock(data=[[c], [c]]), "SOx 배출량이 가장 높은 3곳")
-    assert out["status"] == "ok" and EMISSION_NOTE in out["text"]
+    out = run(pgdb, OrchBedrock(data=[[c, tu("cannot", 1, why="emission")]]), "SOx 배출량이 가장 높은 3곳")
+    assert out["status"] == "partial" and "② 못 했습니다: " + EMISSION_NOTE in out["text"]
     out = run(pgdb, OrchBedrock(data=[[c], [c]]), "SOx 농도가 가장 높은 3곳")
     assert EMISSION_NOTE not in out["text"]
 
@@ -469,10 +470,12 @@ def test_who_words_inside_other_questions_are_not_intro(text):
 
 
 # ── 12-07 결정 2~4 ─────────────────────────────────────────
-def test_trouble_question_is_the_whole_status_plan(pgdb, orch_on):
-    bd = OrchBedrock()
-    out = run(pgdb, bd, "문제있는 굴뚝은?")  # 12-07 운영: 화면 카드 없는 limit_status 폼 → '아래 폼이 없는데?'
-    assert bd.calls == [] and out["status"] == "ok" and [p["tool"] for p in out["plans"]] == ["attention", "attention", "reception"]
+def test_trouble_question_goes_to_the_data_tool_not_a_fixed_plan(pgdb, orch_on):
+    """12-09 C-4: '위험한·문제 있는 굴뚝' 빠른 길(초과·근접·미수신)을 지웠다. 모델이 data를 칸 없이 부르면 지금 주의 이상, '위험한'이면 위험 이상."""
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[tu("data", 0)]]), "문제있는 굴뚝은?")
+    assert out["status"] == "ok" and out["plans"][0]["tool"] == "limit_status" and out["plans"][0]["args"]["grade"] == "주의"
+    out = run(pgdb, OrchBedrock(route=DATA, data=[[tu("data", 0, metric="grade", grade="위험", or_above=True)]]), "지금 위험한 곳 알려줘")
+    assert out["plans"][0]["args"]["grade"] == "위험" and "가나에너지(주) 굴뚝 2" in out["text"]
 
 
 def test_form_for_a_list_tool_runs_it_nationally(pgdb, orch_on):
@@ -728,7 +731,7 @@ def test_grades_have_one_level_per_value_and_a_grade_column(pgdb):
     """12-07 결정: 등급제. 값 하나는 넘은 가장 높은 등급 하나(85% = 경고). 표에 등급 칸."""
     from app.tools.core import grade_of, grade_range
 
-    assert [grade_of(v) for v in (None, 69.9, 70, 85, 90, 99.99, 100, 250)] == [None, "정상", "주의", "경고", "위험", "위험", "초과", "초과"]
+    assert [grade_of(v) for v in (None, 69.99, 70, 79.99, 80, 89.99, 90, 99.99, 100.0, 250)] == [None, "정상", "주의", "주의", "경고", "경고", "위험", "위험", "초과", "초과"]  # 정확히 100%도 초과(12-10 결정)
     assert (grade_range("주의", False), grade_range("주의", True), grade_range("초과", False)) == ("70~80%", "70% 이상", "100% 이상")
     base = {"scope": "national", "look": "now", "period": "latest", "condition": "near", "threshold": 80}
     r = _tool(pgdb, "limit_status", {**base, "grade": "경고"})

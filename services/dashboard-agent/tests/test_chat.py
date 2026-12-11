@@ -245,8 +245,8 @@ def test_missing_scope_uses_the_schema_default_and_ok_results_skip_the_second_mo
 
 def test_a_tool_error_is_final_without_another_model_call(pgdb):
     """12-06: 도구 오류 결과를 모델에게 넘겨 다시 부르지 않는다. 도구의 고정 안내가 답이다."""
-    bd = FakeBedrock(use(("attention", {**ATTENTION, "pollutant": "dust"})), use(("attention", ATTENTION)))
-    out = run(pgdb, bd, "먼지 초과한 곳")
+    bd = FakeBedrock(use(("attention", {**ATTENTION, "period": "date", "date": "2030-01-01"})), use(("attention", ATTENTION)))
+    out = run(pgdb, bd, "그날 초과한 곳")
     assert len(bd.calls) == 1 and [r["status"] for r in out["results"]] == ["error"]
 
 
@@ -373,9 +373,9 @@ def test_a_question_left_in_text_is_not_shown_and_not_retried(pgdb):
 
 
 def test_identical_error_sentences_are_shown_once(pgdb):
-    calls = [("attention", {**ATTENTION, "pollutant": p}) for p in ("dust", "hcl", "hf")]  # 지원하지 않는 물질을 한꺼번에 부른 경우
+    calls = [("attention", {**ATTENTION, "pollutant": p, "period": "date", "date": "2030-01-01"}) for p in ("dust", "hcl", "hf")]  # 같은 이유로 안 되는 호출을 한꺼번에
     out = run(pgdb, FakeBedrock(use(*calls), say("끝")), "상태 알려줘")
-    assert len(out["results"]) == 3 and out["text"].count("지금 조회할 수 있는 물질은") == 1
+    assert len(out["results"]) == 3 and out["text"].count("아직 오지 않은 날짜") == 1
 
 
 

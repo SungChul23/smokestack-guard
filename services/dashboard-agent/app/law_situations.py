@@ -19,13 +19,16 @@ from app import rag_query as rq
 DATA = Path(__file__).with_name("law_data") / "law_excerpts.json"
 LAWDOC = {"act": "air-act", "decree": "air-decree", "rule": "air-rule", "center": "tms-center"}
 
+# 자동측정 사업장의 초과 판단·처분 요건(시행규칙 별표 8 제3호 가~라목 머리): 검색은 같은 별표의 다른 조각(가동개시 인정시간)을 먼저 가져왔다(12-10)
+TMS_RULE = ("rule", "별표8", "span:3. 굴뚝 원격감시체계 관제센터로|1) 천재지변")
+
 # 상황: (뜻 — 모델이 고를 때 보는 글, 반드시 넣을 마디, 그 안에서 찾을 문서)
-# 마디: (법, 조, 고르기) — "" 조 전체 · "1" 1항 · "3.4" 3항 4호 · "kw:말" 그 말이 든 가장 아래 마디들
+# 마디: (법, 조, 고르기) — "" 조 전체 · "1" 1항 · "3.4" 3항 4호 · "kw:말" 그 말이 든 가장 아래 마디들 · 별표는 "span:시작 말|끝 말"(끝 말 앞까지)
 SITUATIONS: dict[str, tuple[str, list[tuple[str, str, str]], list[str]]] = {
     "exceed": ("배출허용기준을 넘었을 때 받는 명령·해야 할 일",
-               [("act", "제16조", "1"), ("act", "제33조", ""), ("act", "제34조", "1"), ("decree", "제21조", "1")], ["air-rule_appx-36"]),
-    "penalty_steps": ("위반 횟수(1·2·3차)별 행정처분", [], ["air-rule_appx-36"]),
-    "charge": ("초과부과금", [("act", "제35조", "1"), ("decree", "제25조", "1")], ["air-decree_appx-04"]),
+               [TMS_RULE, ("act", "제16조", "1"), ("act", "제33조", ""), ("act", "제34조", "1"), ("decree", "제21조", "1")], ["air-rule_appx-36"]),
+    "penalty_steps": ("위반 횟수(1·2·3차)별 행정처분", [TMS_RULE], ["air-rule_appx-36"]),
+    "charge": ("초과부과금", [TMS_RULE, ("act", "제35조", "1"), ("decree", "제25조", "1")], ["air-decree_appx-04"]),
     "no_device": ("측정기기 부착 대상·안 달았을 때", [("act", "제32조", "1"), ("decree", "제17조", "1")], ["air-decree_appx-03", "air-rule_appx-36"]),
     "device_fault": ("측정기기 고장·운영관리기준·관리 소홀", [("act", "제32조", "3.2"), ("act", "제32조", "4"), ("act", "제32조", "5")], ["air-rule_appx-09", "air-rule_appx-36"]),
     "falsify": ("측정값 조작·거짓 기록", [("act", "제32조", "3.4"), ("act", "제90조", "kw:측정기기"), ("act", "제91조", "kw:측정기기")], []),
@@ -35,7 +38,7 @@ SITUATIONS: dict[str, tuple[str, list[tuple[str, str, str]], list[str]]] = {
     "fine": ("과태료", [("act", "제94조", "kw:제32조")], ["air-decree_appx-15"]),
     "inspection": ("측정기기 정도검사", [], ["type-approval-notice_appx-07", "type-approval-notice_appx-07-1"]),
     "limits": ("배출허용기준 값", [], ["air-rule_appx-08"]),
-    "exceed_judge": ("무엇을 초과로 보나(30분 평균 등 판정 방식)", [("center", "제2조", "kw:30분")], ["tms-center"]),
+    "exceed_judge": ("무엇을 초과로 보나(30분 평균 등 판정 방식)", [TMS_RULE, ("center", "제2조", "kw:30분")], ["tms-center", "air-rule_appx-08"]),
 }
 
 _CIRC = "".join(chr(c) for c in range(0x2460, 0x2474))  # ①..⑳
@@ -91,6 +94,12 @@ def _squeeze(s: str) -> str:
 
 def pick(law: str, jo: str, sel: str) -> list[tuple[str, str]]:
     """→ [(출처 표시, 근거 글)]. 호를 넣을 때는 그 항의 머리 문장('다음 각 호의 행위를 하여서는 아니 된다')을 앞에 붙인다."""
+    if sel.startswith("span:"):
+        text = _laws()[law]["annexes"].get(jo, {}).get("text", "")
+        head, tail = sel[5:].split("|")
+        start = text.find(head)
+        end = text.find(tail, start)
+        return [(f"{jo} {text[start]}호", re.sub(r"===== PAGE \d+ =====\n", "", text[start:end]).strip())] if 0 <= start < end else []
     a = tree().get(law, {}).get(jo)
     if not a:
         return []

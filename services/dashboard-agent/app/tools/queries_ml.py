@@ -41,6 +41,7 @@ _STD = "단계는 팀 규칙(기준 대비 70·80·90·100%)이며 법적 위반
 
 
 SLOT = timedelta(minutes=30)
+RECHECK_RATIO = 70  # 앞선 판정 뒤 최신 실측이 이 % 이상이면 그 판정이 틀릴 수 있다고 알린다(12-09 결정)
 HORIZON = timedelta(minutes=60)  # 판정이 내다보는 끝(분류: 30·60분 뒤 90% 진입, 회귀: 60분 뒤 한 점)
 
 
@@ -87,6 +88,8 @@ def ai_facts(r: dict, obs: dict | None, now: datetime | None) -> dict:
         out.update(last_ok_at=obs["ok_at"], last_ok_ratio_pct=obs["ok_ratio"])
     newer = int((obs["measured_at"] - at) / SLOT) if obs["measured_at"] > at else 0
     out["freshness"] = f"이전 예측(판정 뒤 실측 {newer}칸이 더 있음)" if newer else "최신 판정(판정 시각 = 최신 실측)"
+    if newer and ok and obs["ratio_pct"] >= RECHECK_RATIO:  # 12-09: 앞선 판정 뒤 실측이 높아졌다. 평가가 바뀔 수 있다는 사실만 알린다
+        out["recheck"] = f"이 예측은 최신 실측({obs['measured_at']:%H:%M}) 전에 한 것이라, 지금 실측이 기준의 {RECHECK_RATIO}% 이상인 상황에서는 평가가 틀릴 수 있습니다."
     out["entry_target"] = ("해당 없음(지금 실측이 이미 위험 이상, 위험이 이어질지는 단정하지 않음)" if out.get("obs_grade") in ("위험", "초과")
                            else "60분 안 위험(90%) 진입 예측 대상")
     if now and now - obs["measured_at"] > timedelta(hours=LAG_NOTICE_HOURS):
@@ -97,7 +100,7 @@ def ai_facts(r: dict, obs: dict | None, now: datetime | None) -> dict:
 AI_COLS = [col("decided_at", "판정 시각"), col("freshness", "판정 시점"), col("obs_at", "최신 실측 시각"), col("obs_state", "최신 실측 상태"),
            col("obs_ratio_pct", "최신 실측 기준 대비", "%"), col("obs_grade", "최신 실측 단계"), col("last_ok_at", "마지막 정상 측정 시각(지난 값)"),
            col("last_ok_ratio_pct", "마지막 정상 기준 대비(지난 값)", "%"), col("score", "60분 안 위험 진입 점수(모델 참고, 확률로 단정 못 함)"),
-           col("entry_target", "진입 예측 대상"), col("target_at", "예측이 내다본 끝 시각")]
+           col("entry_target", "진입 예측 대상"), col("target_at", "예측이 내다본 끝 시각"), col("recheck", "알림")]
 
 
 def _items(item: str | None) -> list[str]:

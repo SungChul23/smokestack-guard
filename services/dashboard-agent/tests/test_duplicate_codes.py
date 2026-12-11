@@ -47,3 +47,22 @@ def test_a_bare_number_shared_by_two_stacks_asks_instead_of_guessing(dup):
     r = resolve_scope(ctx, {"scope": "stack_named", "name": "마바제철 1번 굴뚝"}, "value", want="stack")
     assert r.status == "needs_input" and [o["id"] for o in r.needs["options"]] == ["S3:1", "S3:1-2"] and "1번 굴뚝이 2개" in r.needs["message"]
     assert resolve_scope(ctx, {"scope": "stack_named", "name": "마바제철 1-2번 굴뚝"}, "value", want="stack").stack_key == DUP
+
+
+def test_names_of_a_long_table_take_two_queries(dup):
+    """표 뒤의 후속 질문이 굴뚝마다 8번씩 물어 15초 늦었다(12-10). 몇 곳이든 조회 두 번이고 이름·id는 한 곳씩 볼 때와 같다."""
+    from app.targets import canonical_shown
+
+    class Count:
+        n = 0
+
+        def query(self, *a):
+            Count.n += 1
+            return dup.query(*a)
+
+    keys = [r["stack_key"] for r in dup.query("SELECT stack_key FROM ref.v_stack WHERE site_id IS NOT NULL")]
+    shown = [{"rank": i, "id": k, "label": "굴뚝"} for i, k in enumerate(keys, 1)]
+    ev, known = canonical_shown(Count(), {"shown": shown, "parts": [{"shown": shown}, {"shown": [{"id": "없는|굴뚝|1", "label": "그대로"}]}]})
+    assert len(keys) > 3 and Count.n == 2
+    assert [s["label"] for s in ev["shown"]] == [stack_label(dup, k) for k in keys] == [s["label"] for s in ev["parts"][0]["shown"]]
+    assert set(known.values()) == {target_of(dup, k) for k in keys} and ev["parts"][1]["shown"][0]["label"] == "그대로"

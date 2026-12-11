@@ -90,6 +90,22 @@ DATASETS: dict[str, tuple[str, dict[str, str]]] = {
         "run_date": "DATETIME", "state_machine": "STRING", "execution_name": "STRING", "status": "STRING",
         "started_at": "STRING", "stopped_at": "STRING", "duration_s": "DECIMAL", "error": "STRING", "dt": "STRING",
     }),
+    # 연기 라이브(B, spec 105·022, R16). 수집 Lambda가 기록 버킷 + IVS 지표로 매일 만든다
+    "smoke": ("ops-smoke", {
+        "live_date": "DATETIME", "camera": "STRING", "camera_name": "STRING", "analysis_minutes": "INTEGER",
+        "runs": "INTEGER", "events_confirmed": "INTEGER", "max_area": "DECIMAL", "broadcast_s": "DECIMAL",
+        "watched_broadcast_s": "DECIMAL", "delivered_s": "DECIMAL", "peak_views": "INTEGER", "dt": "STRING",
+    }),
+    "smokeev": ("ops-smoke-ev", {
+        "event_date": "DATETIME", "camera": "STRING", "event_id": "STRING", "run_id": "STRING", "state": "STRING",
+        "start_at": "DATETIME", "confirmed_at": "DATETIME", "end_at": "DATETIME", "duration_s": "DECIMAL",
+        "area_at_confirm": "DECIMAL", "max_area": "DECIMAL", "mean_area": "DECIMAL", "ended_by": "STRING",
+        "has_snapshot": "INTEGER", "dt": "STRING",
+    }),
+    "smoke5m": ("ops-smoke-5m", {
+        "view_date": "DATETIME", "camera": "STRING", "bucket_at": "DATETIME", "views_max": "INTEGER",
+        "views_avg": "DECIMAL", "input_s": "DECIMAL", "delivered_s": "DECIMAL", "dt": "STRING",
+    }),
 }
 
 # 계산 필드: (데이터셋, 이름, 식). 집계 식(sum 등)은 차트에서 다시 집계하지 않는다(AGGREGATED_CALCS).
@@ -171,6 +187,11 @@ CALCS: list[tuple[str, str, str]] = [
         for m, label in OPERATING_MODELS.items() if m.endswith("-R"))
         + f", right({{slot}}, 4) = '_reg', '{PAST_REG}', '')"),
     # 014 보조: 분류 라벨(+30 또는 +60분 ≥ 90) 기준 회귀 진입 재현율. 분류와 나란히 볼 때만
+    # B 연기 라이브: 송출 효율 = 송출한 시간 중 그 1분에 시청자가 있던 시간 (보는 사람이 있을 때만 송출, R16)
+    ("smoke", "broadcast_eff", "sum({watched_broadcast_s}) / nullIf(sum({broadcast_s}), 0)"),
+    ("smoke", "broadcast_h", "sum({broadcast_s}) / 3600"),
+    ("smoke", "analysis_h", "sum({analysis_minutes}) / 60"),
+    ("smoke", "viewer_h", "sum({delivered_s}) / 3600"),
     ("score", "reg_lbl_recall", "sum({reg_lbl_tp}) / nullIf(sum({reg_lbl_tp}) + sum({reg_lbl_fn}), 0)"),
     *[c for it in ITEMS for c in (
         ("score", f"recall_{it}",
@@ -217,10 +238,22 @@ def _fmt(kind: str | None, places: int = 0) -> dict | None:
     return None
 
 
+DATE_FORMAT = {"DAY": "MM/DD", "HOUR": "MM/DD HH:00", "MINUTE": "MM/DD HH:mm"}  # 축 글자를 짧게(연도 생략)
+
+
+def _time_sort(category: dict) -> dict:
+    """날짜 축이면 왼쪽(과거) → 오른쪽(최신)으로 고정한다. Quick 기본은 값 크기순이라 그래프마다 달랐다"""
+    if "DateDimensionField" in category:
+        fid = category["DateDimensionField"]["FieldId"]
+        return {"CategorySort": [{"FieldSort": {"FieldId": fid, "Direction": "ASC"}}]}
+    return {}
+
+
 def dim(fid: str, ds: str, name: str, date: str | None = None) -> dict:
     """차원(묶는 칸). date를 주면 날짜 단위(DAY·MINUTE 등)로 묶는다."""
     if date:
-        return {"DateDimensionField": {"FieldId": fid, "Column": _col(ds, name), "DateGranularity": date}}
+        return {"DateDimensionField": {"FieldId": fid, "Column": _col(ds, name), "DateGranularity": date,
+                                       "FormatConfiguration": {"DateTimeFormat": DATE_FORMAT.get(date, "MM/DD")}}}
     return {"CategoricalDimensionField": {"FieldId": fid, "Column": _col(ds, name)}}
 
 
@@ -298,8 +331,10 @@ def bar(vid: str, title: str, category: dict, values: list[dict], color: dict | 
     wells: dict = {"Category": [category], "Values": values}
     if color:
         wells["Colors"] = [color]
+    sort = _time_sort(category)
     return {"BarChartVisual": {"VisualId": vid, **_title(title, sub), "ChartConfiguration": {
         "FieldWells": {"BarChartAggregatedFieldWells": wells},
+        **({"SortConfiguration": sort} if sort else {}),
         "Orientation": "HORIZONTAL" if horizontal else "VERTICAL",
         "BarsArrangement": "STACKED" if (color or stacked) else "CLUSTERED",
         "DataLabels": {"Visibility": "VISIBLE"},
@@ -312,6 +347,8 @@ def line(vid: str, title: str, x: dict, values: list[dict], color: dict | None =
     if color:
         wells["Colors"] = [color]
     cfg: dict = {"FieldWells": {"LineChartAggregatedFieldWells": wells}, "Type": "LINE"}
+    if sort := _time_sort(x):
+        cfg["SortConfiguration"] = sort
     if target:
         cfg["ReferenceLines"] = _target_line(*target)
     return {"LineChartVisual": {"VisualId": vid, **_title(title, sub), "ChartConfiguration": cfg}}
@@ -324,7 +361,7 @@ def visual_id(v: dict) -> str:
 # ── 시트 ──────────────────────────────────────────────────────────────────────────────
 
 OUTAGES = Path(__file__).resolve().parents[2] / "ops-collect" / "source_outages.json"
-HEADER_ROWS = 6
+HEADER_ROWS = 7
 
 
 def _esc(t: str) -> str:
@@ -332,11 +369,12 @@ def _esc(t: str) -> str:
 
 
 def header(code: str, title: str, job: str, mission: str, kpis: list[tuple[str, str, str]],
-           note: str | None = None) -> str:
+           data: str, note: str | None = None) -> str:
     """역할 머리말: 하는 일, 한 줄 미션, KPI(이름 · 정의 · 목표). 목표에 (안)이 붙으면 담당이 확정하기 전 제안."""
     lines = [f'<block><inline font-size="20px"><b>{code} · {_esc(title)}</b></inline></block>',
              f"<block><b>하는 일</b>  {_esc(job)}</block>",
              f"<block><b>미션</b>  {_esc(mission)}</block>",
+             f"<block><b>데이터·갱신</b>  {_esc(data)}</block>",
              "<block><b>KPI</b></block>"]
     lines += [f"<block>• <b>{_esc(n)}</b> — {_esc(d)}  [목표 {_esc(t)}]</block>" for n, d, t in kpis]
     if note:
@@ -422,7 +460,8 @@ def a_platform() -> dict:
         [("파이프라인 실행 성공률", "상태 머신 3개(추론·Silver·RDS 적재)의 끝난 실행 중 성공 비율", "≥ 99%"),
          ("실패 실행", "실패·시간 초과·중단된 실행 수", "0"),
          ("이번 달 비용", "비용 탐색기, 크레딧·환불 빼기 전", "≤ $200")],
-        note="상태 머신 기록은 매일 10시에 어제까지 들어온다(AWS 보관 90일).",
+        data="Step Functions 실행 기록(추론·Silver·RDS 적재)·비용 탐색기 → 수집 Lambda tms-ops-collect 매일 10:00(어제 하루치) → Quick 11:00 반영. 오늘 것은 내일 보인다. 추론 실행 상세·판정 분포는 RDS ml.* → Quick 30분마다",
+        note="상태 머신 실행 기록은 AWS가 90일 보관한다.",
     )
     return sheet("a", "A · 플랫폼", head,
                  [[(k_ok, 9), (k_fail, 9), (k_cost, 9), (k_hold, 9)], [(per_sm, 22), (errors, 14)],
@@ -468,6 +507,7 @@ def b_collect() -> dict:
         [("누락률 (수집 책임)", "(누락 칸 − 공단 장애 칸) / (기대 칸 − 공단 장애 칸). 30분 칸에 확정 원본(_SUCCESS)이 없으면 누락",
           "≤ 1%"),
          ("전체 누락률", "공단 장애까지 포함한 참고값", "없음")],
+        data="S3 수집 누락률 리포트(reports/missing_rate/, 매일 새벽 생성) → 수집 Lambda tms-ops-collect 매일 10:00(어제 하루치) → Quick 11:00 반영. 오늘 것은 내일 보인다",
         note=_outage_note(),
     )
     return sheet("b", "B · 수집", head,
@@ -509,6 +549,7 @@ def c_contract() -> dict:
         [("계약 검사 통과율", "ML-ready 계약 검사 중 passed 비율", "100%"),
          ("Silver·ML-ready 성공률", "실측·합성 테이블 만들기 중 succeeded 비율", "100%"),
          ("중복 키·계약 위반", "Silver 중복 키 최대값, 계약 검사 위반 수", "0")],
+        data="S3 실행 기록 silver2/_runs/(Silver·ML-ready 만들기, 계약 검사) → 수집 Lambda tms-ops-collect 매일 10:00(어제 하루치) → Quick 11:00 반영. 오늘 것은 내일 보인다",
         note="실행 자체(상태 머신 tms-silver2-ktms)의 성공·소요는 A 탭에서 본다. 이 탭은 데이터가 약속을 지켰는지를 본다.",
     )
     return sheet("c", "C · 데이터 계약", head,
@@ -575,7 +616,8 @@ def d_agent() -> dict:
         [("실패율", "모델 실패·지연으로 답하지 못한 턴 비율(기간 전체 턴에서 계산)", "(안) ≤ 2%"),
          ("응답 시간 p95", "답 한 턴 처리 시간의 95번째 백분위(기간 전체 턴에서 계산)", "(안) ≤ 10초"),
          ("반응 신호 비율", "다르게 묻기·새 대화 등 원한 답이 아니었을 수 있는 턴 비율(참고)", "없음")],
-        note="(안)은 D가 확정하기 전 제안값. 대화 기록(RDS)은 #109 배포 뒤부터 쌓인다. 질문·답은 개인정보를 가린 글이다. 30분마다 갱신. 어떤 가드레일 정책에 걸렸는지는 로그 검색(OpenSearch)에서 본다.",
+        data="에이전트 대화 기록(RDS app 뷰) → Quick 30분마다. 가드레일 활동(서버 로그 /tms/app/agent) → 수집 Lambda tms-ops-collect 매일 10:00(어제 하루치) → Quick 11:00 반영. 오늘 것은 내일 보인다",
+        note="(안)은 D가 확정하기 전 제안값. 대화 기록(RDS)은 #109 배포 뒤부터 쌓인다. 질문·답은 개인정보를 가린 글이다. 어떤 가드레일 정책에 걸렸는지는 로그 검색(OpenSearch)에서 본다.",
     )
     return sheet("d", "D · 에이전트", head,
                  [[(k_turns, 6), (k_users, 6), (k_p95, 6), (k_fail, 6), (k_sig, 6), (k_cost, 6)],
@@ -694,6 +736,7 @@ def e_model() -> dict:
         [("재현율", "실제로 60분 안에 진입한 굴뚝 중 미리 경고한 비율 (+30·+60분 칸 중 하나라도 ≥ 90%)", "(안) ≥ 60%"),
          ("정밀도", "경고 중 실제로 진입한 비율", "(안) ≥ 20%"),
          ("회차당 헛경보", "30분 회차 하나에 울린 틀린 경고 수", "(안) ≤ 20")],
+        data="추론 판정·예측·채점(RDS ml.* 뷰, 추론은 30분마다 :20·:50) → Quick 30분마다. 채점은 +60분 값이 들어온 뒤라 약 1시간 늦다",
         note="(안)은 E가 확정하기 전 제안값. 답지(+30·+60분 값)가 아직 없는 행은 채점 불가로 따로 센다. KPI 카드는 윗줄 NOx, 아랫줄 SOx, 셋째 줄은 판정 규칙 v2(2026-12-07~)의 AI 사전 예측(경고 단계 중 rule = model_entry). SOx는 진입이 드물어 한두 건에도 크게 흔들린다.",
     )
     layout = [cards("nox"), cards("sox"), ai_cards(), [(summary, 36)], [(per_run, 24), (trend, 12)],
@@ -744,6 +787,50 @@ def e_model() -> dict:
     return out
 
 
+def b_smoke_live() -> dict:
+    s, e = "smoke", "smokeev"
+    k_eff = kpi("bs-k-eff", "송출 효율", num("bs-k-eff-v", s, "broadcast_eff", fmt="pct", places=1),
+                sub="송출 시간 중 시청자가 있던 비율 · 목표 (안) ≥ 80%")
+    per_cam = table(
+        "bs-cam", "카메라별 (기간 합계)",
+        [dim("bs-c-cam", s, "camera_name")],
+        [num("bs-c-an", s, "analysis_h", places=1), num("bs-c-ev", s, "events_confirmed"),
+         num("bs-c-area", s, "max_area", agg="MAX", places=2), num("bs-c-bh", s, "broadcast_h", places=1),
+         num("bs-c-eff", s, "broadcast_eff", fmt="pct", places=1), num("bs-c-vh", s, "viewer_h", places=1),
+         num("bs-c-peak", s, "peak_views", agg="MAX")],
+        {"bs-c-cam": "카메라", "bs-c-an": "분석(시간)", "bs-c-ev": "경보", "bs-c-area": "최대 면적(%)",
+         "bs-c-bh": "송출(시간)", "bs-c-eff": "송출 효율", "bs-c-vh": "시청(시간)", "bs-c-peak": "최대 동시 시청"},
+        sub="면적은 화면 대비 %라 배출 농도·법정 기준과 무관하다(연구 시연, 수증기에도 반응)",
+    )
+    ev_day = bar("bs-ev", "날짜별 경보 수", dim("bs-ev-d", s, "live_date", date="DAY"),
+                 [num("bs-ev-n", s, "events_confirmed")], color=dim("bs-ev-c", s, "camera_name"))
+    eff_day = line("bs-eff", "날짜별 송출 효율", dim("bs-eff-d", s, "live_date", date="DAY"),
+                   [num("bs-eff-v", s, "broadcast_eff", fmt="pct", places=1)], target=(0.8, "목표 (안) 80%"))
+    views = line("bs-views", "동시 시청 (5분 최대)", dim("bs-v-t", "smoke5m", "bucket_at", date="MINUTE"),
+                 [num("bs-v-max", "smoke5m", "views_max", agg="MAX")], color=dim("bs-v-c", "smoke5m", "camera"),
+                 sub="IVS 지표(사람별 기록 없음). 0이면 그 칸엔 보는 사람이 없었다")
+    recent = rows(
+        "bs-recent", "경보 목록",
+        [raw("bs-r-at", e, "confirmed_at"), raw("bs-r-cam", e, "camera"), raw("bs-r-dur", e, "duration_s"),
+         raw("bs-r-a0", e, "area_at_confirm"), raw("bs-r-max", e, "max_area"), raw("bs-r-by", e, "ended_by")],
+        {"bs-r-at": "확정 시각", "bs-r-cam": "카메라", "bs-r-dur": "지속(초)", "bs-r-a0": "확정 때 면적(%)",
+         "bs-r-max": "최대 면적(%)", "bs-r-by": "끝난 이유"},
+        sort=("bs-r-at", "DESC"), sub="끝난 이유: off 연기 사라짐 · gap 영상 끊김 · stopped 작업자 멈춤",
+    )
+    head = header(
+        "B", "연기 라이브 (CCTV)",
+        "네덜란드 IJmuiden Tata Steel 제철소를 비추는 FrisseWind 공개 라이브를 카메라 3대로 받아 YOLO로 연기 영역을 찾고, "
+        "보는 사람이 있을 때만 IVS로 송출한다(spec 105·022)",
+        "놓친 데이터는 다시 못 받는다 — 실시간 영상에서도 연기를 놓치지 않고, 필요한 만큼만 송출한다",
+        [("송출 효율", "IVS로 송출한 시간 중 그 1분에 시청자가 1명 이상이던 시간의 비율", "(안) ≥ 80%")],
+        data="S3 기록 버킷 smoke-live/(경보·분석 기록) + CloudWatch IVS 지표(송출·동시 시청, 1분) → 수집 Lambda tms-ops-collect 매일 10:00(어제 하루치) → Quick 11:00 반영. 오늘 것은 내일 보인다. 지금 보는 사람 수는 사이트 CCTV 탭(2초마다)",
+        note="동시 시청은 IVS 재생 세션 수라 같은 사람이 탭·기기를 여러 개 열면 그만큼 센다. IVS 1분 지표는 15일 보관이라 그보다 오래된 날은 다시 만들 수 없다(경보는 가능).",
+    )
+    return sheet("bs", "B · 연기 라이브", head,
+                 [[(k_eff, 9), (per_cam, 27)], [(ev_day, 18), (eff_day, 18)], [(views, 36)], [(recent, 36)]],
+                 [6, 8, 8, 10])
+
+
 E_FILTER_GROUPS: list[dict] = []  # e_model()이 채운다
 # 추론 슬롯 이름(services/tms-inference/common.py SLOTS와 같다). 분류 = *_clf, 회귀 = *_reg
 SLOT_NAMES = ("nox_clf", "sox_clf", "nox_reg", "sox_reg", "nox_delta_reg", "sox_delta_reg")
@@ -775,7 +862,7 @@ def definition() -> dict:
             {"Identifier": ident, "DataSetArn": f"arn:aws:quicksight:{REGION}:{ACCOUNT}:dataset/{ds_id}"}
             for ident, (ds_id, _) in DATASETS.items()
         ],
-        "Sheets": [a_platform(), b_collect(), c_contract(), d_agent(), e_model()],
+        "Sheets": [a_platform(), b_collect(), b_smoke_live(), c_contract(), d_agent(), e_model()],
         "FilterGroups": E_FILTER_GROUPS,
         "CalculatedFields": [{"DataSetIdentifier": ds, "Name": name, "Expression": expr} for ds, name, expr in CALCS],
         "AnalysisDefaults": {"DefaultNewSheetConfiguration": {

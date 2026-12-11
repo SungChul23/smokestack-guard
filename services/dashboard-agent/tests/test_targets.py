@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app import targets
-from app.tools.core import PsycopgDb
+from app.tools.core import PsycopgDb, stack_refs
 
 
 def test_labels_and_named_args(pgdb):
@@ -29,9 +29,10 @@ def test_known_pins_only_names_the_model_was_shown(pgdb):
 
 def test_row_target_and_turn_target(pgdb):
     db = PsycopgDb(pgdb.conn)
-    assert targets.row_target(db, {"stack_key": "S1지역|S1사업장|1", "subject": "굴뚝 1"}) == ("가나에너지(주) 굴뚝 1", "S1:1")
-    assert targets.row_target(db, {"site_id": "S2", "display_name": "다라화학㈜"}) == ("다라화학㈜", "S2")
-    assert targets.row_target(db, {"slot": "11:00", "value": 3}) == ("", None)
+    refs = stack_refs(db, ["S1지역|S1사업장|1"])
+    assert targets.row_target(refs, {"stack_key": "S1지역|S1사업장|1", "subject": "굴뚝 1"}) == ("가나에너지(주) 굴뚝 1", "S1:1")
+    assert targets.row_target(refs, {"site_id": "S2", "display_name": "다라화학㈜"}) == ("다라화학㈜", "S2")
+    assert targets.row_target(refs, {"slot": "11:00", "value": 3}) == ("", None)
     ev = {"plan": {"card": "value", "args": {"scope": "stack_named", "name": "다라화학 1번"}}, "result": {"status": "ok"}}
     assert targets.turn_target(db, ev, "stack") == {"id": "S2:1", "label": "다라화학㈜ 굴뚝 1"}
     assert targets.turn_target(db, {**ev, "result": {"status": "error"}}, "stack") is None

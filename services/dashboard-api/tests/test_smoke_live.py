@@ -1,6 +1,7 @@
 """실시간 연기 분석 시연 라우트 (spec 105 T032·T037). S3·SSM은 가짜 객체로 대신한다."""
 
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import jwt
@@ -50,6 +51,7 @@ class FakeS3:
 
     def __init__(self):
         self.objects: dict[str, bytes] = {}
+        self.modified: dict[str, datetime] = {}  # LastModified (기본: 지금)
         self.calls = {"list": 0, "get": 0}
         self.puts: list[dict] = []
         self.signed = 0
@@ -61,7 +63,12 @@ class FakeS3:
     def list_objects_v2(self, Bucket, Prefix, **kw):  # noqa: N803  (boto3 인자 이름)
         self.calls["list"] += 1
         keys = sorted(k for k in self.objects if k.startswith(Prefix))
-        return {"Contents": [{"Key": k, "ETag": f'"{hash(self.objects[k])}"'} for k in keys]}
+        now = datetime.fromtimestamp(NOW, UTC)
+        return {"Contents": [
+            {"Key": k, "ETag": f'"{hash(self.objects[k])}"',
+             "LastModified": self.modified.get(k, now)}
+            for k in keys
+        ]}
 
     def get_object(self, Bucket, Key):  # noqa: N803
         self.calls["get"] += 1
@@ -212,7 +219,7 @@ def test_cameras_do_not_mix(aws):
     d1 = call("get", "/status", headers=member()).json()
     d2 = call("get", "/status", camera="kooks2", headers=member()).json()
     assert d1["camera"] == "kooks1" and d1["paused"] is False
-    assert d2 == {"camera": "kooks2", "paused": True}
+    assert d2 == {"camera": "kooks2", "paused": True, "viewers": 0}
     call("post", "/viewer", camera="kooks2", headers=member())
     assert aws.s3.puts[0]["Key"] == f"smoke-live/kooks2/control/viewers/{VID}.json"
 
@@ -222,7 +229,7 @@ def test_cameras_do_not_mix(aws):
 
 def test_status_paused_rule(aws):
     r = call("get", "/status", headers=member())
-    assert r.json() == {"camera": "kooks1", "paused": True}
+    assert r.json() == {"camera": "kooks1", "paused": True, "viewers": 0}
     aws.s3.put(P + "status/latest.json", heartbeat())
     d = call("get", "/status", headers=member()).json()
     assert d["paused"] is False and d["run_id"] == RUN
@@ -234,10 +241,23 @@ def test_status_paused_rule(aws):
 @pytest.mark.parametrize("hb", [{"run_id": RUN}, {"at": "어제"}, {"at": None}, []])
 def test_broken_hearbeat_is_paused(aws, hb):
     aws.s3.put(P + "status/latest.json", hb)
-    assert call("get", "/status", headers=member()).json() == {"camera": "kooks1", "paused": True}
+    d = call("get", "/status", headers=member()).json()
+    assert d == {"camera": "kooks1", "paused": True, "viewers": 0}
     if not (isinstance(hb, dict) and "run_id" in hb):
         assert call("get", "/events", headers=member()).json()["events"] == []
         assert call("get", "/series", headers=member()).json()["lines"] == []
+
+
+def test_status_counts_fresh_viewer_signals_per_camera(aws):
+    v = P + "control/viewers/"
+    for i, age in enumerate((5, 59, 61, 3600)):  # 60초 안 신호만 센다
+        aws.s3.put(f"{v}{i}.json", {"at": "x"})
+        aws.s3.modified[f"{v}{i}.json"] = datetime.fromtimestamp(NOW - age, UTC)
+    aws.s3.put("smoke-live/kooks2/control/viewers/z.json", {"at": "x"})  # 다른 카메라
+    d = call("get", "/status", headers=member()).json()
+    assert d["viewers"] == 2 and d["paused"] is True  # 작업자가 멈춰도 보는 사람 수는 준다
+    assert call("get", "/status", camera="kooks2", headers=member()).json()["viewers"] == 1
+    assert "view_session_id" not in json.dumps(d)
 
 
 # ── 이벤트 ───────────────────────────────────────────────────────────

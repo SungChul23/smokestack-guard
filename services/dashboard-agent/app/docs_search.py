@@ -58,6 +58,8 @@ ANSWER_PROMPT = """너는 굴뚝 원격감시(TMS)·대기환경 법령 안내 �
 답하는 법:
 - 첫 문장은 질문에 대한 직접 답이다(무엇을 받는지·해야 하는지·얼마·언제·어떻게 처리되는지). 근거를 소개하거나 '찾지 못했다'로 시작하지 않는다.
 - 다음 2~4문장에 그 답을 받치는 조건·절차·예외를 쓴다. 질문과 관련 없는 근거 항목(다른 위반 유형·다른 대상·다른 물질)은 쓰지 않는다.
+- 근거의 표가 구간마다 다른 값을 정하고 질문이 그 값을 물으면 구간을 하나도 빼지 않고 적는다('등'으로 줄이지 않는다).
+- 벌금·과태료·부과금·행정처분은 서로 다른 제도다. 질문의 말과 근거의 제도가 다르면 근거의 이름으로 답한다.
 - 제목·목록 기호·굵은 글씨·구분선을 쓰지 않는다. 문장으로만 쓴다.
 - 모든 문장은 합쇼체(~습니다·~입니다)로 끝낸다. '아니다'·'~한다'·'~이다'로 끝내지 않는다(예: '아닙니다.', '받습니다.').
 - 각 문장 끝에 근거 번호를 [1]처럼 붙인다. 번호는 [근거]의 번호 그대로. 출처 목록은 쓰지 않는다(시스템이 붙인다).
@@ -92,6 +94,19 @@ def unsupported_numbers(summary: str, context: str) -> list[str]:
     인용 번호([1])는 근거 번호라 양쪽에서 뺀다."""
     have = {_canon(m) for m in _NUMTOK.findall(_CITE.sub("", context))}
     return [m for m in _NUMTOK.findall(_CITE.sub("", summary)) if _canon(m) not in have]
+
+
+_PCT = re.compile(r"(\d+(?:\.\d+)?)\s*(?:%|퍼센트|프로)")
+
+
+def asked_percents(question: str) -> str:
+    """질문이 말한 %는 요약이 되풀이해도 된다(12-10: '268%면'의 268을 근거에 없는 숫자로 보고 맞는 요약을 버렸다). 금액·기한은 근거에 있어야 한다."""
+    return " ".join(_PCT.findall(question))
+
+
+def over_rate(ratio_pct: float) -> str:
+    """기준 대비 % → 초과율(시행령 별표 4 비고 1: (배출농도 - 기준) ÷ 기준 × 100). 모델이 계산하지 않게 한다."""
+    return f"[기준 대비 {ratio_pct:g}%는 배출허용기준 초과율 {round(ratio_pct - 100, 2):g}%이다]" if ratio_pct >= 100 else f"[기준 대비 {ratio_pct:g}%는 배출허용기준을 넘지 않은 값이다]"
 
 
 def bad_citations(summary: str, n_hits: int) -> list[str]:
@@ -197,7 +212,7 @@ class DocSearch:
         out = _answer(self.br, res, self.model)
         ans.summary, ans.model, ans.tokens_in, ans.tokens_out = out["text"].strip(), out["model"], out["tokens_in"], out["tokens_out"]
         ans.summary = ans.summary.replace("아니습니다", "아닙니다")  # 합쇼체 지시 뒤 '아니다'를 '아니습니다'로 잘못 바꿈(12-07 측정)
-        bad_n, bad_c = unsupported_numbers(ans.summary, ans.context), bad_citations(ans.summary, len(res.hits))
+        bad_n, bad_c = unsupported_numbers(ans.summary, f"{ans.context}\n{asked_percents(res.question)}"), bad_citations(ans.summary, len(res.hits))
         if bad_n or bad_c:
             ans.status = "unverified"
             ans.notes.append("요약의 " + ("숫자 " + ", ".join(bad_n) if bad_n else "인용 번호 " + ", ".join(bad_c)) + "을(를) 근거에서 확인하지 못해 요약은 표시하지 않고 찾은 근거만 보여 드립니다.")
@@ -228,14 +243,15 @@ def _make() -> DocSearch:
     import boto3
     from botocore.config import Config
 
-    cfg = Config(connect_timeout=3, read_timeout=30, retries={"max_attempts": 1})
+    # 검색은 보통 1초 안팎, 요약은 2~5초다. 오래 멈춘 호출을 일찍 끊고 한 번 다시 부른다(12-10: 30초 제한에서 검색 한 번이 61초)
+    cfg, cfg_br = (Config(connect_timeout=3, read_timeout=s, tcp_keepalive=True, retries={"total_max_attempts": 2}) for s in (5, 12))
     kb = os.environ.get("RAG_KB_ID") or boto3.client("ssm", region_name=rq.REGION).get_parameter(Name=SSM_KB_ID)["Parameter"]["Value"]
     rt = boto3.client("bedrock-agent-runtime", region_name=rq.REGION, config=cfg)
     # 권한을 먼저 본다(Retrieve가 거부되면 예외 → 꺼진 채 '연결 전' 안내로 계속한다)
     rt.retrieve(knowledgeBaseId=kb, retrievalQuery={"text": "대기환경보전법"}, retrievalConfiguration={"vectorSearchConfiguration": {"numberOfResults": 1}})
     from app.local_bridge import bridge_from_env
 
-    br = bridge_from_env() or boto3.client("bedrock-runtime", region_name=rq.REGION, config=cfg)  # 로컬 다리: 요약 모델 호출도 대신 답한다
+    br = bridge_from_env() or boto3.client("bedrock-runtime", region_name=rq.REGION, config=cfg_br)  # 로컬 다리: 요약 모델 호출도 대신 답한다
     return DocSearch(rt, br, kb, os.environ.get("RAG_MODEL"))
 
 
