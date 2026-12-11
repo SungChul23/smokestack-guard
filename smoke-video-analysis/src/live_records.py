@@ -57,6 +57,18 @@ def event_key(eid):
 def snapshot_key(eid):
     return f"snapshots/{event_file(eid)}.jpg"
 
+def alert_key(eid):
+    '''
+        경고 기록 경로. 경고마다 한 번만 씀
+    '''
+    return f"alerts/{event_file(eid)}.json"
+
+def alert_snapshot_key(eid):
+    '''
+        경고 순간 사진. 확정 사진과 같은 snapshots/아래라 30일 뒤 지워짐
+    '''
+    return f"snapshots/{event_file(eid)}_alert.jpg"
+
 # --------- 기록 ----------
 
 def run_record(run_id, started, worker, source, model, rules, video):
@@ -94,6 +106,31 @@ def event_ended(confirmed, ev):
             "area_integral": _r(d["area_integral"], 2), "peak_at": iso(d["peak_time"]),
             "growth_rate": _r(d["growth_rate"], 2),
             "ended_by": ENDED_BY.get(d["ended_by"], d["ended_by"])}
+
+def alert_record(run_id, n, camera, source, start, t, max_area, conf_max, suppressed, time_source, model, rule, snapshot = True):
+    '''
+        경고 판정 -> 경고 기록
+        start: 이벤트 시작, t: 조건을 넘은 프레임 시각
+        suppressed: 직전 경고 이후 쿨다운으로 보내지 않은 경고 수
+    '''
+    eid = event_id(run_id, n)
+    return {"schema_version": SCHEMA_VERSION,
+            "type": "alert",
+            "alert_id": eid,
+            "event_id": eid,
+            "run_id": run_id,
+            "camera": camera,
+            "source": source,
+            "start_at": iso(start),
+            "alert_at": iso(t),
+            "duration_s": _r(t - start, 1),
+            "max_area": _r(max_area, 2), 
+            "conf_max": _r(conf_max, 3),
+            "snapshot": alert_snapshot_key(eid) if snapshot else None,
+            "suppressed_since_last": int(suppressed), 
+            "time_source": time_source,
+            "model": {"name": model["name"], "conf": model["conf"]},
+            "rule": dict(rule)}
 
 def simplify_polys(polys, max_bytes):
     '''

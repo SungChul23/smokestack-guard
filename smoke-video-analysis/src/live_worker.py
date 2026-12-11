@@ -6,7 +6,8 @@ import queue
 import threading
 from pathlib import Path
 
-from src.live_records import STATUS_KEY, dumps_line, event_confirmed, event_ended, event_key, heartbeat, series_line
+from src.live_alert import AlertGate
+from src.live_records import STATUS_KEY, alert_key, alert_record, dumps_line, event_confirmed, event_ended, event_key, heartbeat, series_line
 from src.stream_control import decide
 from src.uploader import SeriesBuffer
 
@@ -14,7 +15,8 @@ class LiveSession:
     '''
         분석 스레드가 handle로 기록을 넣고, 그리기, 업로드 스레드가 latest, take_series, heartbeat_record로 꺼냄
     '''
-    def __init__(self, run_id, model, rules, send, time_source = lambda: "receive", snapshot = None, log = print):
+    def __init__(self, run_id, model, rules, send, time_source = lambda: "receive", snapshot = None, log = print,
+                 alert = None, camera = "", source = ""):
         self.run_id, self.model, self.rules, self.send = run_id, model, rules, send
         self.time_source, self.snapshot, self.log = time_source, snapshot, log
         self.series = SeriesBuffer(run_id, max_lines = int(rules["fps"] * 60))                      # 2fps면 1분에 120줄
@@ -23,6 +25,11 @@ class LiveSession:
         self.result = None                                                                                        # 그리기용 마지막 분석 결과
         self.last = {"t": None, "area": None, "active": False, "eid": None}                       # heartbeat용 마지막 상태
         self.pending_snap = None                                                                                  # 다음 프레임 결과로 사진을 찍을 이벤트
+        self.camera, self.source = camera, source
+        self.alert_rule, self.gate = None, None
+        if alert and alert.get("enabled"):
+            self.alert_rule = {k: alert[k] for k in ("min_duration_s", "min_max_area_pct", "cooldown_min")}
+            self.gate = AlertGate(**self.alert_rule)
 
     def handle(self, kind, n, item):
         '''
@@ -35,6 +42,8 @@ class LiveSession:
             self.pending_snap = rec["event_id"]                # 사진은 바로 뒤 frame과 마스크로
             self.log(f"[경보] {rec['confirmed_at']} 연기 확정 {rec['event_id']}  "
                     f"면적 {rec['area_at_confirm']}%  덩어리 {rec['n_masks_at_confirm']}개")
+            if self.gate:
+                self.gate.start(n, item["start"], item["area"], item["conf_max"])
         elif kind == "frame":                                                                   # 분석한 프레임 하나
             eid = self.confirmed[n]["event_id"] if n in self.confirmed else None    # 진행 중 이벤트 ID
             result = {"t": item["t"], "active": item["active"], "boxes": item["boxes"], "polys": item["polys"]}
@@ -44,16 +53,37 @@ class LiveSession:
                 self.series.add(item["t"], series_line(item, eid))  # 분 단위 시계열에 한 줄
             if self.pending_snap and self.snapshot:                 # 확정 직후 프레임이면
                 self.snapshot(self.pending_snap, result)            # 마스크를 그린 사진을 올림
-
             self.pending_snap = None
+            if self.gate and n in self.confirmed:
+                before = self.gate.suppressed
+                hit = self.gate.update(n, item["t"], item["area"], item["conf_max"])
+                if hit:
+                    self._send_alert(n, hit, result)
+                elif self.gate.suppressed > before:
+                    self.log(f"[경고-생략] {self.confirmed[n]['event_id']} 쿨다운 중 (누적 {self.gate.suppressed}건, "
+                            f"다음 경고 메일에 함께 알림)")
         elif kind == "ended":
             confirmed =self.confirmed.pop(n, None)
+            if self.gate:
+                self.gate.end(n)
             if confirmed is None:
                 return
             rec = event_ended(confirmed, item)
             self.send.put_json(event_key(rec["event_id"]), rec)
             self.log(f"[종료] {rec['end_at']} {rec['event_id']} 끝  지속 {rec['duration_s']}초  "
                      f"최대 {rec['max_area']}%  ({rec['ended_by']})")
+
+    def _send_alert(self, n, hit, result):
+        '''
+            경고 판정 -> 경고 사진 + 경고 기록 한 번 올림
+        '''
+        rec = alert_record(self.run_id, n, self.camera, self.source, hit["start"], hit["t"], hit["max_area"], hit["conf_max"], 
+                           hit["suppressed"], self.time_source(), self.model, self.alert_rule, snapshot = self.snapshot is not None)
+        if self.snapshot:
+            self.snapshot(rec["event_id"], result, key = rec["snapshot"])
+        self.send.put_json(alert_key(rec["event_id"]), rec)
+        self.log(f"[경고] {rec['alert_at']} {rec['event_id']}  지속 {rec['duration_s']}초  "
+                 f"최대 {rec['max_area']}%  (지난 경고 이후 추가 {rec['suppressed_since_last']}건)")
 
     def latest(self):
         '''

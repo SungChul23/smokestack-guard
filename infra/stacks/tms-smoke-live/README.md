@@ -34,6 +34,7 @@ API 서버를 만든 `tms-app`은 화면 배포 설정의 최신본이 아직 �
 5. 작업자 권한 시험, 시험 송출·비공개 재생 확인
 6. B에게 `channel_arn`·`ingest_url`·`bucket` 전달
 7. (2026-12-09 카메라 3대) quickstart §9: apply → #130 머지 → 송출 키 3개 → 송출 주소 3개 전달
+8. (2026-12-11 경고 메일, B spec 106 · #149) `alert.tf`: PowerShell에서 `$env:TF_VAR_smoke_alert_email`(받는 사람, 파일에 쓰지 않음)도 설정 → `terraform init`(archive 프로바이더) → `plan` → `apply` → 받는 사람이 구독 확인 메일 승인 → B가 시험 경고(specs/b-collection/106-smoke-live-alert/quickstart.md). 주소를 비우면 구독 없이 나머지만 만든다
 
 ## B에게 주는 약속
 

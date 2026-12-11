@@ -1,0 +1,20 @@
+[project]
+name = "tms-smoke-live-alert"
+version = "0.1.0"
+description = "연기 라이브 경고 메일 Lambda: alerts/ 기록 → SNS 이메일 (spec 106)"
+requires-python = ">=3.11"
+dependencies = []  # Lambda는 표준 라이브러리 + boto3(런타임 내장)
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[tool.setuptools]
+py-modules = []
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"

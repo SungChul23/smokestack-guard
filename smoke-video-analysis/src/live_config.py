@@ -23,12 +23,20 @@ DEFAULTS = {
     "control": {"poll_seconds": 10, "viewer_fresh_seconds": 90, "linger_seconds": 180,
                 "max_broadcast_seconds": 14400},
     "spool": {"dir": "", "max_age_hours": 24},
+    "alert": {"enabled": False, "min_duration_s": 10.0, "min_max_area_pct": 1.0, "cooldown_min": 10.0},
 }
 
 SECRET_WORDS = {"key", "secret", "token", "password"}
 SECRET_VALUES = [re.compile(r"\b(AKIA|ASIA)[A-Z0-9]{16}\b"),
                  re.compile(r"\bsk_[A-Za-z0-9_-]{8,}"),
                  re.compile(r"rtmps?://\S+/app/\S+")]
+
+# 경고 기준 범위: (이름, 맞는지 검사, 틀릴 때 이유)
+ALERT_RANGES = [
+    ("min_duration_s", lambda v: v > 0, "0보다 커야 함"),
+    ("min_max_area_pct", lambda v: 0 < v <= 100, "0보다 크고 100 이하여야 함"),
+    ("cooldown_min", lambda v: v >= 0, "0 이상이여야 함")
+]
 
 class ConfigError(ValueError):
     pass
@@ -87,6 +95,17 @@ def _same_type(default, value):
         return isinstance(value, (int, float))
     return isinstance(value, type(default))
 
+def _check_alert(alert, errors):
+    '''
+        경고 기준 값의 범위 검사. 타입이 틀린 값은 _merge가 이미 알렸으므로 숫자만 봄
+    '''
+    for name, ok, why in ALERT_RANGES:
+        v = alert[name]
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            continue
+        if not ok(v):
+            errors.append(f"alert.{name}: {why}")
+
 def _required(cfg):
     '''
         비어 있으면 안 되는 값 목록
@@ -117,6 +136,7 @@ def parse_config(data, env = None):
         elif isinstance(value, str) and "<" in value:
             errors.append(f"{name}: 예시 값 (<...>)을 실제 값으로 바꿔야 함")
     prefix = cfg["upload"]["prefix"]
+    _check_alert(cfg["alert"], errors)
     if isinstance(prefix, str) and prefix and (not prefix.endswith("/") or prefix.startswith("/")):
         errors.append("upload.prefix: smoke-live/<camera>/ 모양 (\"/\"로 끝나고 \"/\"로 시작하지 않음)")
     if errors:
@@ -125,13 +145,19 @@ def parse_config(data, env = None):
         cfg["spool"]["dir"] = str(default_spool(env, prefix))
     return cfg
 
+def camera_of(prefix):
+    '''
+        업로드 접두어 smoke-live/<camera>/ -> 카메라 id. 접두어가 없으면 ""
+    '''
+    return prefix.rstrip("/").split("/")[-1] if prefix else ""
+
 def default_spool(env, prefix):
     '''
         기본 대기열 폴더 %LOCALAPPDATA%\\smoke-live\\spool\\<camera>
         대기열에는 접두어 없는 경로만 남으므로 카메라마다 폴더를 나눔
     '''
     base = Path(env.get("LOCALAPPDATA", Path.home())) / "smoke-live" / "spool"
-    camera = prefix.rstrip("/").split("/")[-1]
+    camera = camera_of(prefix)
     return base / camera if camera else base
 
 def load_config(path, env = None):

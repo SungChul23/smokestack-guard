@@ -14,6 +14,25 @@ variable "alert_email" {
   sensitive   = true
 }
 
+variable "smoke_alert_email" {
+  description = "연기 경고 메일을 받을 주소(spec 106). tfvars·파일에 쓰지 않고 TF_VAR_smoke_alert_email로 넘긴다. 비우면 구독을 만들지 않는다(다른 일로 apply할 때 안전)"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "smoke_alert_dashboard_url" {
+  description = "경고 메일에 넣는 관제 화면 주소(비밀 아님). 비우면 메일에서 그 줄을 뺀다"
+  type        = string
+  default     = "https://smokestack-guard.store"
+}
+
+variable "ops_alert_topic_name" {
+  description = "경고 메일 Lambda·DLQ 알람을 보낼 운영 토픽 이름(tms-collection 스택이 만든다)"
+  type        = string
+  default     = "tms-collector-alerts"
+}
+
 variable "ivs_budget_usd" {
   description = "IVS(영상) 월 예산 (USD). 카메라 3대 동시 시청 기준 $150 (B 결정 2026-12-09, spec 105). 알림만 하고 송출을 막지 않는다"
   type        = number
