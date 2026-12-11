@@ -31,3 +31,18 @@ def prob_to_instances(prob, thr = 0.5, min_area = 2):
             continue
         out.append((m, float(prob[m].mean())))
     return sorted(out, key = lambda x: -x[1])
+
+def prob_to_result(prob, thr = 0.5, min_area = 2):
+    '''
+        확률맵 -> 영상 분석 결과 {"boxes", "conf", "area", "polys"}
+    '''
+    from src.seg_labels import mask_area_polys
+    h, w = prob.shape
+    boxes, conf = [], []
+    for m, score in prob_to_instances(prob, thr = thr, min_area = min_area):
+        ys, xs = np.nonzero(m)
+        x1, x2, y1, y2 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+        boxes.append([(x1 + x2) / 2 / w, (y1 + y2) / 2 / h, (x2 - x1) / w, (y2 - y1) / h])
+        conf.append(score)
+    area, polys = mask_area_polys(prob > thr)
+    return {"boxes": boxes, "conf": conf, "area": area, "polys": polys}

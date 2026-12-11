@@ -29,7 +29,7 @@ def parse_args():
     ap.add_argument("--device", default = "0", help = "GPU 번호 또는 cpu")
     ap.add_argument("--out-dir", default = "results/video", help = "결과 저장 폴더")
     ap.add_argument("--overlay", action = "store_true", help = "박스와 면적을 그린 확인용 영상도 저장")
-    ap.add_argument("--task", default = "detect", choices = ["detect", "seg", "two-stage"], help = "detect: D05 박스, seg: S01 마스크, two-stage: D05 박스 -> SAM 2 마스크")
+    ap.add_argument("--task", default = "detect", choices = ["detect", "seg", "two-stage", "unet"], help = "detect: D05 박스, seg: S01 마스크, two-stage: D05 박스 -> SAM 2 마스크, unet: U-Net 마스크 (conf = 픽셀 확률 임계값)")
     ap.add_argument("--sam-config", default = "configs/sam2.1/sam2.1_hiera_t.yaml", help = "two-stage용 SAM 2 설정")
     ap.add_argument("--sam-checkpoint", default = "weights/sam2.1_hiera_tiny.pt", help = "two-stage용 SAM 2 가중치")
     return ap.parse_args()
@@ -125,6 +125,18 @@ def make_detector(a):
     weights = resolve(a.weights)
     if not weights.exists():
         sys.exit(f"[중단] 가중치가 없음: {weights}")
+
+    if a.task == "unet":
+        from src.unet_infer import load_unet, predict_prob
+        from src.unet_seg import prob_to_result
+        dev = "cpu" if a.device == "cpu" else f"cuda:{a.device}"
+        unet = load_unet(str(weights), device = dev)
+
+        def unet_segment(frame):
+            h, w = frame.shape[:2]
+            prob = predict_prob(unet, frame, 480, round(h * 480 / w), device = dev)
+            return prob_to_result(prob, thr= a.conf)
+        return unet_segment
     from ultralytics import YOLO
     model = YOLO(str(weights))
 

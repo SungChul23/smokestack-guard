@@ -222,3 +222,20 @@ def test_local_put(tmp_path):
     put("smoke-live/events/a.json", b"2", "application/json")
     assert (tmp_path / "smoke-live" / "events" / "a.json").read_bytes() == b"2"
     assert not list(tmp_path.rglob("*.tmp"))
+
+# 경고 사진은 연기가 보이는 프레임 결과로 찍음 (마스크가 빈 프레임으로 찍지 않음)
+def test_alert_photo_has_mask():
+    shots = []
+    send = FakeSend()
+    s = LiveSession(RUN, MODEL, RULES, send, time_source = lambda: "stream", log = lambda m: None,
+                    snapshot = lambda eid, result, key = None: shots.append((key, result["t"], len(result["polys"]))),
+                    alert = ALERT, camera = "kooks2", source = "k2")
+    s.handle("confirmed", 1, CONFIRM)
+    t = 1.0
+    while t <= 9.5 + 1e-9:                                   # 9.5초까지 연기 보임
+        s.handle("frame", 1, row(T0 + t, 2.0, True))
+        t += 0.5
+    s.handle("frame", 1, {**row(T0 + 10.0, 0.0, True), "boxes": [], "polys": [], "conf_max": None})   # 10초: 끊김
+    s.handle("frame", 1, row(T0 + 10.5, 2.0, True))           # 10.5초: 다시 보임
+    alert_shots = [x for x in shots if x[0]]
+    assert alert_shots == [(f"snapshots/{RUN}_1_alert.jpg", T0 + 10.5, len(row(T0, 2.0, True)["polys"]))]

@@ -146,3 +146,20 @@ def test_cooldown_per_camera():
     big_event(cam_a, 1, 0.0)
     assert len(big_event(cam_b, 1, 30.0)) == 1              # 카메라 A가 쿨다운 중이어도 B는 보냄
     assert big_event(cam_a, 2, 60.0) == []
+
+# 조건을 넘는 순간 그 프레임에 연기가 안 보이면(이벤트 끊김 허용 구간) 기다렸다가 연기가 보이는 프레임에서 판정
+def test_alert_waits_for_visible_frame():
+    g = AlertGate(min_duration_s = 10.0, min_max_area_pct = 1.0)
+    g.start(1, 0.0, 2.0, 0.6)
+    assert g.update(1, 10.0, 0.0, None) is None          # 10초지만 이 프레임엔 연기 없음
+    assert g.update(1, 10.5, None, None) is None         # 면적 정보도 없음
+    hit = g.update(1, 11.0, 1.5, 0.5)                    # 연기가 다시 보임 -> 여기서 판정
+    assert hit is not None and hit["t"] == 11.0 and hit["duration"] == 11.0
+
+# 미루는 동안 이벤트가 끝나면 경고 없음, 쿨다운 개수도 늘지 않음
+def test_alert_never_visible_again():
+    g = AlertGate(min_duration_s = 10.0, min_max_area_pct = 1.0, cooldown_min = 10)
+    g.start(1, 0.0, 2.0, 0.6)
+    assert g.update(1, 10.0, 0.0, None) is None
+    g.end(1)
+    assert g.suppressed == 0 and g.last_sent is None

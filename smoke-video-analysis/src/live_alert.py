@@ -39,6 +39,8 @@ class AlertGate:
         duration = t - ev["start"]
         if duration + EPS < self.min_duration_s or ev["max_area"] + EPS < self.min_max_area_pct:
             return None
+        if not area:
+            return None
         ev["done"] = True
         if self.last_sent is not None and t - self.last_sent + EPS < self.cooldown_s:
             self.suppressed += 1
