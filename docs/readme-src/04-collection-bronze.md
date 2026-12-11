@@ -26,6 +26,7 @@ tms_cleansys/_state/latest.json   ← 직전 해시·마지막 확인 시각
 ## 결정
 
 - **팀 PC + Airflow(기획) → Lambda 단독(실제)**: 팀 PC는 꺼지고, 놓치면 끝인 데이터다. 서버리스 하나에 원본 보존을 맡김.
+  - B의 로컬 판(Docker Airflow LocalExecutor + MinIO)이 스스로 적은 한계: PC가 꺼진 시간은 수집 못 하고 복구 불가, 재시도가 같은 `run_ts` 폴더를 덮어쓸 수 있음. AWS 판은 업로드 SHA-256 체크섬, 3번 재시도(2초·5초 대기), `_SUCCESS` 있는 폴더는 다시 안 씀으로 이 두 가지를 막음. (노션 B 로컬 Bronze, A 수집기)
 - **원본 버킷에 수명 주기 규칙 없음**, 쓰기 권한은 수집 주체만. 원본은 절대 지우지 않는다(원칙 I, 협상 불가).
 - `reserved_concurrent_executions` 못 씀: 계정 동시 실행 한도 10이라 설정 불가 → 한도 상향 후 1.
 - API 키는 SSM SecureString(사람이 콘솔 등록), Terraform은 이름만 → 공개 저장소에서 상태 파일에 평문 안 남김.

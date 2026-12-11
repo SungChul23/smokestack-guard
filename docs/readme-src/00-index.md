@@ -32,6 +32,9 @@
 | [19-media-placeholders.md](19-media-placeholders.md) | 아키텍처·스크린샷·영상 자리 목록 | 그림 자리 |
 | [20-e-ml-report.md](20-e-ml-report.md) | E 실험 종합 보고서(V1~V7, 72개 모델) 절 번호대로 정리 | 3장 근거·부록 |
 | [21-observability.md](21-observability.md) | 보이지 않는 곳: 장애 감지·알림·관측 (CleanSYS 3일 장애 사례) | 1장·8장 사이 또는 따로 한 장 |
+| [23-why-template.md](23-why-template.md) | "왜 이걸 골랐나" 답 템플릿 (A가 채움) | 결정 표 재료 |
+| [24-pipeline-metrics.md](24-pipeline-metrics.md) | DE 지표: 수집·누락률·Silver·상태 머신·신선도·비용·에이전트·라이브 | 숫자 카드, 장마다 |
+| [25-yolo.md](25-yolo.md) | 연기 CCTV 모델 설명 (YOLO11n, 데이터, 결정·실패, 시간 처리) | 7장 |
 | [22-medallion.md](22-medallion.md) | 메달리온(Bronze·Silver·Gold) — 층마다 규칙, Bronze를 원본 그대로 둔 이유, 층을 건너뛴 곳 | §2/§3 아키텍처 바로 다음 |
 
 ## 메인 README 뼈대(합의된 것)
