@@ -109,9 +109,12 @@ def test_model_filters_split_classification_and_regression():
     # 고르면 비교용으로 보인다(기록은 지우지 않는다)
     # 목록은 데이터에서 읽는다(목록 고정 SelectableValues는 Quick이 이 필터에 거부, 2026-12-07 배포 오류)
     assert all("SelectableValues" not in c["Dropdown"] for c in e_sheet["FilterControls"])
-    operating = [["N5.2-C (NOx 분류 · 60분 안 90% 진입)", "S5.1-C (SOx 분류 · 60분 안 90% 진입)"],
+    operating = [["N5.2-C (NOx 분류 · 60분 안 90% 진입)", "S8.1-C (SOx 분류 · 국내 학습 · 60분 안 90% 진입)"],
                  ["N6.2-R (NOx 회귀 · 변화량 방식 60분 뒤 비율)", "S6.3-R (SOx 회귀 · 직접 방식 60분 뒤 비율)"]]
     defaults = {g["FilterGroupId"]: g["Filters"][0]["CategoryFilter"]["Configuration"]["FilterListConfiguration"]
                 ["CategoryValues"] for g in d["FilterGroups"] if g["FilterGroupId"].endswith("model-group")}
     assert defaults == {"e-clf-model-group": operating[0], "e-reg-model-group": operating[1]}
     assert build.CALC_EXPR["clf_model"].endswith(f"right({{slot}}, 4) = '_clf', '{build.PAST_CLF}', '')")
+    # 바로 전 운영 모델(S5.1-C)은 따로 고를 수 있지만 기본 선택에는 없다
+    assert "{model_id} = 'S5.1-C', 'S5.1-C (SOx 분류 · 대만 학습 · 12-11까지 운영, 비교용)'" in build.CALC_EXPR["clf_model"]
+    assert all("S5.1-C" not in v for v in defaults["e-clf-model-group"])

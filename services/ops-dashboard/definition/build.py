@@ -102,9 +102,15 @@ PAST_CLF = "지난 분류 모델 (비교용 · N4.1-C·N5.1-C·S3-C)"
 PAST_REG = "지난 회귀 모델 (비교용 · N6.3-R·S6.2-R)"
 OPERATING_MODELS = {
     "N5.2-C": "N5.2-C (NOx 분류 · 60분 안 90% 진입)",
-    "S5.1-C": "S5.1-C (SOx 분류 · 60분 안 90% 진입)",
+    # 2026-12-11 E 요청: SOx 분류를 S5.1-C(대만 학습, 재현율 20~30%) → S8.1-C(국내 K-TMS 학습)로 교체해 주말 동안 지켜본다
+    "S8.1-C": "S8.1-C (SOx 분류 · 국내 학습 · 60분 안 90% 진입)",
     "N6.2-R": "N6.2-R (NOx 회귀 · 변화량 방식 60분 뒤 비율)",
     "S6.3-R": "S6.3-R (SOx 회귀 · 직접 방식 60분 뒤 비율)",
+}
+# 바로 전 운영 모델: 드롭다운에 따로 한 항목으로 보이지만 기본 선택에는 넣지 않는다(KPI에 섞이지 않게).
+# S8.1-C가 나아지지 않으면 되돌리므로 지난 모델 묶음(PAST_CLF)에 넣지 않고 나란히 비교할 수 있게 둔다
+COMPARE_MODELS = {
+    "S5.1-C": "S5.1-C (SOx 분류 · 대만 학습 · 12-11까지 운영, 비교용)",
 }
 
 CALCS: list[tuple[str, str, str]] = [
@@ -158,7 +164,7 @@ CALCS: list[tuple[str, str, str]] = [
     # 지난 모델을 고르면 채점 표에는 model_id별로 따로 나온다
     ("score", "clf_model", "ifelse(" + ", ".join(
         f"right({{slot}}, 4) = '_clf' AND {{model_id}} = '{m}', '{label}'"
-        for m, label in OPERATING_MODELS.items() if m.endswith("-C"))
+        for m, label in {**OPERATING_MODELS, **COMPARE_MODELS}.items() if m.endswith("-C"))
         + f", right({{slot}}, 4) = '_clf', '{PAST_CLF}', '')"),
     ("score", "reg_model", "ifelse(" + ", ".join(
         f"right({{slot}}, 4) = '_reg' AND {{model_id}} = '{m}', '{label}'"
