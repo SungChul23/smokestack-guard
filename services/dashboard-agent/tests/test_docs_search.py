@@ -217,13 +217,13 @@ def test_generic_questions_fetch_ten_and_spread_the_five_over_documents(monkeypa
 
     monkeypatch.setattr(ds, "DIVERSIFY", True)
     rt = FakeRt(_many([("대기환경보전법 시행규칙", 6), ("대기환경보전법 시행령", 2), ("형식승인 고시", 2)]))
-    d = DocSearch(rt, FakeBr("요약 [1]"), "KB1")
+    d = DocSearch(rt, FakeBr("요약 [1]"), "KB1", top=8)  # 가짜 자료가 10개뿐이라 남길 개수를 정해 둔다
     ans = d.search("정도검사 주기", question="정도검사 주기가 어떻게 돼?")
     assert all(c["retrievalConfiguration"]["vectorSearchConfiguration"]["numberOfResults"] == 10 for c in rt.calls)
     sources = [r["source"] for r in ans.rows]
-    assert len(sources) == ds.TOP  # 12-06: 5 → 4(입력 비용)
+    assert len(sources) == 8
     assert any("시행령" in s for s in sources) and any("형식승인" in s for s in sources)  # 밀려나지 않는다
-    assert [r["n"] for r in ans.rows] == list(range(1, ds.TOP + 1))  # 번호는 다시 매긴다(요약의 [n] 인용과 맞아야 한다)
+    assert [r["n"] for r in ans.rows] == list(range(1, 9))  # 번호는 다시 매긴다(요약의 [n] 인용과 맞아야 한다)
 
 
 def test_a_named_document_keeps_its_own_chunks_and_five_results(monkeypatch):
@@ -306,3 +306,63 @@ def test_the_summary_is_asked_to_answer_the_question_and_sources_carry_the_law_l
     assert br.calls[0]["inferenceConfig"]["maxTokens"] == ANSWER_MAX_TOKENS
     text = compose_text(ans, "측정기기 고장 방치")
     assert "원문 https://www.law.go.kr/법령/" in text
+
+
+def test_over_rate_gives_the_coefficient_band_from_annex_4():
+    """기준 대비 %를 초과율과 별표 4 계수 구간으로(넓은 표에서 열을 밀려 읽었다, 12-11 실측 #18). 계수는 원문 사본에 있다."""
+    import re
+
+    from app import law_situations
+    from app.docs_search import OVER_RATE_BANDS, over_rate
+
+    assert over_rate(268) == "[기준 대비 268%는 배출허용기준 초과율 168%이고, 시행령 별표 4의 초과율별 부과계수 구간 '100% 이상 200% 미만'(계수 3.0)에 든다]"
+    assert "'20% 미만'(계수 1.2)" in over_rate(110) and "'400% 이상'(계수 5.4)" in over_rate(600) and "초과율 0%" in over_rate(100)
+    assert "넘지 않은" in over_rate(90)
+    raw = law_situations._laws()["decree"]["annexes"]["별표4"]["text"]
+    assert " ".join(k for _lo, _hi, k in OVER_RATE_BANDS) in re.sub(r"\s+", " ", raw)
+
+
+def test_summary_answers_the_users_words_not_the_search_words():
+    """반복형 에이전트는 사용자 말·지난 대화·검색어를 나눠 준다(12-11 실측: 검색어에 붙은 '신고 기한'에 답함)."""
+    class Br:
+        def __init__(self):
+            self.calls = []
+
+        def converse(self, **kw):
+            self.calls.append(kw)
+            return {"output": {"message": {"content": [{"text": "경고를 받습니다 [1]."}]}}, "usage": {"inputTokens": 1, "outputTokens": 1}}
+
+    br = Br()
+    DocSearch(FakeRt([hit(BODY)]), br, "KB1").search("측정자료 미전송 처분", question="측정자료 미전송 처분", asked="그건 어떤거야? 문 닫아야돼?",
+                                                  history="- 사용자: 데이터 안 보내면? → 답: 행정처분 대상입니다")
+    msg = br.calls[0]["messages"][0]["content"][0]["text"]
+    assert "[사용자 질문]\n그건 어떤거야? 문 닫아야돼?" in msg and "[지난 대화]\n- 사용자: 데이터 안 보내면?" in msg and "[검색에 쓴 말]\n측정자료 미전송 처분" in msg
+    assert "\n[질문]\n" not in msg
+
+
+class DocRt(FakeRt):
+    """필터에 문서 id가 있으면 그 문서 조각만 돌려준다(지목·상황 별표 검색)."""
+
+    def retrieve(self, **kw):
+        self.calls.append(kw)
+        f = str(kw["retrievalConfiguration"]["vectorSearchConfiguration"].get("filter"))
+        mine = [r for r in self.results if r["metadata"]["doc_id"] in f]
+        return {"retrievalResults": mine or list(self.results)}
+
+
+def test_named_document_comes_before_situation_chunks_and_is_not_pushed_out_by_the_cap():
+    """규칙 ④(12-11 브리핑 #23): '시행령 별표 15'를 지목했는데 상황(exceed)을 잘못 고르면 그 별표 조각이 상한을 채워 별표 15가 빠졌다."""
+    from app import docs_search
+
+    fine = hit("별표 15 과태료의 부과기준 토. 변경신고를 하지 않은 경우 100 150 200", doc_id="air-decree_appx-15",
+               law_name="대기환경보전법 시행령", title_ko="대기환경보전법 시행령 별표 15")
+    big36 = hit("별표 36 행정처분기준 " + "가" * 9000, doc_id="air-rule_appx-36")
+    big4 = hit("별표 4 초과부과금 " + "나" * 9000, doc_id="air-decree_appx-04")
+    rt = DocRt([fine, big36, big4])
+    br = FakeBr("과태료는 100만원입니다 [1].")
+    q = "대기환경보전법 시행령 별표 15 과태료 부과 기준을 알려줘"
+    DocSearch(rt, br, "KB1").search("시행령 별표 15 과태료 부과 기준", question=q, situations=["exceed"])
+    context = br.calls[0]["messages"][0]["content"][0]["text"]
+    assert "변경신고를 하지 않은 경우" in context
+    assert context.index("변경신고를 하지 않은 경우") < context.index("별표 36 행정처분기준")
+    assert docs_search.CAP_CHARS < 18000  # 상황 별표 두 개(1.8만 자)만으로 상한을 넘는 경우를 시험한다
