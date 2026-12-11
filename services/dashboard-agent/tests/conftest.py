@@ -17,6 +17,7 @@ import pytest
 
 os.environ.setdefault("DOCS_SEARCH_ENABLED", "0")  # 시험은 지식 기반도 부르지 않는다
 os.environ.setdefault("GUARDRAIL_ENABLED", "0")  # 시험은 AWS를 부르지 않는다(자동 켜짐이 자격 조회로 느려지지 않게)
+os.environ.setdefault("LAW_CHECK", "0")  # 법령 부분 확인은 한 번 더 부르는 모델 호출이라 시험은 켜는 곳에서만 켠다
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "dashboard-load" / "migrations"
 SLOT = timedelta(minutes=30)
