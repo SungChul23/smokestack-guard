@@ -13,6 +13,12 @@ data "aws_iam_roles" "rag_kb" {
   name_regex = "^tms-rag-kb$"
 }
 
+# 016 RAG 문서 담당(tms-rag 스택의 그룹 tms-rag-users)이 rag-docs 조각을 검사한다. 그룹 멤버가 바뀌면 이 스택을 다시 apply한다.
+# 사용자에게 주는 IAM 권한은 rag-docs*만, 도메인 안 권한은 FGAC 역할 rag_docs_reader(검색만)
+data "aws_iam_group" "rag_users" {
+  group_name = "tms-rag-users"
+}
+
 data "aws_ssm_parameter" "cognito_user_pool_id" {
   name = "/tms/app/config/cognito-user-pool-id"
 }
@@ -239,7 +245,7 @@ resource "aws_opensearch_domain" "logs" {
         data.aws_caller_identity.current.arn,
         aws_iam_role.firehose[0].arn,
         aws_iam_role.viewer[0].arn,
-      ], sort(tolist(data.aws_iam_roles.rag_kb.arns))) }
+      ], sort(tolist(data.aws_iam_roles.rag_kb.arns)), sort([for u in data.aws_iam_group.rag_users.users : u.arn])) }
       Action   = "es:ESHttp*"
       Resource = "${local.domain_arn}/*"
     }]

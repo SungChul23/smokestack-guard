@@ -119,3 +119,16 @@ def test_activity_template_has_agent_guard_fields():
     assert j["question"]["type"] == "text" and j["question"]["fields"]["keyword"]["type"] == "keyword"
     assert j["ms"]["type"] == "float"
     assert all(j[k]["type"] == "keyword" for k in ("layer", "direction", "action", "reason", "tool"))
+
+
+def test_rag_docs_reader_is_read_only_and_maps_users():
+    # 12-11: RAG 문서 담당(IAM 사용자)이 rag-docs 조각을 검사한다. 쓰기·로그 인덱스 권한은 없다
+    role = s.load(HERE / "opensearch/roles/rag_docs_reader.json")
+    acts = {a for ip in role["index_permissions"] for a in ip["allowed_actions"]}
+    assert all(ip["index_patterns"] == ["rag-docs*"] for ip in role["index_permissions"])
+    assert not any("write" in a or a in {"crud", "create_index"} for a in acts)
+    steps = s.plan("123456789012")
+    body = next(b for _, k, p, b in steps if p.endswith("/rolesmapping/rag_docs_reader"))
+    assert body["users"] == ["arn:aws:iam::123456789012:user/de-ai-05"] and body["backend_roles"] == []
+    order = [d for d, *_ in steps]
+    assert order.index("역할 rag_docs_reader") < order.index("역할 매핑 rag_docs_reader")

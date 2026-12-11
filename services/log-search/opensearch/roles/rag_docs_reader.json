@@ -1,0 +1,20 @@
+{
+  "description": "RAG 문서 담당이 rag-docs 조각을 검사한다(check_chunks.py, 016). 검색만, 쓰기·로그 인덱스 권한 없음",
+  "cluster_permissions": [
+    "indices:data/read/scroll*",
+    "indices:data/read/msearch"
+  ],
+  "index_permissions": [
+    {
+      "index_patterns": ["rag-docs*"],
+      "allowed_actions": [
+        "indices:admin/mappings/get",
+        "indices:data/read/search",
+        "indices:data/read/msearch",
+        "indices:data/read/mget*",
+        "indices:data/read/get"
+      ]
+    }
+  ],
+  "tenant_permissions": []
+}

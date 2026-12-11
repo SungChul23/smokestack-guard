@@ -43,6 +43,8 @@ ROLES = {
     "sns": "tms-logs-sns",
     "rag_kb": "tms-rag-kb",
 }
+# rag-docs 조각을 읽기만 하는 IAM 사용자(tms-rag 스택 변수 rag_user_names와 같게 둔다, 그룹 tms-rag-users)
+RAG_READER_USERS = ("de-ai-05",)
 
 
 def load(path: Path) -> dict:
@@ -74,6 +76,10 @@ def plan(account: str) -> list[tuple[str, str, str, dict | None]]:
     for role, arns in mappings.items():
         steps.append((f"역할 매핑 {role}", "PUT", f"/_plugins/_security/api/rolesmapping/{role}",
                       {"backend_roles": arns, "description": "014·016 setup_opensearch.py"}))
+    # IAM 사용자는 backend_roles가 아니라 users로 매핑한다
+    steps.append(("역할 매핑 rag_docs_reader", "PUT", "/_plugins/_security/api/rolesmapping/rag_docs_reader",
+                  {"backend_roles": [], "users": [f"arn:aws:iam::{account}:user/{u}" for u in RAG_READER_USERS],
+                   "description": "016 setup_opensearch.py (rag-docs 조각 검사)"}))
     channel = {"config_id": CHANNEL_ID, "config": {
         "name": "운영 메일 (tms-collector-alerts)", "config_type": "sns",
         "sns": {"topic_arn": f"arn:aws:sns:{REGION}:{account}:{ALERT_TOPIC}", "role_arn": role_arn(account, "sns")}}}
