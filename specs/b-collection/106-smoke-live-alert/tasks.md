@@ -32,10 +32,10 @@ description: "106 굴뚝 연기 라이브 경고 이메일 작업 목록"
 
 **Purpose**: 인프라 위치와 받는 사람을 정하고 폴더를 만든다.
 
-- [ ] T001 🧑 GitHub 이슈 "106 굴뚝 연기 라이브 경고 이메일"을 만들고 Development → "Create a branch"로 브랜치를 만든다. spec 106 문서를 그 브랜치에서 커밋한다.
+- [x] T001 🧑 GitHub 이슈 "106 굴뚝 연기 라이브 경고 이메일"을 만들고 Development → "Create a branch"로 브랜치를 만든다. spec 106 문서를 그 브랜치에서 커밋한다.
 - [ ] T002 🧑 A와 인프라 위치를 정한다(research R8 표: 안 1 A의 `tms-smoke-live`에 추가 / 안 2 B의 별도 스택). 결과를 `specs/b-collection/106-smoke-live-alert/plan.md`의 "열린 결정" 표와 research R8에 적고, 안 2면 이 문서의 T020~T023 경로를 고친다. **T020~T025의 선행 작업.**
 - [ ] T003 [P] 🧑 A에게 관제 화면 주소(web-v3 CCTV 탭, Lambda `DASHBOARD_URL`)를 받고, 받는 사람을 정한다(처음엔 B 한 명). 주소는 비밀이 아니라 plan에 적고, 이메일 주소는 적지 않는다.
-- [ ] T004 [P] `services/smoke-live-alert/` 폴더와 `services/smoke-live-alert/tests/`, `services/smoke-live-alert/README.md` 틀(목적, 환경 변수 `BUCKET`·`TOPIC_ARN`·`DASHBOARD_URL`·`PHOTO_URL_SECONDS`, 테스트 명령)을 만든다.
+- [x] T004 [P] `services/smoke-live-alert/` 폴더와 `services/smoke-live-alert/tests/`, `services/smoke-live-alert/README.md` 틀(목적, 환경 변수 `BUCKET`·`TOPIC_ARN`·`DASHBOARD_URL`·`PHOTO_URL_SECONDS`, 테스트 명령)을 만든다.
 
 ---
 
@@ -43,12 +43,12 @@ description: "106 굴뚝 연기 라이브 경고 이메일 작업 목록"
 
 **Purpose**: 모든 스토리가 쓰는 `[alert]` 설정과 경고 기록 형식. 이 단계가 끝나야 US1~US3을 시작한다.
 
-- [ ] T005 [P] `smoke-video-analysis/tests/test_live_config.py`에 테스트를 먼저 추가한다: `[alert]`가 없으면 기본값 `{"enabled": False, "min_duration_s": 10.0, "min_max_area_pct": 1.0, "cooldown_min": 10.0}`, 그리고 data-model §1의 검사 "`min_duration_s` > 0", "0 < `min_max_area_pct` ≤ 100 (화면 대비 %)", "`cooldown_min` ≥ 0 (0이면 쿨다운 없음)"을 어기면 `ConfigError`, 모르는 키(`[alert] email = ...`)도 `ConfigError`. 실패를 확인한다.
-- [ ] T006 `smoke-video-analysis/src/live_config.py`의 `DEFAULTS`에 `"alert"`를 추가하고 `parse_config`에 T005의 범위 검사를 넣는다. T005 통과.
-- [ ] T007 [P] `smoke-video-analysis/tests/test_live_records.py`에 테스트를 먼저 추가한다: `alert_key("r#7") == "alerts/r_7.json"`, `alert_snapshot_key("r#7") == "snapshots/r_7_alert.jpg"`, `alert_record(...)`가 [contracts/alert-record.md](contracts/alert-record.md) 예시와 같은 필드·반올림(`duration_s` 소수 1자리, `max_area` 2자리, `conf_max` 3자리)·`"type": "alert"`·`schema_version` 1을 갖고, 사진이 없으면 `snapshot`이 `null`. 실패를 확인한다.
-- [ ] T008 `smoke-video-analysis/src/live_records.py`에 `alert_key`, `alert_snapshot_key`, `alert_record(run_id, n, camera, source, start, t, max_area, conf_max, suppressed, time_source, model, rule, snapshot = True)`를 추가한다. T007 통과.
-- [ ] T009 [P] `smoke-video-analysis/config/live_worker.example.toml`에 `[alert]` 표(`enabled = false`, `min_duration_s = 10.0`, `min_max_area_pct = 1.0`, `cooldown_min = 10.0`)와 한 줄 설명을 추가한다.
-- [ ] T010 [P] `specs/b-collection/105-smoke-live-relay/contracts/s3-layout.md`의 경로 트리와 표에 `alerts/`(작업자 씀, Lambda 읽음, 보관)와 `alerts-sent/`(Lambda 씀·읽음, 보관) 두 줄, 경고 사진 `snapshots/<event_file>_alert.jpg`를 추가하고 spec 106 링크를 단다.
+- [x] T005 [P] `smoke-video-analysis/tests/test_live_config.py`에 테스트를 먼저 추가한다: `[alert]`가 없으면 기본값 `{"enabled": False, "min_duration_s": 10.0, "min_max_area_pct": 1.0, "cooldown_min": 10.0}`, 그리고 data-model §1의 검사 "`min_duration_s` > 0", "0 < `min_max_area_pct` ≤ 100 (화면 대비 %)", "`cooldown_min` ≥ 0 (0이면 쿨다운 없음)"을 어기면 `ConfigError`, 모르는 키(`[alert] email = ...`)도 `ConfigError`. 실패를 확인한다.
+- [x] T006 `smoke-video-analysis/src/live_config.py`의 `DEFAULTS`에 `"alert"`를 추가하고 `parse_config`에 T005의 범위 검사를 넣는다. T005 통과.
+- [x] T007 [P] `smoke-video-analysis/tests/test_live_records.py`에 테스트를 먼저 추가한다: `alert_key("r#7") == "alerts/r_7.json"`, `alert_snapshot_key("r#7") == "snapshots/r_7_alert.jpg"`, `alert_record(...)`가 [contracts/alert-record.md](contracts/alert-record.md) 예시와 같은 필드·반올림(`duration_s` 소수 1자리, `max_area` 2자리, `conf_max` 3자리)·`"type": "alert"`·`schema_version` 1을 갖고, 사진이 없으면 `snapshot`이 `null`. 실패를 확인한다.
+- [x] T008 `smoke-video-analysis/src/live_records.py`에 `alert_key`, `alert_snapshot_key`, `alert_record(run_id, n, camera, source, start, t, max_area, conf_max, suppressed, time_source, model, rule, snapshot = True)`를 추가한다. T007 통과.
+- [x] T009 [P] `smoke-video-analysis/config/live_worker.example.toml`에 `[alert]` 표(`enabled = false`, `min_duration_s = 10.0`, `min_max_area_pct = 1.0`, `cooldown_min = 10.0`)와 한 줄 설명을 추가한다.
+- [x] T010 [P] `specs/b-collection/105-smoke-live-relay/contracts/s3-layout.md`의 경로 트리와 표에 `alerts/`(작업자 씀, Lambda 읽음, 보관)와 `alerts-sent/`(Lambda 씀·읽음, 보관) 두 줄, 경고 사진 `snapshots/<event_file>_alert.jpg`를 추가하고 spec 106 링크를 단다.
 
 **Checkpoint**: 설정과 기록 형식이 준비됐다.
 
@@ -62,18 +62,18 @@ description: "106 굴뚝 연기 라이브 경고 이메일 작업 목록"
 
 ### 작업자: 경고 판정
 
-- [ ] T011 [P] [US1] `smoke-video-analysis/tests/test_live_alert.py`를 새로 만들어 테스트를 먼저 쓴다(쿨다운 0으로): 지속 9.5초·면적 5% → 경고 없음, 지속 12초·면적 0.8% → 없음, 지속 10초·면적 1.0% → 경고 1번(경계 포함), 조건을 넘은 뒤 프레임이 더 와도 그 이벤트는 다시 경고하지 않음, 최대 면적은 확정 순간 면적부터 시작해 이후 최댓값(data-model §2, research R2), 이벤트 종료 뒤 상태가 지워짐, 모르는 이벤트 번호의 프레임은 무시. 실패를 확인한다.
-- [ ] T012 [US1] `smoke-video-analysis/src/live_alert.py`를 새로 만들어 `AlertGate(min_duration_s, min_max_area_pct, cooldown_min)`의 이벤트 상태 부분을 구현한다: `start(n, t_start, area, conf)`, `update(n, t, area, conf) -> None 또는 판정 정보 dict(start, t, duration, max_area, conf_max, suppressed)`, `end(n)`. 시각·업로드·Ultralytics와 무관한 순수 로직. 이 단계에서는 판정되면 늘 "보냄"(`suppressed = 0`). T011 통과.
-- [ ] T013 [US1] `smoke-video-analysis/tests/test_live_worker.py`에 테스트를 먼저 추가한다: 경고를 켠 `LiveSession`에 확정 → 프레임(지속 10초·면적 2%) → 종료를 넣으면 `alerts/<event_file>.json`이 한 번 올라가고 경고 사진이 예약되며(`snapshots/<event_file>_alert.jpg`), `events/` 기록은 경고를 끈 경우와 같다(spec FR-003). 경고를 끄면(`enabled = false`) `alerts/`에 아무것도 올라가지 않는다. 실패를 확인한다.
-- [ ] T014 [US1] `smoke-video-analysis/src/live_worker.py`의 `LiveSession`에 `alert`(설정 dict, 기본 None)와 `camera`·`source`를 받게 하고, `handle`의 `confirmed`에서 `gate.start`, `frame`에서 `gate.update` → 판정이면 경고 사진 예약 + `alert_record`를 `self.send.put_json(alert_key(...))` + 로그 `[경고] <alert_at> <event_id> 지속 N초 최대 X%`, `ended`에서 `gate.end`를 부른다. 경고 사진은 확정 사진과 같은 방식(바로 다음 프레임 결과)으로 찍되 키만 `alert_snapshot_key`로. T013 통과.
-- [ ] T015 [US1] `smoke-video-analysis/scripts/run_live_worker.py`에서 `cfg["alert"]`, 카메라 ID(`upload.prefix`의 마지막 부분), `source.name`을 `LiveSession`에 넘긴다(커밋은 spec 104 T008 결정 뒤). 🧑 quickstart §3을 녹화본으로 실행해 로컬 `alerts/`·경고 사진을 확인한다.
+- [x] T011 [P] [US1] `smoke-video-analysis/tests/test_live_alert.py`를 새로 만들어 테스트를 먼저 쓴다(쿨다운 0으로): 지속 9.5초·면적 5% → 경고 없음, 지속 12초·면적 0.8% → 없음, 지속 10초·면적 1.0% → 경고 1번(경계 포함), 조건을 넘은 뒤 프레임이 더 와도 그 이벤트는 다시 경고하지 않음, 최대 면적은 확정 순간 면적부터 시작해 이후 최댓값(data-model §2, research R2), 이벤트 종료 뒤 상태가 지워짐, 모르는 이벤트 번호의 프레임은 무시. 실패를 확인한다.
+- [x] T012 [US1] `smoke-video-analysis/src/live_alert.py`를 새로 만들어 `AlertGate(min_duration_s, min_max_area_pct, cooldown_min)`의 이벤트 상태 부분을 구현한다: `start(n, t_start, area, conf)`, `update(n, t, area, conf) -> None 또는 판정 정보 dict(start, t, duration, max_area, conf_max, suppressed)`, `end(n)`. 시각·업로드·Ultralytics와 무관한 순수 로직. 이 단계에서는 판정되면 늘 "보냄"(`suppressed = 0`). T011 통과.
+- [x] T013 [US1] `smoke-video-analysis/tests/test_live_worker.py`에 테스트를 먼저 추가한다: 경고를 켠 `LiveSession`에 확정 → 프레임(지속 10초·면적 2%) → 종료를 넣으면 `alerts/<event_file>.json`이 한 번 올라가고 경고 사진이 예약되며(`snapshots/<event_file>_alert.jpg`), `events/` 기록은 경고를 끈 경우와 같다(spec FR-003). 경고를 끄면(`enabled = false`) `alerts/`에 아무것도 올라가지 않는다. 실패를 확인한다.
+- [x] T014 [US1] `smoke-video-analysis/src/live_worker.py`의 `LiveSession`에 `alert`(설정 dict, 기본 None)와 `camera`·`source`를 받게 하고, `handle`의 `confirmed`에서 `gate.start`, `frame`에서 `gate.update` → 판정이면 경고 사진 예약 + `alert_record`를 `self.send.put_json(alert_key(...))` + 로그 `[경고] <alert_at> <event_id> 지속 N초 최대 X%`, `ended`에서 `gate.end`를 부른다. 경고 사진은 확정 사진과 같은 방식(바로 다음 프레임 결과)으로 찍되 키만 `alert_snapshot_key`로. T013 통과.
+- [x] T015 [US1] `smoke-video-analysis/scripts/run_live_worker.py`에서 `cfg["alert"]`, 카메라 ID(`upload.prefix`의 마지막 부분), `source.name`을 `LiveSession`에 넘긴다(커밋은 spec 104 T008 결정 뒤). 🧑 quickstart §3을 녹화본으로 실행해 로컬 `alerts/`·경고 사진을 확인한다.
 
 ### 경고 메일 Lambda
 
-- [ ] T016 [P] [US1] `services/smoke-live-alert/tests/test_alert_mail.py`에 테스트를 먼저 쓴다: [contracts/alert-email.md](contracts/alert-email.md) 예시 기록으로 만든 제목·본문이 계약과 같다(제목 `[연기 경고] <source> HH:MM`, 100자 이하), UTC → 한국 시간 +9시간(자정 넘김 포함), `suppressed_since_last`가 0이면 그 줄 없음, 사진 URL이 None이면 `사진: 없음 (관제 화면에서 확인)`, `DASHBOARD_URL`이 비면 관제 화면 줄 없음, 발송 시각이 `alert_at`보다 5분 넘게 늦으면 지연 문구. 실패를 확인한다.
-- [ ] T017 [US1] `services/smoke-live-alert/alert_mail.py`에 `build_mail(record, photo_url, dashboard_url, now) -> (subject, body)`를 구현한다. 표준 라이브러리만, 시간대는 고정 +9시간(research R9). T016 통과.
-- [ ] T018 [P] [US1] `services/smoke-live-alert/tests/test_handler.py`에 가짜 s3·sns 객체로 테스트를 먼저 쓴다(plan "처리 순서" 1~6): `smoke-live/kooks2/alerts/x_1.json` 키에서 카메라·파일 이름을 얻음, `alerts/…json`이 아닌 키는 무시, `alerts-sent/x_1.json`이 있으면 발행하지 않음, 모르는 `schema_version`이면 예외, 사진이 있으면 `ExpiresIn = 3600` 서명 URL·없으면 None, 발행 **뒤에** `alerts-sent/x_1.json`(`alert_id`, `sent_at`, `message_id`)을 씀, SQS 메시지 본문의 S3 알림을 풀어 키를 URL 디코딩함. 실패를 확인한다.
-- [ ] T019 [US1] `services/smoke-live-alert/lambda_handler.py`를 구현한다: `handler(event, context)`, boto3 클라이언트는 핸들러 밖 전역, 환경 변수 `BUCKET`·`TOPIC_ARN`·`DASHBOARD_URL`·`PHOTO_URL_SECONDS`, 로그에는 경고 ID·카메라·결과(sent/duplicate/ignored)만(메일 본문·서명 URL은 찍지 않음). 실패는 예외로 올려 SQS가 다시 보내게 한다. T018 통과.
+- [x] T016 [P] [US1] `services/smoke-live-alert/tests/test_alert_mail.py`에 테스트를 먼저 쓴다: [contracts/alert-email.md](contracts/alert-email.md) 예시 기록으로 만든 제목·본문이 계약과 같다(제목 `[연기 경고] <source> HH:MM`, 100자 이하), UTC → 한국 시간 +9시간(자정 넘김 포함), `suppressed_since_last`가 0이면 그 줄 없음, 사진 URL이 None이면 `사진: 없음 (관제 화면에서 확인)`, `DASHBOARD_URL`이 비면 관제 화면 줄 없음, 발송 시각이 `alert_at`보다 5분 넘게 늦으면 지연 문구. 실패를 확인한다.
+- [x] T017 [US1] `services/smoke-live-alert/alert_mail.py`에 `build_mail(record, photo_url, dashboard_url, now) -> (subject, body)`를 구현한다. 표준 라이브러리만, 시간대는 고정 +9시간(research R9). T016 통과.
+- [x] T018 [P] [US1] `services/smoke-live-alert/tests/test_handler.py`에 가짜 s3·sns 객체로 테스트를 먼저 쓴다(plan "처리 순서" 1~6): `smoke-live/kooks2/alerts/x_1.json` 키에서 카메라·파일 이름을 얻음, `alerts/…json`이 아닌 키는 무시, `alerts-sent/x_1.json`이 있으면 발행하지 않음, 모르는 `schema_version`이면 예외, 사진이 있으면 `ExpiresIn = 3600` 서명 URL·없으면 None, 발행 **뒤에** `alerts-sent/x_1.json`(`alert_id`, `sent_at`, `message_id`)을 씀, SQS 메시지 본문의 S3 알림을 풀어 키를 URL 디코딩함. 실패를 확인한다.
+- [x] T019 [US1] `services/smoke-live-alert/lambda_handler.py`를 구현한다: `handler(event, context)`, boto3 클라이언트는 핸들러 밖 전역, 환경 변수 `BUCKET`·`TOPIC_ARN`·`DASHBOARD_URL`·`PHOTO_URL_SECONDS`, 로그에는 경고 ID·카메라·결과(sent/duplicate/ignored)만(메일 본문·서명 URL은 찍지 않음). 실패는 예외로 올려 SQS가 다시 보내게 한다. T018 통과.
 
 ### 인프라 (⏸ R8 대기, 기본안 기준)
 
@@ -94,10 +94,10 @@ description: "106 굴뚝 연기 라이브 경고 이메일 작업 목록"
 
 **Independent Test**: 한 카메라에서 10분 안에 경고 조건을 넘는 이벤트 3번 → 기록 1개, 쿨다운 뒤 다음 기록의 `suppressed_since_last = 2`(SC-003).
 
-- [ ] T026 [P] [US2] `smoke-video-analysis/tests/test_live_alert.py`에 쿨다운 테스트를 먼저 추가한다(data-model §3 규칙): 10분 안에 판정 3번 → 첫 번째만 "보냄", 나머지 "셈", 쿨다운 뒤 첫 판정은 "보냄"이고 `suppressed = 2`, 그 뒤 0으로 돌아감, 경계(`t − last_sent_at` = 600초)는 "보냄", `cooldown_min = 0`이면 모두 "보냄", `AlertGate` 두 개(카메라 둘)는 서로 영향 없음, 기준 시각은 경고 시각(프레임 시각). 실패를 확인한다.
-- [ ] T027 [US2] `smoke-video-analysis/src/live_alert.py`의 `AlertGate`에 카메라 쿨다운 상태(`last_sent_at`, `suppressed`)를 더해, `update`가 "보냄"일 때만 판정 정보를 돌려주고 "셈"이면 None + `suppressed += 1`로 바꾼다. T026 통과, T011 유지.
-- [ ] T028 [US2] `smoke-video-analysis/tests/test_live_worker.py`에 테스트를 먼저 추가하고 통과시킨다: 쿨다운 안의 두 번째 경고는 `alerts/`에 올라가지 않고 로그 `[경고-생략] … (쿨다운, 누적 N건)`만 남으며, 다음에 올라가는 기록의 `suppressed_since_last`가 맞다. 필요하면 `smoke-video-analysis/src/live_worker.py`의 로그를 고친다.
-- [ ] T029 🧑 [US2] 녹화본을 이어 붙여 10분 안에 경고 3번이 나는 입력으로 quickstart §3을 다시 실행해 기록 1개·추가 건수를 확인한다(SC-003).
+- [x] T026 [P] [US2] `smoke-video-analysis/tests/test_live_alert.py`에 쿨다운 테스트를 먼저 추가한다(data-model §3 규칙): 10분 안에 판정 3번 → 첫 번째만 "보냄", 나머지 "셈", 쿨다운 뒤 첫 판정은 "보냄"이고 `suppressed = 2`, 그 뒤 0으로 돌아감, 경계(`t − last_sent_at` = 600초)는 "보냄", `cooldown_min = 0`이면 모두 "보냄", `AlertGate` 두 개(카메라 둘)는 서로 영향 없음, 기준 시각은 경고 시각(프레임 시각). 실패를 확인한다.
+- [x] T027 [US2] `smoke-video-analysis/src/live_alert.py`의 `AlertGate`에 카메라 쿨다운 상태(`last_sent_at`, `suppressed`)를 더해, `update`가 "보냄"일 때만 판정 정보를 돌려주고 "셈"이면 None + `suppressed += 1`로 바꾼다. T026 통과, T011 유지.
+- [x] T028 [US2] `smoke-video-analysis/tests/test_live_worker.py`에 테스트를 먼저 추가하고 통과시킨다: 쿨다운 안의 두 번째 경고는 `alerts/`에 올라가지 않고 로그 `[경고-생략] … (쿨다운, 누적 N건)`만 남으며, 다음에 올라가는 기록의 `suppressed_since_last`가 맞다. 필요하면 `smoke-video-analysis/src/live_worker.py`의 로그를 고친다.
+- [x] T029 🧑 [US2] 녹화본을 이어 붙여 10분 안에 경고 3번이 나는 입력으로 quickstart §3을 다시 실행해 기록 1개·추가 건수를 확인한다(SC-003).
 
 **Checkpoint**: MVP 완료. 메일이 오고, 넘치지 않는다.
 

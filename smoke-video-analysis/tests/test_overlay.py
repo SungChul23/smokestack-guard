@@ -71,3 +71,11 @@ def test_snapshot_upload():
     key = upload_snapshot(up, rec["event_id"], big)
     assert key == rec["snapshot"] == f"snapshots/{run}_3.jpg"
     assert up.calls[0][0] == key and up.calls[0][2] == "image/jpeg"
+
+# 경고 사진: key를 주면 그 경로로 올림
+def test_snapshot_upload_key():
+    up = FakeUploader()
+    frame = np.zeros((720, 1280, 3), dtype = np.uint8)
+    key = upload_snapshot(up, "lab-pc-20261207T013353Z#3", frame, key = "snapshots/lab-pc-20261207T013353Z_3_alert.jpg")
+    assert key == "snapshots/lab-pc-20261207T013353Z_3_alert.jpg"
+    assert up.calls[0][0] == key and up.calls[0][2] == "image/jpeg"

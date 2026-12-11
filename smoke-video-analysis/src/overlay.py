@@ -94,10 +94,11 @@ def snapshot_jpeg(frame, size = (1280, 720), quality = 80):
         raise RuntimeError("JPEG 만들기 실패")
     return buf.tobytes()
 
-def upload_snapshot(uploader, eid, draw_frame):
+def upload_snapshot(uploader, eid, draw_frame, key = None):
     '''
-        경보 사진을 이벤트 기록의 snapshot 경로로 올림. 올린 경로를 돌려줌
+        경로 사진을 올리고 올린 경보를 돌려줌
+        key가 없으면 이벤트 기록의 snapshot 경로, 있으면 그 경로
     '''
-    key = snapshot_key(eid)
+    key = key or snapshot_key(eid)
     uploader.put_bytes(key, snapshot_jpeg(draw_frame), "image/jpeg")
     return key

@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 from analyze_video import make_detector, resolve
 from src.broadcaster import Broadcaster, ffmpeg_args, ssm_stream_key, null_args
-from src.live_config import ConfigError, load_config
+from src.live_config import ConfigError, load_config, camera_of
 from src.live_records import make_run_id, run_key, run_record
 from src.live_worker import LiveSession, UploadPump, control_tick, local_put
 from src.overlay import draw, layout, upload_snapshot
@@ -137,14 +137,18 @@ def main():
 
     current = {"frame": None}                                           # 지금 분석 중인 원본 프레임 (사진용)
 
-    def snapshot(eid, result):
-        '''확정 직후 분석 프레임에 마스크를 그려 경보 사진으로 올림'''
+    def snapshot(eid, result, key = None):
+        '''
+            분석 프레임에 마스크를 그려 사진으로 올림. Key가 없으면 확정 사진. 있으면 경고 사진 경로
+        '''
         frame = current["frame"]
         if frame is not None:
             lay = layout(result, status(result["t"]), (frame.shape[1], frame.shape[0]))
-            upload_snapshot(pump, eid, draw(frame, lay))                # pump에 넣기만 함
+            upload_snapshot(pump, eid, draw(frame, lay), key = key)                # pump에 넣기만 함
 
-    session = LiveSession(run_id, model, rules, pump, time_source = time_source, snapshot = snapshot)
+    session = LiveSession(run_id, model, rules, pump, time_source = time_source, snapshot = snapshot,
+                          alert = cfg["alert"], camera = camera_of(cfg["upload"]["prefix"]),
+                          source = cfg["source"]["name"])
 
     def on_frame(frame, t):
         '''수신 스레드: 모든 프레임에 최신 결과를 그려 송출·창으로 (둘 다 아니면 그리지 않음)'''
