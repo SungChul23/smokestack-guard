@@ -16,7 +16,8 @@ locals {
   # 권한에 쓰는 경로. 카메라 자리는 * (smoke-live/<camera>/…).
   # 카메라마다 나열하면 작업자 사용자 인라인 정책 한도(2,048바이트)를 넘는다(2026-12-09 apply에서 확인).
   # 범위는 여전히 이 버킷의 smoke-live/ 아래 기록 폴더·송출 키 자리뿐이고, 카메라가 늘어도 정책이 그대로다.
-  record_write_arns  = [for d in ["status", "runs", "events", "snapshots"] : "${aws_s3_bucket.live.arn}/${local.prefix}*/${d}/*"]
+  # alerts: 경고 기록(spec 106), 경고마다 한 번 쓰고 덮어쓰지 않는다. 메일은 alert.tf가 보낸다
+  record_write_arns  = [for d in ["status", "runs", "events", "snapshots", "alerts"] : "${aws_s3_bucket.live.arn}/${local.prefix}*/${d}/*"]
   viewer_prefixes    = ["${local.prefix}*/control/viewers/", "${local.prefix}*/control/viewers/*"]
   viewer_object_arns = ["${aws_s3_bucket.live.arn}/${local.prefix}*/control/viewers/*"]
   stream_key_arns    = ["arn:aws:ssm:ap-northeast-2:${local.account_id}:parameter/tms/smoke-live/ivs-stream-key/*"]
