@@ -79,6 +79,7 @@ ARG_SPECS: dict[str, dict[str, Any]] = {
     "grade": {"type": "string", "enum": ["주의", "경고", "위험", "초과"], "description": "지금 측정값의 단계(등급)로 셀 때. '주의인 굴뚝'은 grade=주의(70~80), '주의 이상'은 or_above와 함께."},
     "or_above": {"type": "boolean", "description": "grade 단계 이상 전부(예: '경고 이상' = 경고·위험·초과)."},
     "still": {"type": "boolean", "description": "지금도 오르기 전의 1.5배 이상인 급등만(코드가 넣는 칸)."},
+    "entry": {"type": "boolean", "description": "60분 안 위험 진입을 예측한 곳만, 물질을 합쳐 한 목록으로(코드가 넣는 칸)."},
     "at_least": {"type": "boolean", "description": "'N% 이상·넘은'처럼 숫자로 물을 때 threshold=N과 함께: 초과까지 포함해 센다."},
     "grain": {"type": "string", "enum": ["slot", "hour", "day"], "description": "추이 단위: slot 30분, hour 1시간, day 하루."},
     "view": {"type": "string", "enum": ["missing", "rate"], "description": "missing 값이 한 번도 안 들어온 굴뚝, rate 굴뚝별 수신률."},
@@ -158,7 +159,7 @@ _REQUIRED: dict[str, list[str]] = {name: (["scope"] if h.want and "scope" not in
 _REQUIRED["find"] = ["query"]
 
 LLM_ONLY_ARGS = {"target", "ids"}  # 시스템이 넣는 칸. LLM에게 보이지 않는다
-CODE_ARGS = {"surge": {"grade", "or_above", "top_n", "still"}}  # 반복형 에이전트가 코드로 넣는 칸(12-10). 기본 경로의 도구 정의는 그대로 둔다
+CODE_ARGS = {"forecast": {"entry"}, "surge": {"grade", "or_above", "top_n", "still"}}  # 반복형 에이전트가 코드로 넣는 칸(12-10). 기본 경로의 도구 정의는 그대로 둔다
 
 # 이어 보기(then): 목록 도구의 결과에서 N번째 굴뚝을 골라 굴뚝 하나 도구로 이어서 본다('제일 높은 곳의 추이').
 # 모델 호출을 늘리지 않으려고 모델은 첫 응답에 then 칸만 채우고, 행을 고르고 대상을 넘기는 일은 코드가 한다(chat._run_then).

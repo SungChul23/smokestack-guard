@@ -162,11 +162,13 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         having, hargs = [], []
     limit = 2000 if timed or every else MAX_ROWS
     per_stack = per_stack and by == ["stack", "pollutant"] and not every  # 굴뚝 순위: 굴뚝마다 가장 앞서는 물질 한 줄(같은 굴뚝이 물질 수만큼 나오지 않게)
+    also = per_stack and metric == "ratio" and bool(having)  # 조건으로 거른 목록: 굴뚝마다 한 줄이되 조건에 든 물질은 모두 적는다(12-10 팀 시험: 74곳인데 76줄)
+    hits = ", array_agg(g1) OVER (PARTITION BY stack_key) AS hit_items, array_agg(v) OVER (PARTITION BY stack_key) AS hit_vals" if also else ""
     n_all = "(SELECT count(*) FROM q WHERE v IS NOT NULL) AS n_all" + (", (SELECT count(DISTINCT stack_key) FROM q WHERE v IS NOT NULL) AS n_all_stacks, (SELECT count(DISTINCT n_site_key) FROM q WHERE v IS NOT NULL) AS n_all_sites" if "stack" in by else "")
     gcols = (gsel + ", ") if gsel else ""
     group = f"GROUP BY {gby}" if gby else ""
     sql = f"""{base}{extra_ctes},
-        q AS (SELECT {"DISTINCT ON (stack_key) " if per_stack else ""}* FROM (SELECT {gcols}{sel_val} FROM {src} {group}) q0 {"WHERE " + " AND ".join(having) if having else ""}{f" ORDER BY stack_key, {order}, g1" if per_stack else ""})
+        q AS (SELECT {"DISTINCT ON (stack_key) " if per_stack else ""}*{hits} FROM (SELECT {gcols}{sel_val} FROM {src} {group}) q0 {"WHERE " + " AND ".join(having) if having else ""}{f" ORDER BY stack_key, {order}, g1" if per_stack else ""})
         SELECT q.*, {n_all} FROM q
         ORDER BY {(gorder + ", ") if timed and gorder else ""}{order}{(", " + gorder) if gorder else ""}
         LIMIT {limit}"""  # 집계 값(v)으로 거르려면 한 겹 감싼다(HAVING은 별칭을 못 쓴다)
@@ -200,6 +202,10 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
             if grade_of(round(float(r["v"]), 1)) != grade_of(float(r["v"])):  # 79.96%를 '80.0% 주의'로 보이지 않게
                 row["v"] = _pct(r["v"])
             row["grade"] = grade_of(float(r["v"]))  # 반올림 전 값으로(99.996%는 초과가 아니다)
+        if also and len(r["hit_items"]) > 1:
+            each = sorted(zip(r["hit_items"], r["hit_vals"], strict=True), key=lambda x: (-float(x[1]), x[0]))
+            row["hits"] = ", ".join(f"{ITEM_LABEL[i]} {_pct(v):g}%" for i, v in each)
+            row.update({f"{i}_pct": _pct(v) for i, v in each if i != raw_item})  # 표에 없는 칸: 답 검사가 물질마다 값을 대조한다(answer_check.index)
         out.append(row)
     if top_n and not timed:
         out = out[: int(top_n)]
@@ -220,6 +226,8 @@ def compose(db: Db, scope: Scope, items: list[str], period: Period, as_of: datet
         cols.append(col("n", "굴뚝 수"))
     if any("grade" in x for x in out):
         cols.append(col("grade", "평균의 단계" if peaks else "단계"))
+    if any("hits" in x for x in out):
+        cols.append(col("hits", "조건에 든 물질 전부"))
     if peaks:
         cols.append(col("top_grade", "단계" if agg == "latest" else "최고의 단계"))
     names = items_label(items)

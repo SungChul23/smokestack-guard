@@ -718,7 +718,12 @@ def render(r: ToolResult) -> str:
         if r.status == "ok":
             lines += _decision_lines(r)
     elif r.tool == "forecast":
-        if r.status == "ok":
+        if r.status == "ok" and s.get("entry"):
+            x = r.rows[0]
+            lines.append(f"60분 안에 위험(기준의 90%)에 들어설 것으로 예측한 굴뚝은 {s['n_ai_warn']}곳입니다(이미 위험·초과인 곳은 뺌). "
+                         f"점수가 가장 높은 곳은 {x['stack']} {x['item']}(진입 점수 {x['score']}, 판정 때 실측 {_n(x['ratio_pct'], 1)}%)입니다.")
+            lines += [n for n in r.notices if n not in lines]
+        elif r.status == "ok":
             lines.append(
                 f"{r.meta.item} 주의 이상 {s['n_alert']}곳(실측)" + (f", AI 사전 예측 {s['n_ai_warn']}곳(모델이 60분 안 기준 90% 진입 예측)" if s.get("n_ai_warn") else "")
                 + f", 60분 안 진입 확률 {s['threshold_pct']}% 이상 {s['n_prob']}곳(모델 추정, 참고)입니다. "

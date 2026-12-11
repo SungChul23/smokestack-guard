@@ -348,3 +348,28 @@ def test_cause_keeps_score_reasons_to_the_classification_slot_and_shows_regressi
     assert reg == ["30분 전 비율 81%(예측 비율 +2.3%p)"]
     text = render(r)
     assert "진입 점수 근거 후보: ① 90% 위험선까지 여유 7%p" in text and "60분 뒤 예측 비율 근거 후보: ① 30분 전 비율 81%(예측 비율 +2.3%p)" in text
+
+
+# ── 자유 입력의 예측 목록(12-10): 위험 진입을 예측한 굴뚝만 ──
+def test_entry_list_has_only_predicted_stacks_in_score_order(pgdb):
+    _seed(pgdb, rows=[*V2_ROWS, ("S4", "1", "nox", "초과", "current_exceed", 104.0, None, None), ("S1", "1", "sox", "경고", "model_entry", 70.0, 0.40, None)])
+    r = call(pgdb, "forecast", {"scope": "national", "entry": True})
+    assert [(x["stack"], x["item"], x["prob_pct"]) for x in r.rows] == [("가나에너지(주) 굴뚝 1", "NOx", 71), (r.rows[1]["stack"], "NOx", 66)]  # 이미 초과한 곳·실측 경고는 없다
+    assert r.rows[0]["also"] == "SOx" and r.summary["n_ai_warn"] == 2 and "굴뚝은 2곳입니다" in render(r)
+    top = call(pgdb, "forecast", {"scope": "national", "entry": True, "top_n": 1})
+    assert len(top.rows) == 1 and top.summary["n_ai_warn"] == 2
+    assert [x["item"] for x in call(pgdb, "forecast", {"scope": "national", "entry": True, "pollutant": "sox"}).rows] == ["SOx"]
+
+
+def test_entry_list_leaves_out_stacks_that_are_already_in_danger(pgdb):
+    """판정 뒤 들어온 실측이 92%: '곧'이 아니라 이미 위험이다. 빼되 이름과 값은 알린다."""
+    _seed(pgdb, rows=[("S1", "2", "nox", "경고", "model_entry", 85.0, 0.8, None)])
+    r = call(pgdb, "forecast", {"scope": "national", "entry": True})
+    assert r.status == "empty" and r.summary["n_passed"] == 1 and "가나에너지(주) 굴뚝 2 NOx 92.0%" in render(r)
+
+
+def test_entry_list_empty_says_why(pgdb):
+    assert "추론 실행 기록 없음" in render(call(pgdb, "forecast", {"scope": "national", "entry": True}))
+    _seed(pgdb, rows=[("S2", "1", "nox", "판단 보류", "observation_invalid", None, None, None)])
+    text = render(call(pgdb, "forecast", {"scope": "national", "entry": True}))
+    assert "위험 진입을 예측한 굴뚝이 없습니다" in text and "판단 보류" in text

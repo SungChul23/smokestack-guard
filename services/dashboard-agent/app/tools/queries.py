@@ -951,7 +951,22 @@ def hour_pattern(db: Db, scope: Scope, item: str, period: Period, as_of: datetim
     )
 
 
+# 상태 코드의 뜻. DB 설명 칸(ref.status_code.explanation_ko)이 차면 그 글을 쓴다.
+# 근거: C의 상태 규칙(원문 문구·미측정·확인 불가), 업무편람의 자료 처리 기준(보수중·기기점검·가동중지). 자료에 없는 원인은 적지 않는다
+STATUS_MEANING = {
+    0: "측정값이 정상으로 들어온 칸입니다.",
+    1: "배출시설이 가동을 멈춘 동안의 칸입니다.",
+    2: "측정자료를 확인하는 중이라 값이 아직 나오지 않은 칸입니다. 나중에 가동중지 등 다른 상태로 바뀌기도 합니다.",
+    3: "측정 자료가 들어오지 않은 칸입니다. 왜 들어오지 않았는지는 공개 자료에 없습니다.",
+    4: "측정기기를 고치거나 점검하는 기간으로 표시된 칸입니다.",
+    5: "공개 자료에 '기기점검'으로 나온 칸입니다. 교정 중이거나 동작 불량처럼 측정기기 상태가 정상이 아닐 때 표시됩니다.",
+    8: "그 굴뚝에서 측정하지 않는 물질입니다.",
+    9: "지역·사업장·번호가 같은 굴뚝 자료가 둘 이상인데 값이 서로 달라 어느 값인지 정할 수 없는 칸입니다.",
+    99: "위에 들지 않는 다른 표시가 붙은 칸입니다.",
+}
+
+
 def status_help(db: Db) -> ToolResult:
     rows = db.query("SELECT code, display_ko, explanation_ko, counts_in_stats FROM ref.status_code ORDER BY code")
-    out = [{"code": r["code"], "name": r["display_ko"], "meaning": r["explanation_ko"] or "(설명 준비 중)", "counted": "계산에 씀" if r["counts_in_stats"] else "계산에서 뺌"} for r in rows]
+    out = [{"code": r["code"], "name": r["display_ko"], "meaning": r["explanation_ko"] or STATUS_MEANING.get(r["code"], "설명이 없는 상태입니다."), "counted": "계산에 씀" if r["counts_in_stats"] else "계산에서 뺌"} for r in rows]
     return ToolResult("status_help", "ok", "상태 코드의 뜻", [col("name", "상태"), col("meaning", "뜻"), col("counted", "통계")], out, {"n_codes": len(out)}, Meta())

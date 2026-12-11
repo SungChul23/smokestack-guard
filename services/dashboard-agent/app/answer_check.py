@@ -16,13 +16,13 @@ from app.tools.core import ALL_ITEMS, ITEM_LABEL
 
 LABELS = {v: k for k, v in ITEM_LABEL.items()}
 PREDICTS = ("forecast", "decision_status", "decision_history", "decision_check", "needs_check")
-_SKIP = ("stack_key", "site_id", "n_site_key", "rank", "n", "url")
+_SKIP = ("stack_key", "site_id", "n_site_key", "rank", "n", "url", "hits")  # hits: 물질마다의 값은 <물질>_pct 칸으로 본다
 _NUM = re.compile(r"(?<![\d.])\d[\d,]*(?:\.\d+)?")
 _VAL = re.compile(r"(?:(?P<lo>\d[\d,]*(?:\.\d+)?)\s*%?\s*[–~∼-]\s*)?(?P<v>\d[\d,]*(?:\.\d+)?)\s*(?P<u>%p|%|ppm|mg/S?m)", re.I)
 _ITEM = re.compile(r"(?<![A-Za-z가-힣])(?:(?P<nox>NOx|질소산화물)|(?P<sox>SOx|황산화물)|(?P<tsp>TSP|먼지)|(?P<hcl>HCl|염화수소)|(?P<nh3>NH3|암모니아)|(?P<hf>HF|불화수소)|(?P<co>CO|일산화탄소))(?![A-Za-z0-9])", re.I)
 _STAGE_PCT = {70.0, 80.0, 90.0, 100.0}  # 단계의 경계는 어느 굴뚝의 값이 아니다
 _ARTICLE = re.compile(r"제\s*\d+\s*조(?:의\s*\d+)?|별표\s*\d+|[가-힣]+보전법")
-_LAW = re.compile(r"위반|행정처분|벌금|과태료|부과금|개선명령|개선계획서|조업정지|연속 \d+회|법령|보전법")
+_LAW = re.compile(r"위반|행정처분|벌금|과태료|부과금|개선명령|개선계획서|조업정지|연속 \d+회|법령|보전법|[1-5]차\s*(?:위반|처분|:)")
 _NO_OVER = re.compile(r"[,(:–—-]\s*초과[^,.]{0,8}없")  # 언제인지 말하지 않은 '초과 없음'. '오늘은 초과 없음'은 다른 때의 이야기일 수 있다
 
 
