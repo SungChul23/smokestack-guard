@@ -19,6 +19,9 @@ smoke-live/<camera>/
 ├── runs/<run_id>/series/<YYYYMMDDTHHMM>.jsonl  # 분 단위 시계열, 그 분 동안 1초마다 덮어씀
 ├── events/<event_file>.json                   # 이벤트, 확정·종료 때 덮어씀 (event_id의 #은 _)
 ├── snapshots/<event_file>.jpg                 # 경보 장면 사진
+├── snapshots/<event_file>_alert.jpg           # 경고 순간 사진 (spec 106)
+├── alerts/<event_file>.json                   # 경고 기록, 경고마다 한 번 씀·덮어쓰지 않음 (spec 106)
+├── alerts-sent/<event_file>.json              # 경고 메일을 보낸 표시 (spec 106, Lambda가 씀)
 └── control/viewers/<view_session_id>.json     # 시청 신호 (API가 씀)
 ```
 
@@ -27,7 +30,9 @@ smoke-live/<camera>/
 | `status/` | 그 카메라의 작업자 | API | 덮어씀(1개) |
 | `runs/` | 그 카메라의 작업자 | API | 보관(작음). 정리 필요 시 후속 |
 | `events/` | 그 카메라의 작업자 | API | 보관 |
-| `snapshots/` | 그 카메라의 작업자 | API(회원에게 짧은 서명 URL) | **30일** 수명 주기 |
+| `snapshots/` | 그 카메라의 작업자 | API(회원에게 짧은 서명 URL), 경고 메일 Lambda(1시간 서명 URL) | **30일** 수명 주기 |
+| `alerts/` | 그 카메라의 작업자 | 경고 메일 Lambda (S3 알림) | 보관(작음). 형식: [spec 106 alert-record.md](../../106-smoke-live-alert/contracts/alert-record.md) |
+| `alerts-sent/` | 경고 메일 Lambda | 경고 메일 Lambda (중복 방지) | 보관(작음) |
 | `control/viewers/` | API | 그 카메라의 작업자 | **1일** 수명 주기 |
 
 - 기록 안의 경로(이벤트의 `snapshot` 등)는 **카메라 앞부분을 뺀 상대 경로**다(`snapshots/<event_file>.jpg`). API가 `smoke-live/<camera>/`를 붙여 읽는다. 그래서 기록 형식(`schema_version` 1)은 바뀌지 않는다.

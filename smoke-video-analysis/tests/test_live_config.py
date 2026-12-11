@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from src.live_config import ConfigError, load_config, parse_config
+from src.live_config import ConfigError, camera_of, load_config, parse_config
 
 BASE = {"worker": "lab-pc", "source": {"name": "frissewind-kooks1", "url": "https://www.youtube.com/watch?v=abc"}}
 ENV = {"LOCALAPPDATA": "C:/Users/me/AppData/Local"}
@@ -89,3 +89,33 @@ def test_spool_per_camera():
 def test_prefix_shape():
     assert "upload.prefix" in errors_of({**BASE, "upload": {"prefix": "smoke-live/kooks1"}})
     assert "upload.prefix" in errors_of({**BASE, "upload": {"prefix": "/smoke-live/kooks1/"}})
+
+# 경고 설정이 없으면 기본값: 꺼짐, 10초, 1%, 10분
+def test_alert_defaults():
+    cfg = parse_config(BASE, ENV)
+    assert cfg["alert"] == {"enabled": False, "min_duration_s": 10.0, "min_max_area_pct": 1.0, "cooldown_min": 10.0}
+
+# 적은 값이 기본값보다 우선, float 자리에 int도 허용
+def test_alert_override():
+    cfg = parse_config({**BASE, "alert": {"enabled": True, "min_duration_s": 15, "cooldown_min": 0}}, ENV)
+    assert cfg["alert"]["enabled"] is True and cfg["alert"]["min_duration_s"] == 15
+    assert cfg["alert"]["cooldown_min"] == 0
+    assert cfg["alert"]["min_max_area_pct"] == 1.0
+
+# 범위 검사: 지속 > 0, 0 , 면적 <= 100, 쿨다운 >= 0
+def test_alert_ranges():
+    assert "alert.min_duration_s" in errors_of({**BASE, "alert": {"min_duration_s": 0}})
+    assert "alert.min_max_area_pct" in errors_of({**BASE, "alert": {"min_max_area_pct": 0}})
+    assert "alert.min_max_area_pct" in errors_of({**BASE, "alert": {"min_max_area_pct": 100.5}})
+    assert "alert.cooldown_min" in errors_of({**BASE, "alert": {"cooldown_min": -1}})
+    assert parse_config({**BASE, "alert": {"min_max_area_pct": 100}}, ENV)["alert"]["min_max_area_pct"] == 100
+
+# 받는 사람 이메일은 작업자 설정에 두지 않음
+def test_alert_to_email():
+    assert "alert.email: 모르는 설정" in errors_of({**BASE, "alert": {"email": "x"}})
+
+# 카메라 ID = 업로드 접두어의 마지막 부분
+def test_camera_of():
+    assert camera_of("smoke-live/kooks2/") == "kooks2"
+    assert camera_of("smoke-live/hoogovens67/") == "hoogovens67"
+    assert camera_of("") == "" 

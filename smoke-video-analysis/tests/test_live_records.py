@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone
 import pytest
-from src.live_records import STATUS_KEY, dumps_line, event_confirmed, event_ended, event_file, event_id,  event_key, heartbeat, iso, make_run_id, run_key, run_record, series_key, series_line, simplify_polys, snapshot_key
+from src.live_records import alert_key, alert_record, alert_snapshot_key, STATUS_KEY, dumps_line, event_confirmed, event_ended, event_file, event_id, event_key, heartbeat, iso, make_run_id, run_key, run_record, series_key, series_line, simplify_polys, snapshot_key
 from src.temporal import Event
 
 T0 = datetime(2026, 12, 7, 1, 33, 53, tzinfo = timezone.utc).timestamp()
@@ -107,3 +107,35 @@ def test_records_are_json():
     c = event_confirmed(RUN, 1, INFO, "stream", MODEL, RULES)
     for rec in [c, event_ended(c, make_event("off")), series_line(ROW, None)]:
         assert json.loads(dumps_line(rec)) == json.loads(json.dumps(rec))
+
+ALERT_RULE = {"min_duration_s": 10.0, "min_max_area_pct": 1.0, "cooldown_min": 10.0}
+
+# 경고 경로: alert/<이벤트 파일>.json 경고 사진은 snapshots/<이벤트 파일>_alert.jpg
+def test_alert_keys():
+    eid = event_id(RUN, 7)
+    assert alert_key(eid) == f"alerts/{RUN}_7.json"
+    assert alert_snapshot_key(eid) == f"snapshots/{RUN}_7_alert.jpg"
+
+# 경고 기록: 계약과 같은 키, 반올림
+def test_alert_record():
+    rec = alert_record(RUN, 7, "kooks2", "Tata - Kooksfabriek 2", T0, T0 + 10.04, 3.4249, 0.61149, 2, "stream", MODEL, ALERT_RULE)
+    assert rec == { 
+        "schema_version": 1, "type": "alert",
+        "alert_id": RUN + "#7", "event_id": RUN + "#7", "run_id": RUN,
+        "camera": "kooks2", "source": "Tata - Kooksfabriek 2",
+        "start_at": "2026-12-07T01:33:53.000Z", "alert_at": "2026-12-07T01:34:03.040Z",
+        "duration_s": 10.0, "max_area": 3.42, "conf_max": 0.611,
+        "snapshot": f"snapshots/{RUN}_7_alert.jpg",
+        "suppressed_since_last": 2, "time_source": "stream",
+        "model": {"name": "S07", "conf": 0.15},                            # 모델은 이름·conf만
+        "rule": ALERT_RULE
+        }
+    json.dumps(rec)
+
+# 사진이 없으면 snapshot은 None, 기준 dict는 복사본
+def test_alert_record_no_snapshot():
+    rule = dict(ALERT_RULE)
+    rec = alert_record(RUN, 1, "kooks1", "k1", T0, T0 + 12, 1.0, 0.5, 0, "receive", MODEL, rule, snapshot = False)
+    assert rec["snapshot"] is None and rec["suppressed_since_last"] == 0
+    rule["cooldown_min"] = 99
+    assert rec["rule"]["cooldown_min"] == 10.0

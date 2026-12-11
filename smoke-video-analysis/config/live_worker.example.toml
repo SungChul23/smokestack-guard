@@ -72,3 +72,14 @@ max_broadcast_seconds = 14400
 # 업로드 실패분 임시 보관 (비우면 %LOCALAPPDATA%\smoke-live\spool)
 dir = ""
 max_age_hours = 24
+
+[alert]
+# 연기 경고 메일 (spec 106). 켜면 조건을 넘은 이벤트마다 alerts/에 기록을 한 번 올리고, AWS가 메일을 보낸다
+# 받는 사람 이메일은 여기에 쓰지 않는다 (인프라의 TF_VAR_smoke_alert_email)
+enabled = false
+# 진행 중 이벤트가 이 시간(초) 이상 이어지고
+min_duration_s = 10.0
+# 그때까지 최대 면적이 이 값(화면 대비 %) 이상이면 경고
+min_max_area_pct = 1.0
+# 같은 카메라는 이 시간(분)에 메일 한 통. 그사이 경고는 다음 메일에 "추가 N건"으로 (0이면 쿨다운 없음)
+cooldown_min = 10.0

@@ -28,9 +28,106 @@ class FakeSend:
 
 def session(snaps = None):
     send = FakeSend()
-    snap = (lambda eid, result: snaps.append((eid, result))) if snaps is not None else None
+    snap = (lambda eid, result, key = None: snaps.append((eid, result))) if snaps is not None else None
     s = LiveSession(RUN, MODEL, RULES, send, time_source = lambda: "stream", snapshot = snap, log = lambda m: None)
     return s, send
+
+ALERT = {"enabled": True, "min_duration_s": 10.0, "min_max_area_pct": 1.0, "cooldown_min": 0}
+CONFIRM = {"t": T0 + 1, "start": T0, "area": 0.8, "n_boxes": 1, "conf_max": 0.5}
+
+def session_alert(snaps = None, alert = ALERT):
+    '''
+        경고를 켠 세션. 사진은 (eid, key)로 모음
+    '''
+    send = FakeSend()
+    snap = (lambda eid, result, key = None: snaps.append((eid, key))) if snaps is not None else None
+    s = LiveSession(RUN, MODEL, RULES, send, time_source = lambda: "stream", snapshot = snap, log = lambda m: None,
+                    alert = alert, camera = "kooks2", source = "Tata - Kooksfabriek 2")
+    return s, send
+
+def run_event(s, area = 2.0, until = 12.0):
+    '''
+        확정 -> 0.5초마다 frame (T0 + 1 ~ T0 + until) -> 종료
+    '''
+    s.handle("confirmed", 1, CONFIRM)
+    t = 1.0
+    while t <= until + 1e-9:
+        s.handle("frame", 1, row(T0 + t, area, True))
+        t += 0.5
+    s.handle("ended", 1, ENDED)
+
+def uploaded(send, folder):
+    return [(k, r) for k, r in send.json if k.startswith(folder)]
+
+# 10초·1%를 넘는 순간 경고 기록을 한 번 올리고, 그 프레임 결과로 경고 사진을 찍음
+def test_alert_once():
+    snaps = []
+    s, send = session_alert(snaps)
+    run_event(s)
+    alerts = uploaded(send, "alerts/")
+    assert len(alerts) == 1
+    key, rec = alerts[0]
+    assert key == f"alerts/{RUN}_1.json"
+    assert rec["type"] == "alert" and rec["camera"] == "kooks2" and rec["source"] == "Tata - Kooksfabriek 2"
+    assert rec["duration_s"] == 10.0 and rec["max_area"] == 2.0 and rec["suppressed_since_last"] == 0
+    assert rec["snapshot"] == f"snapshots/{RUN}_1_alert.jpg" and rec["time_source"] == "stream"
+    assert rec["rule"] == {"min_duration_s": 10.0, "min_max_area_pct": 1.0, "cooldown_min": 0}   # enabled는 기록에 넣지 않음
+    assert snaps == [(f"{RUN}#1", None), (f"{RUN}#1", f"snapshots/{RUN}_1_alert.jpg")]          # 확정 사진, 경고 사진
+
+# 짧은 연기(9.5초까지)는 경고 없음, 확정 사진만
+def test_alert_too_short():
+    snaps = []
+    s, send = session_alert(snaps)
+    run_event(s, until = 9.5)
+    assert uploaded(send, "alerts/") == [] and len(snaps) == 1
+
+# 경고를 꺼도(기본) 화면용 events/ 기록은 경고를 켠 것과 똑같음 (spec FR-003)
+def test_alert_off_events_same():
+    s_on, send_on = session_alert([])
+    run_event(s_on)
+    s_off, send_off = session([])
+    run_event(s_off)
+    assert uploaded(send_off, "alerts/") == []
+    assert uploaded(send_on, "events/") == uploaded(send_off, "events/")
+
+# enabled = false면 다른 값이 있어도 경고 없음
+def test_alert_disabled_flag():
+    s, send = session_alert([], alert = {**ALERT, "enabled": False})
+    run_event(s)
+    assert uploaded(send, "alerts/") == []
+
+# 사진 함수가 없으면 경고 기록의 snapshot이 None
+def test_alert_no_snapshot():
+    s, send = session_alert(None)
+    run_event(s)
+    (_, rec), = uploaded(send, "alerts/")
+    assert rec["snapshot"] is None
+
+def run_event_at(s, n, t0, until = 12.0):
+    '''
+        이벤트 번호 n을 t0에 시작해 0.5초마다 frame (면적 2%) -> 종료
+    '''
+    s.handle("confirmed", n, {"t": t0 + 1, "start": t0, "area": 2.0, "n_boxes": 1, "conf_max": 0.5})
+    t = 1.0
+    while t <= until + 1e-9:
+        s.handle("frame", n, row(t0 + t, 2.0, True))
+        t += 0.5
+    s.handle("ended", n, {**ENDED, "end": t0 + until})
+
+# 쿨다운 10분: 쿨다운 안의 경고는 올리지 않고 로그만, 쿨다운 뒤 기록에 추가 건수가 실림
+def test_alert_cooldown_in_worker():
+    logs = []
+    send = FakeSend()
+    s = LiveSession(RUN, MODEL, RULES, send, time_source = lambda: "stream", log = logs.append,
+                    alert = {**ALERT, "cooldown_min": 10}, camera = "kooks2", source = "k2")
+    run_event_at(s, 1, T0)                                  # 보냄
+    run_event_at(s, 2, T0 + 100)                            # 쿨다운 안: 셈
+    run_event_at(s, 3, T0 + 700)                            # 쿨다운 밖: 보냄, 추가 1건
+    alerts = uploaded(send, "alerts/")
+    assert [k for k, _ in alerts] == [f"alerts/{RUN}_1.json", f"alerts/{RUN}_3.json"]
+    assert [r["suppressed_since_last"] for _, r in alerts] == [0, 1]
+    skipped = [m for m in logs if m.startswith("[경고-생략]")]
+    assert len(skipped) == 1 and f"{RUN}#2" in skipped[0] and "누적 1건" in skipped[0]
 
 # 확정: 이벤트 파일을 바로 올리고, 바로 뒤 frame 결과(마스크)로 사진을 찍음. 종료: 같은 파일을 덮어씀
 def test_event_confirm_snapshot_end():
